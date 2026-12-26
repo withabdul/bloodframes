@@ -8,7 +8,7 @@ enum PieceKind { Text, Break, Open, Close, Atom, Out }
 @derive(Copy)
 struct Piece { node: u64, kind: PieceKind }
 
-struct InlineRun { nodes: Vec<u64>, pieces: Vec<Piece>, paragraph: text.Paragraph }
+struct InlineRun { nodes: Vec<u64>, pieces: Vec<Piece>, paragraph: text.Paragraph, backward: bool }
 
 struct Ink { style: text.TextStyle, face: u32, ascent: f64, descent: f64, gap: f64, middle: f64 }
 
@@ -131,14 +131,14 @@ fn Work.atom_shift(mut w: Work, scene: Scene, node: u64, owner: u64, size: Rise,
     own + (if parent == owner { 0.0 } else { w.shift_of(scene, parent, owner, line) })
 }
 
-fn edge_width(s: web.style.Style, base: f64, opens: bool) -> f64 {
+fn edge_width(s: web.style.Style, base: f64, on_left: bool) -> f64 {
     let margin = sides(s.margin, base)
     let border = sides(s.border, base)
     let padding = sides(s.padding, base)
-    if opens { margin.left + border.left + padding.left } else { margin.right + border.right + padding.right }
+    if on_left { margin.left + border.left + padding.left } else { margin.right + border.right + padding.right }
 }
 
-fn Scene.gather(scene: Scene, node: u64, mut pieces: Vec<Piece>, mut items: Vec<text.Item>) {
+fn Scene.gather(scene: Scene, node: u64, backward: bool, mut pieces: Vec<Piece>, mut items: Vec<text.Item>) {
     if scene.page.document.nodes[node].kind is .Text { value } {
         pieces.push(Piece { node, kind: .Text })
         let s = scene.style(node)
@@ -164,24 +164,25 @@ fn Scene.gather(scene: Scene, node: u64, mut pieces: Vec<Piece>, mut items: Vec<
         return
     }
     pieces.push(Piece { node, kind: .Open })
-    items.push(.Gap { width: edge_width(s, 0.0, true), opens: true })
+    items.push(.Gap { width: edge_width(s, 0.0, !backward), opens: true })
     if tag == "wbr" {
         pieces.push(Piece { node, kind: .Text })
         items.push(.Text { value: "\u{200b}", style: text_style(s) })
     }
-    for child in scene.page.document.nodes[node].children { scene.gather(child, mut pieces, mut items) }
+    for child in scene.page.document.nodes[node].children { scene.gather(child, backward, mut pieces, mut items) }
     pieces.push(Piece { node, kind: .Close })
-    items.push(.Gap { width: edge_width(s, 0.0, false), opens: false })
+    items.push(.Gap { width: edge_width(s, 0.0, backward), opens: false })
 }
 
 fn Work.take_run(mut w: Work, scene: Scene, nodes: [u64]) -> InlineRun needs { text.Shaper } {
     if w.runs.remove(nodes[0]) is .Some(found) && found.nodes == nodes { return move found }
     let pieces: Vec<Piece> = []
     let items: Vec<text.Item> = []
-    for node in nodes { scene.gather(node, mut pieces, mut items) }
-    let paragraph = w.shape(scene, items, scene.style(scene.page.document.nodes[nodes[0]].parent ?? nodes[0]).backward)
+    let backward = scene.style(scene.page.document.nodes[nodes[0]].parent ?? nodes[0]).backward
+    for node in nodes { scene.gather(node, backward, mut pieces, mut items) }
+    let paragraph = w.shape(scene, items, backward)
     for note in text.notes_for(paragraph.notices) { w.note(scene, nodes[0], .Warning, note.code, note.message) }
-    InlineRun { nodes: nodes.to_vec(), pieces, paragraph }
+    InlineRun { nodes: nodes.to_vec(), pieces, paragraph, backward }
 }
 
 fn Work.run_widths(mut w: Work, scene: Scene, nodes: [u64]) -> Widths needs { text.Shaper } {
@@ -197,7 +198,7 @@ fn Work.run_widths(mut w: Work, scene: Scene, nodes: [u64]) -> Widths needs { te
                 let one = w.widths(scene, node)
                 atoms.push((i, Widths { min: one.min + margin, max: one.max + margin }))
             }
-            .Open | .Close => run.paragraph.set_width(i, edge_width(scene.style(node), 0.0, run.pieces[i].kind == .Open))
+            .Open | .Close => run.paragraph.set_width(i, edge_width(scene.style(node), 0.0, (run.pieces[i].kind == .Open) != run.backward))
             _ => {}
         }
     }
@@ -209,7 +210,10 @@ fn Work.run_widths(mut w: Work, scene: Scene, nodes: [u64]) -> Widths needs { te
     out
 }
 
-struct Open { frag: Frag }
+@derive(Copy)
+struct Gap { from: f64, to: f64, backward: bool }
+
+struct Open { frag: Frag, gap: Gap }
 
 fn attach(mut stack: Vec<Open>, mut out: Flow, move f: Frag) {
     if stack.is_empty() {
@@ -223,43 +227,48 @@ fn attach(mut stack: Vec<Open>, mut out: Flow, move f: Frag) {
     stack[top].frag.children.push(move f)
 }
 
-fn Work.open_inline(mut w: Work, scene: Scene, node: u64, x: f64, baseline: f64, cw: f64, starts: bool) -> Open needs { text.Shaper } {
+fn hidden_side(mut border: web.box.Sides, mut padding: web.box.Sides, mut margin: web.box.Sides, on_left: bool) {
+    if on_left {
+        border.left = 0.0
+        padding.left = 0.0
+        margin.left = 0.0
+    } else {
+        border.right = 0.0
+        padding.right = 0.0
+        margin.right = 0.0
+    }
+}
+
+fn Work.open_inline(mut w: Work, scene: Scene, node: u64, gap: Gap, baseline: f64, cw: f64, starts: bool) -> Open needs { text.Shaper } {
     let s = scene.style(node)
     let border = sides(s.border, cw)
     let padding = sides(s.padding, cw)
     let margin = sides(s.margin, cw)
-    let left = if starts { margin.left } else { 0.0 }
-    if !starts {
-        border.left = 0.0
-        padding.left = 0.0
-    }
+    if !starts { hidden_side(mut border, mut padding, mut margin, !gap.backward) }
     let i = w.ink(scene, s)
     let up = w.inks[i].ascent + border.top + padding.top
-    Open { frag: Frag {
-        node, x: x + left, y: baseline - up, h: up + w.inks[i].descent + border.bottom + padding.bottom, border, padding, margin
+    let x = if gap.backward { gap.to - margin.right } else { gap.from + margin.left }
+    Open { gap, frag: Frag {
+        node, x, y: baseline - up, h: up + w.inks[i].descent + border.bottom + padding.bottom, border, padding, margin
         first: .Some(up), last: .Some(up)
     } }
 }
 
-fn Frag.turn_around(mut f: Frag, edge: f64) {
-    let shift = f.x - edge
-    f.x = edge
-    f.w = shift + f.border.left + f.padding.left
+fn Frag.stretch(mut f: Frag, left: f64, right: f64) {
+    let shift = f.x - left
+    f.x = left
+    f.w = more(right - left, across(f.border) + across(f.padding))
+    if shift == 0.0 { return }
     for i in 0..f.runs.len() { f.runs[i].x += shift }
     for i in 0..f.children.len() { f.children[i].x += shift }
 }
 
-fn Work.close_inline(mut w: Work, scene: Scene, mut stack: Vec<Open>, mut out: Flow, x: f64, cw: f64, ch: Option<f64>, ends: bool) needs { text.Shaper } {
+fn Work.close_inline(mut w: Work, scene: Scene, mut stack: Vec<Open>, mut out: Flow, gap: Gap, cw: f64, ch: Option<f64>, ends: bool) needs { text.Shaper } {
     let top = stack.pop() catch { NotFound => return }
-    let Open { frag: f } = move top
-    if !ends {
-        f.border.right = 0.0
-        f.padding.right = 0.0
-    }
-    let edge = x - f.border.right - f.padding.right
-    if ends && edge - f.margin.right < f.x - SLACK { f.turn_around(edge) } else {
-        f.w = more(x - (if ends { f.margin.right } else { 0.0 }) - f.x, across(f.border) + across(f.padding))
-    }
+    let Open { frag: f, gap: start } = move top
+    if !ends { hidden_side(mut f.border, mut f.padding, mut f.margin, gap.backward) }
+    let ahead = if gap.backward { gap.from > start.from + SLACK } else { gap.to - f.border.right - f.padding.right - f.margin.right >= f.x - SLACK }
+    if ahead { f.stretch(start.from + f.margin.left, gap.to - f.margin.right) } else { f.stretch(gap.from + f.margin.left, start.to - f.margin.right) }
     if f.has_waiting && scene.style(f.node).position != .Static {
         let left = f.border.left
         let above = f.border.top
@@ -326,7 +335,7 @@ fn Work.lay_atoms(mut w: Work, scene: Scene, mut run: InlineRun, cw: f64, ch: Op
                 run.paragraph.set_width(i, f.w + across(f.margin))
                 atoms.insert(i, move f)
             }
-            .Open | .Close => run.paragraph.set_width(i, edge_width(scene.style(node), cw, run.pieces[i].kind == .Open))
+            .Open | .Close => run.paragraph.set_width(i, edge_width(scene.style(node), cw, (run.pieces[i].kind == .Open) != run.backward))
             _ => {}
         }
     }
@@ -384,11 +393,14 @@ fn Work.set_lines(mut w: Work, scene: Scene, owner: u64, mut run: InlineRun, mov
         if base.text_align == .Justify && !line.forced { spread(mut line, cw - line.width) }
         let x0 = (if base.backward { cw - line.width } else { more(cw - line.width, 0.0) }) * share
         let stack: Vec<Open> = []
-        for node in opened { stack.push(w.open_inline(scene, node, x0, baseline + (if lifted { w.shift_of(scene, node, owner, .Some(rise)) } else { 0.0 }), cw, false)) }
         let end = x0 + line.width
+        let start_at = if base.backward { end } else { x0 }
+        let side = Gap { from: start_at, to: start_at, backward: base.backward }
+        for node in opened { stack.push(w.open_inline(scene, node, side, baseline + (if lifted { w.shift_of(scene, node, owner, .Some(rise)) } else { 0.0 }), cw, false)) }
         for part in move line.parts {
             let piece = run.pieces[part.item]
             let x = x0 + part.x
+            let gap = Gap { from: x, to: x + part.width, backward: base.backward }
             match piece.kind {
                 .Text => {
                     let done = web.box.TextRun { node: piece.node, x: x0, baseline: baseline + (if lifted { w.shift_of(scene, piece.node, owner, .Some(rise)) } else { 0.0 }), part: move part }
@@ -400,11 +412,11 @@ fn Work.set_lines(mut w: Work, scene: Scene, owner: u64, mut run: InlineRun, mov
                     }
                 }
                 .Open => {
-                    stack.push(w.open_inline(scene, piece.node, x, baseline + (if lifted { w.shift_of(scene, piece.node, owner, .Some(rise)) } else { 0.0 }), cw, true))
+                    stack.push(w.open_inline(scene, piece.node, gap, baseline + (if lifted { w.shift_of(scene, piece.node, owner, .Some(rise)) } else { 0.0 }), cw, true))
                     opened.push(piece.node)
                 }
                 .Close => {
-                    w.close_inline(scene, mut stack, mut out, x + part.width, cw, ch, true)
+                    w.close_inline(scene, mut stack, mut out, gap, cw, ch, true)
                     let _ = opened.pop() catch { NotFound => 0 }
                 }
                 .Out => {
@@ -423,7 +435,8 @@ fn Work.set_lines(mut w: Work, scene: Scene, owner: u64, mut run: InlineRun, mov
                 .Break => {}
             }
         }
-        while !stack.is_empty() { w.close_inline(scene, mut stack, mut out, end, cw, ch, false) }
+        let end_at = if base.backward { x0 } else { end }
+        while !stack.is_empty() { w.close_inline(scene, mut stack, mut out, Gap { from: end_at, to: end_at, backward: base.backward }, cw, ch, false) }
         if out.first.is_none() { out.first = .Some(baseline) }
         out.last = .Some(baseline)
         y = bottom

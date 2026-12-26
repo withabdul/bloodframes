@@ -349,5 +349,8 @@ test "right to left text starts at the right and keeps its boxes" {
         expect("#a { width: 100px; direction: rtl } #b { padding: 0 4px 0 6px } i { display: inline-block; width: 10px; height: 5px }", "<div id=a><i id=c></i><span id=b><i id=d></i><i id=e></i></span></div>", "c d e", "c 90 8 10 5, d 76 8 10 5, e 66 8 10 5")
         let boxed = placed("#a { width: 100px; direction: rtl } #b { padding: 0 4px 0 6px } i { display: inline-block; width: 10px; height: 5px }", "<div id=a><i></i><span id=b><i></i><i></i></span></div>", "b")
         assert boxed.starts_with("b 60 ") && boxed.contains(" 30 ")
+        let wrapped = placed("#a { width: 40px; direction: rtl } #b { padding: 0 4px 0 6px; margin: 0 3px 0 2px } i { display: inline-block; width: 10px; height: 5px }", "<div id=a><span id=b><i></i><i></i> <i></i></span></div>", "b")
+        let rows = wrapped.split(", ")
+        assert rows.len() == 2 && rows[0].starts_with("b 13 ") && rows[0].contains(" 24 ") && rows[1].starts_with("b 24 ") && rows[1].contains(" 16 ")
     }
 }
