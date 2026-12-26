@@ -1,0 +1,102 @@
+namespace web.nest
+
+fn opened(dir: std.r#test.TempDir, files: [(str, str)], html: str, offline: bool) -> Nested needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } fails { std.sys.IoError, media.Failure } {
+    for each in files { std.sys.write_text(dir.join(each.0)?, each.1)? }
+    std.sys.write_text(dir.join("film.html")?, html)?
+    let store = media.assets.Store.open(dir.join("film.html")?, dir.join("cache")?, media.assets.Rules { offline })?
+    mounted(web.markup.parse(html, "film.html").document, "film.html", store)
+}
+
+fn page(body: str) -> str { "<html><body><div id=\"main\" data-composition-id=\"main\" data-width=\"100\" data-height=\"100\" data-duration=\"5\">\n$body\n</div></body></html>" }
+
+fn host(id: str, src: str) -> str { "<div id=\"$id\" data-composition-id=\"$id\" data-composition-src=\"$src\" data-start=\"0\" data-duration=\"2\"></div>" }
+
+fn found(n: Nested) -> str {
+    let out = ""
+    for f in located(n.files, n.findings) { out.push("${f.code} ${std.path.file_name_in(.Posix, f.file) ?? f.file}:${f.line};") }
+    out
+}
+
+fn nodes_with(d: web.dom.Document, name: str, value: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..d.nodes.len() { if d.attr(i, name) is .Some(v) && v == value { out.push(i) } }
+    out
+}
+
+test "a film without nested files is returned as it is" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bfn")?
+        defer dir.close_quiet()
+        let html = page("<p class=\"a\">x</p>")
+        let n = opened(dir, [], html, true)?
+        assert n.findings.is_empty() && n.document.nodes.len() == web.markup.parse(html, "film.html").document.nodes.len()
+    }
+}
+
+test "nested problems name the file and the line that cause them" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bfn")?
+        defer dir.close_quiet()
+        assert found(opened(dir, [], page(host("a", "gone.html")), true)?) == "asset film.html:2;"
+        let ring = "<template>\n\n<div data-composition-id=\"r\" data-duration=\"1\">\n${host("again", "ring.html")}</div></template>"
+        assert found(opened(dir, [("ring.html", ring)], page(host("a", "ring.html")), true)?) == "nested-cycle ring.html:4;"
+        let far = "<template>\n<div data-composition-id=\"f\">\n${host("deep", "gone.html")}</div></template>"
+        assert found(opened(dir, [("far.html", far)], page(host("a", "far.html")), true)?) == "asset far.html:3;"
+        assert found(opened(dir, [], page(host("a", "../outside.html")), true)?) == "asset film.html:2;"
+        assert found(opened(dir, [], page(host("a", "https://e.test/a.html")), true)?) == "asset film.html:2;"
+    }
+}
+
+test "nested files that open each other many times stop at a limit" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bfn")?
+        defer dir.close_quiet()
+        let files: Vec<(str, str)> = []
+        for i in 0..24u64 { files.push(("f$i.html", "<template><div data-composition-id=\"f$i\">${host("a$i", "f${i + 1}.html")}${host("b$i", "f${i + 1}.html")}</div></template>")) }
+        files.push(("f24.html", "<template><div data-composition-id=\"end\">x</div></template>"))
+        let n = opened(dir, files, page(host("a", "f0.html")), true)?
+        assert found(n).contains("nested-limit") && n.document.nodes.len() < 400000
+    }
+}
+
+test "nested copies of one file get separate ids, styles and drawings" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bfn")?
+        defer dir.close_quiet()
+        std.sys.Fs.make_dir_all(dir.join("sub")?)?
+        let part = "<template><div id=\"p\" data-composition-id=\"p\" data-width=\"50\" data-height=\"40\"><style>.t { color: red }</style><b class=\"t\" id=\"t\">x</b><img src=\"../pic.png\"><svg><linearGradient id=\"g\"></linearGradient><rect fill=\"url(#g)\"></rect></svg></div></template>"
+        let n = opened(dir, [("sub/p.html", part), ("pic.png", "x")], page("${host("a", "sub/p.html")}${host("b", "sub/p.html")}"), true)?
+        assert n.findings.is_empty()
+        assert nodes_with(n.document, "class", "t").len() == 2 && nodes_with(n.document, "src", "pic.png").len() == 2
+        assert nodes_with(n.document, "id", "a").len() == 1 && nodes_with(n.document, "id", "b").len() == 1
+        assert nodes_with(n.document, "fill", "url(#g)").len() <= 1
+    }
+}
+
+test "nested variables fill text and sources, and bad ones give a warning" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bfn")?
+        defer dir.close_quiet()
+        let part = "<html data-composition-variables='[{\"id\":\"name\",\"type\":\"string\",\"default\":\"Ada\"}]'><body><template><div data-composition-id=\"p\"><b class=\"n\" data-var-text=\"name\">-</b></div></template></body></html>"
+        let given = "<div id=\"a\" data-composition-id=\"p\" data-composition-src=\"p.html\" data-start=\"0\" data-duration=\"1\" data-variable-values='{\"name\":\"Budi\"}'></div>${host("b", "p.html")}"
+        let n = opened(dir, [("p.html", part)], page(given), true)?
+        let seen: Vec<str> = []
+        for node in nodes_with(n.document, "class", "n") { seen.push(n.document.text(node)) }
+        seen.sort()
+        assert seen == ["Ada", "Budi"] && n.findings.is_empty()
+        let bad = opened(dir, [], page("<div data-composition-id=\"q\" data-composition-src=\"p.html\" data-start=\"0\" data-duration=\"1\" data-variable-values=\"{oops\"></div>"), true)?
+        assert found(bad) == "invalid-variables film.html:2;"
+    }
+}
+
+test "nested files may use only the web files that a page or a part names" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bfn")?
+        defer dir.close_quiet()
+        let part = "<template><div data-composition-id=\"p\"><style>.a { background: url(https://cdn.test/a.png) }</style><img src=\"https://cdn.test/b.png\"><script>fetch('https://cdn.test/secret')</script></div></template>"
+        let n = opened(dir, [("p.html", part)], page(host("a", "p.html")), true)?
+        let store = media.assets.Store.open(dir.join("film.html")?, dir.join("cache")?, media.assets.Rules { offline: true })?
+        let .Some(names) = web.prefetch.listed(store, n.document).listed else { assert false; return }
+        assert names.contains("https://cdn.test/a.png") && names.contains("https://cdn.test/b.png") && !names.contains("https://cdn.test/secret")
+    }
+}

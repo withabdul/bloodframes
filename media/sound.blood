@@ -12,6 +12,8 @@ pub struct Track {
     volume: f64 = 1.0
     fade_in: f64 = 0.0
     fade_out: f64 = 0.0
+    loop_seconds: f64 = 0.0
+    loop_lead: f64 = 0.0
 }
 
 pub fn audible(move tracks: Vec<Track>, seconds: f64) -> Vec<Track> needs { std.sys.Process } fails { media.Failure } {
@@ -30,7 +32,7 @@ pub fn audible(move tracks: Vec<Track>, seconds: f64) -> Vec<Track> needs { std.
 pub fn input_args(tracks: [Track]) -> Vec<str> {
     let args: Vec<str> = []
     for t in tracks {
-        for a in ["-protocol_whitelist", "file", "-format_whitelist", media.SAFE_FORMATS.clone(), "-ss", "${t.media_start}", "-t", "${t.duration * t.rate}", "-i", t.path.clone()] {
+        for a in ["-protocol_whitelist", "file", "-format_whitelist", media.SAFE_FORMATS.clone(), "-ss", "${t.media_start}", "-t", "${if t.loop_seconds > 0.0 { t.loop_seconds } else { t.duration * t.rate }}", "-i", t.path.clone()] {
             args.push(a.clone())
         }
     }
@@ -46,6 +48,12 @@ fn tempo(rate: f64) -> str {
     }
     if left != 1.0 { out.push("atempo=$left,") }
     out
+}
+
+fn loops(t: Track) -> str {
+    if t.loop_seconds <= 0.0 { return "" }
+    let size = std.f64.round(t.loop_seconds * SAMPLE_RATE).to_u64()
+    ",aloop=loop=-1:size=$size,atrim=start=${t.loop_lead}:duration=${t.duration * t.rate},asetpts=PTS-STARTPTS"
 }
 
 fn fades(t: Track) -> str {
@@ -64,7 +72,7 @@ pub fn mix_filter(tracks: [Track], first_input: u64) -> str {
         let t = tracks[i]
         let volume = std.f64.clamp(t.volume, 0.0, MAX_VOLUME)
         let wait = std.f64.round(t.start * SAMPLE_RATE).to_u64()
-        out.push("[${first_input + i}:a:0]asetpts=PTS-STARTPTS,${tempo(t.rate)}aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=$volume${fades(t)},adelay=${wait}S:all=1[a$i];")
+        out.push("[${first_input + i}:a:0]asetpts=PTS-STARTPTS,${if t.loop_seconds > 0.0 { "" } else { tempo(t.rate) }}aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo${loops(t)}${if t.loop_seconds > 0.0 && t.rate != 1.0 { ",${tempo(t.rate)}anull" } else { "" }},volume=$volume${fades(t)},adelay=${wait}S:all=1[a$i];")
         names.push("[a$i]")
     }
     out.push("${names}amix=inputs=${tracks.len()}:duration=longest:normalize=0:dropout_transition=0,apad[mix]")

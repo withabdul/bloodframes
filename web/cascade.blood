@@ -664,7 +664,7 @@ fn Page.draft_at(page: Page, node: u64, above: web.css.Draft, t: f64) -> web.css
     let units = page.units_for(node)
     apply(mut d, page.decls[node], above, units, false)
     let settled = page.drafts[node].motions
-    let local = std.f64.max(t - page.clock.start_of(node), 0.0)
+    let local = std.f64.max(page.clock.local(node, t), 0.0)
     for i in 0..settled.names.len() {
         if page.find_keyframes(settled.names[i]) is .Some(spot) {
             let motion = settled.at(i)

@@ -25,8 +25,25 @@ fn Scripted.read_program(mut s: Scripted, node: u64, module: bool) -> Option<Pro
     let children = s.page.source.nodes[node].children
     if children.is_empty() { return .None }
     let first = s.page.source.nodes[children[0]].line
-    .Some(Program { node, code: "${blank_lines(first - std.num.min(first, 1))}${s.page.source.text(node)}", name: PAGE.clone(), module })
+    let base = first / web.nest.FILE_LINES * web.nest.FILE_LINES
+    let own = "${blank_lines(first - base - std.num.min(first - base, 1))}${web.nest.program_text(s.page.source, node, module)}"
+    .Some(Program { node, code: own, name: if base == 0 { PAGE.clone() } else { "$PAGE~$base" }, module })
 }
+
+fn Scripted.run_added(mut s: Scripted, node: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper, ScriptHost } {
+    s.apply(s.call("flush", ""))
+    let module = web.css.lower(s.page.source.attr(node, "type") ?? "").trim() == "module"
+    let found = s.read_program(node, module)
+    if found is .Some(p) {
+        let _ = s.call("enter", if module { "" } else { "$node" })
+        let _ = s.run(if module { .Module } else { .Script }, p.code, p.name)
+        s.take_reports()
+        let _ = s.call("enter", "")
+    }
+    let _ = s.call("ran", "$node ${if found.is_some() { "1" } else { "0" }}")
+}
+
+fn Scripted.renamed(s: Scripted, parts: [str]) -> str { web.nest.scope_at(s.page.source, id_of(parts[0])).renamed(parts[1]) }
 
 fn Scripted.read_code(s: Scripted, url: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } fails { media.Failure } {
     let path = s.assets.store.locate("", url)?
