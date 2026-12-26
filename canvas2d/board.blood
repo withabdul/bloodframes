@@ -2,6 +2,8 @@ namespace canvas2d
 
 const LARGEST_SIGMA: f64 = 500.0
 const LARGEST_REACH: f64 = 4000.0
+const STATE_BYTES: u64 = 512
+const STOP_BYTES: u64 = 40
 
 @derive(Copy)
 struct Shade { color: web.style.Rgba, blur: f64, x: f64, y: f64 }
@@ -28,7 +30,7 @@ struct State {
     clip: u64 = 0
 }
 
-struct Saved { state: State, paints: u64, clips: u64 }
+struct Saved { state: State, paints: u64, clips: u64, held: u64 }
 
 struct Scratch { acc: Vec<f32>, cov: Vec<u8>, open: Vec<u8>, line: Vec<u8>, spare: Vec<u8>, trail: Trail }
 
@@ -44,12 +46,13 @@ struct Board {
     blank: bool
     fresh: bool
     frame: u64
+    counted: u64
 }
 
 fn Scratch.new() -> Scratch { Scratch { acc: [], cov: [], open: [], line: [], spare: [], trail: Trail.new() } }
 
 fn Board.new(node: u64, w: u64, h: u64, opaque: bool) -> Board {
-    let b = Board { node, opaque, source: web.paint.Source { levels: [] }, state: State {}, saved: [], paints: [], clips: [], trail: Trail.new(), blank: false, fresh: false, frame: 0 }
+    let b = Board { node, opaque, source: web.paint.Source { levels: [] }, state: State {}, saved: [], paints: [], clips: [], trail: Trail.new(), blank: false, fresh: false, frame: 0, counted: 0 }
     b.resize(w, h)
     b
 }
@@ -72,7 +75,33 @@ fn Board.resize(mut b: Board, w: u64, h: u64) {
     b.fresh = true
 }
 
-fn Board.save(mut b: Board) { b.saved.push(Saved { state: b.state.clone(), paints: b.paints.len(), clips: b.clips.len() }) }
+fn Board.save(mut b: Board) {
+    let held = b.states_held() + STATE_BYTES
+    b.saved.push(Saved { state: b.state.clone(), paints: b.paints.len(), clips: b.clips.len(), held })
+}
+
+fn Paint.held(paint: Paint) -> u64 {
+    match paint {
+        .Gradient(g) => STATE_BYTES + g.stops.len() * STOP_BYTES + g.ramp.len()
+        .Pattern(_) => STATE_BYTES
+    }
+}
+
+fn Board.states_held(b: Board) -> u64 {
+    let total = b.state.dash.len() * 8
+    let paints: u64 = 0
+    let clips: u64 = 0
+    if b.saved.get_view(std.num.max(b.saved.len(), 1) - 1) is .Some(last) {
+        total += last.held
+        paints = last.paints
+        clips = last.clips
+    }
+    for paint in b.paints[paints..] { total += paint.held() }
+    for clip in b.clips[clips..] { total += STATE_BYTES + clip.cov.len() }
+    total
+}
+
+fn Board.held(b: Board) -> u64 { b.states_held() + b.trail.held() }
 
 fn Board.restore(mut b: Board) {
     let old = b.saved.pop() ?? return

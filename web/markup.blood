@@ -48,7 +48,7 @@ fn is_shape(tag: str) -> bool {
 }
 
 fn Builder.note(mut b: Builder, severity: web.dom.Severity, code: str, message: str, line: u64) {
-    b.findings.push(web.dom.Finding { severity, code: code.clone(), message: message.clone(), file: b.file.clone(), line })
+    web.dom.keep_finding(mut b.findings, web.dom.Finding { severity, code: code.clone(), message: message.clone(), file: b.file.clone(), line })
 }
 
 fn Builder.tag_at(b: Builder, node: u64) -> str {
@@ -218,6 +218,7 @@ fn Builder.decode(mut b: Builder, raw: str, first_line: u64) -> str {
 
 fn Builder.read_attrs(mut b: Builder, from: u64) -> (Vec<web.dom.Attr>, u64, bool) {
     let attrs: Vec<web.dom.Attr> = []
+    let names = Set.new<str>()
     let i = from
     let n = b.text.len()
     while i < n {
@@ -256,9 +257,7 @@ fn Builder.read_attrs(mut b: Builder, from: u64) -> (Vec<web.dom.Attr>, u64, boo
         }
         let line = b.line + b.text[b.at..start].count("\n")
         let decoded = b.decode(value, line)
-        let known = false
-        for attr in attrs { if attr.name == name { known = true } }
-        if known { b.note(.Warning, "duplicate-attribute", "Attribute `$name` is repeated. The first value is used", line) } else {
+        if !names.insert(name.clone()) { b.note(.Warning, "duplicate-attribute", "Attribute `$name` is repeated. The first value is used", line) } else {
             if name.starts_with("on") { b.note(.Warning, "no-effect", "Event attribute `$name` has no effect in a video", line) }
             attrs.push(web.dom.Attr { name, value: decoded })
         }
@@ -364,6 +363,10 @@ pub fn parse(text: str, file: str) -> Page {
     b.open.push(0)
     if b.text.starts_with("\u{feff}") { b.at = 3 }
     while b.at < b.text.len() {
+        if b.nodes.len() > web.dom.MOST_NODES {
+            b.note(.Error, "too-many-elements", web.dom.too_many_nodes(), b.line)
+            break
+        }
         let next = b.text.find_from("<", b.at) catch { NotFound => b.text.len() }
         while next + 1 < b.text.len() && !opens_tag(b.text.byte(next + 1)) { next = b.text.find_from("<", next + 1) catch { NotFound => b.text.len() } }
         if next + 1 == b.text.len() { next = b.text.len() }

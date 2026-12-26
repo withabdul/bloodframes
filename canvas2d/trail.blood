@@ -17,6 +17,8 @@ fn Trail.clear(mut t: Trail) {
     t.ended = false
 }
 
+fn Trail.held(t: Trail) -> u64 { t.path.pts.len() * 17 + t.path.starts.len() * 9 }
+
 fn Trail.is_empty(t: Trail) -> bool { t.path.pts.is_empty() }
 
 fn near_enough(v: f64) -> f64 { if std.f64.is_nan(v) { 0.0 } else { std.f64.clamp(v, -FARTHEST, FARTHEST) } }

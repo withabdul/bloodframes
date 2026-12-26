@@ -300,7 +300,7 @@ test "the CLI reference has exactly the options and exit codes of the program" {
         let real = [name.clone() for name in command.OPTIONS]
         for name in listed { assert real.contains(name) }
         let codes = [cells(row)[0].clone() for row in section(page, "Exit codes").lines() if row.starts_with("| ") && !row.starts_with("| Code") && !row.starts_with("| -")]
-        std.r#test.assert_eq("exit codes", std.text.join(codes, " "), "0 ${command.FILM_ERRORS} 2 3 ${command.WRONG_COMMAND}")
+        std.r#test.assert_eq("exit codes", std.text.join(codes, " "), "0 ${command.FILM_ERRORS} 2 3 4 ${command.WRONG_COMMAND}")
         assert std.sys.Fs.read_text("README.md")?.contains("Version ${command.VERSION}")
     }
 }

@@ -10,6 +10,7 @@ BfRecorder *bfscript_recorder_of(JSContext *ctx);
 int bfscript_ask_blood(JSContext *ctx, const char *payload);
 
 BfRecorder *bfscript_recorder_open(JSContext *ctx, JSValueConst bf);
+void bfscript_recorder_empty(BfRecorder *r);
 void bfscript_recorder_close(BfRecorder *r);
 size_t bfscript_recorder_size(const BfRecorder *r, uint32_t part);
 void bfscript_recorder_copy(const BfRecorder *r, uint32_t part, uint8_t *out, size_t length);

@@ -1,0 +1,3 @@
+buildconfig = "//toolchain/BUILDCONFIG.gn"
+script_executable = "python"
+exec_script_allowlist = []

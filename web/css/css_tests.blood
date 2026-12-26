@@ -222,3 +222,21 @@ test "long descendant selectors stay fast in deep trees" {
     assert matches_any(d, node, selectors("body > div${std.text.repeat(" div", 12)} > p") ?? [])
     assert std.perf.now_ns() - start < 2_000_000_000
 }
+
+fn ids_matching(d: web.dom.Document, text: str) -> str { std.text.join([d.attr(n, "id") ?? "" for n in d.in_order() if d.is_element(n) && matches_any(d, n, selectors(text) ?? [])], "") }
+
+test "sibling and position selectors agree with a walk over the siblings" {
+    let d = web.markup.parse("<body><p id=a class=k></p>x<i id=b></i><p id=c></p><i id=d></i><p id=e></p></body>", "a.html").document
+    for settled in [false, true] {
+        if settled { d.settle_places() }
+        for each in [(".k ~ p", "ce"), (".k + i", "b"), ("i + p", "ce"), ("i ~ i", "d"), ("p:nth-of-type(2)", "c"), ("i:last-of-type", "d"), ("#a:first-child, #e:last-child", "ae"), ("p:nth-last-child(3)", "c"), ("p:has(+ i)", "ac"), ("i:has(i)", "")] {
+            assert "${each.0} ${ids_matching(d, each.0)}" == "${each.0} ${each.1}"
+        }
+    }
+}
+
+test "broken selectors and very long values are refused" {
+    for text in [".a:has(> )", ":has(>)", "a >", ":has(> \u{b})", "a:has(b:has(c))"] { assert selectors(text).is_none() }
+    let sheet = Sheet.parse("${std.text.repeat("@media all{", 40)}a{color:red}${std.text.repeat("}", 40)}", "a.css", 1)
+    assert sheet.findings.any { f => f.code == "unsupported-at-rule" }
+}

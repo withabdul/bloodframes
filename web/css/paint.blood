@@ -17,7 +17,11 @@ fn stop_place(word: str, units: Units, turns: bool) -> Option<Term> {
     }
 }
 
+const MOST_STOPS: u64 = 1000
+const MOST_CALLS: u64 = 200
+
 fn gradient_stops(parts: [str], units: Units, current: web.style.Rgba, turns: bool) -> Option<Vec<web.style.Stop>> {
+    if parts.len() > MOST_STOPS { return .None }
     let marks: Vec<Mark> = []
     for part in parts {
         let words = split_top(part, SPACE)
@@ -319,6 +323,7 @@ fn calls(text: str) -> Option<Vec<Call>> {
             if close >= rest.len() { return .None }
             let .Some(call) = call_of(rest[0..close + 1]) else { return .None }
             out.push(call)
+            if out.len() > MOST_CALLS { return .None }
             rest = rest[close + 1..rest.len()].clone()
         }
     }

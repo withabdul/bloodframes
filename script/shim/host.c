@@ -18,6 +18,7 @@ static DWORD bf_utc_zone(TIME_ZONE_INFORMATION *zone) {
 #include "../../gl/shim/webgl.h"
 #include "../../canvas2d/shim/recorder.h"
 
+enum { MOST_MESSAGE = 128 * 1024 * 1024 };
 enum { FIBER_STACK = 4 * 1024 * 1024, SCRIPT_STACK = 1024 * 1024 };
 enum { DONE = 0, FAILED = 1, ASKING = 2 };
 
@@ -29,6 +30,7 @@ typedef struct {
     size_t text_len;
     double now_ms;
     uint64_t deadline;
+    uint64_t memory;
     int kind;
     char *source;
     size_t source_len;
@@ -160,9 +162,11 @@ static void set_text(BfScript *s, const char *text, size_t len) {
     s->text_len = len;
 }
 
+enum { CLOCK_EVERY = 500 };
+
 static int out_of_time(JSContext *ctx, void *opaque) {
     BfScript *s = opaque;
-    (void)ctx;
+    ctx->interrupt_counter = CLOCK_EVERY;
     return s->deadline && js__hrtime_ns() > s->deadline;
 }
 
@@ -191,6 +195,7 @@ static uint32_t ask(BfScript *s, const char *payload, size_t len) {
     set_text(s, payload, len);
     s->state = ASKING;
     to_caller(s);
+    s->ctx->interrupt_counter = 1;
     return s->answer_ok;
 }
 
@@ -204,11 +209,19 @@ int bfscript_ask_blood(JSContext *ctx, const char *payload) {
     return 0;
 }
 
+static JSValue too_much_text(JSContext *ctx) {
+    return JS_ThrowRangeError(ctx, "the scripts change more than %d MB of text in one step", MOST_MESSAGE >> 20);
+}
+
 static JSValue host_ask(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
     BfScript *s = JS_GetContextOpaque(ctx);
     size_t len;
     const char *payload = JS_ToCStringLen(ctx, &len, argv[0]);
     if (!payload) return JS_EXCEPTION;
+    if (len > MOST_MESSAGE) {
+        JS_FreeCString(ctx, payload);
+        return too_much_text(ctx);
+    }
     uint32_t ok = ask(s, payload, len);
     JS_FreeCString(ctx, payload);
     if (!s->answer) return JS_ThrowOutOfMemory(ctx);
@@ -234,8 +247,8 @@ static JSValue host_base64(JSContext *ctx, JSValueConst self, int argc, JSValueC
     size_t len, at = 0;
     uint8_t *bytes = JS_GetArrayBuffer(ctx, &len, argv[0]);
     if (!bytes) return JS_ThrowTypeError(ctx, "base64 needs bytes");
-    char *out = malloc(len / 3 * 4 + 5);
-    if (!out) return JS_ThrowOutOfMemory(ctx);
+    char *out = js_malloc(ctx, len / 3 * 4 + 5);
+    if (!out) return JS_EXCEPTION;
     for (size_t i = 0; i < len; i += 3) {
         uint32_t v = (uint32_t)bytes[i] << 16 | (i + 1 < len ? bytes[i + 1] << 8 : 0) | (i + 2 < len ? bytes[i + 2] : 0);
         out[at++] = SIGNS[v >> 18];
@@ -244,7 +257,7 @@ static JSValue host_base64(JSContext *ctx, JSValueConst self, int argc, JSValueC
         out[at++] = i + 2 < len ? SIGNS[v & 63] : '=';
     }
     JSValue text = JS_NewStringLen(ctx, out, at);
-    free(out);
+    js_free(ctx, out);
     return text;
 }
 
@@ -328,9 +341,9 @@ static void track_rejection(JSContext *ctx, JSValueConst promise, JSValueConst r
 }
 
 static int fatal(BfScript *s, JSValue error) {
-    const char *text = JS_ToCString(s->ctx, error);
+    const char *text = JS_IsNull(error) ? NULL : JS_ToCString(s->ctx, error);
     if (!text) JS_FreeValue(s->ctx, JS_GetException(s->ctx));
-    const char *shown = text ? text : "the script failed";
+    const char *shown = text ? text : "InternalError: out of memory";
     if (s->deadline && js__hrtime_ns() > s->deadline) shown = "the script ran for too long and was stopped";
     set_text(s, shown, strlen(shown));
     if (text) JS_FreeCString(s->ctx, text);
@@ -392,9 +405,13 @@ static int run_one(BfScript *s) {
     if (JS_IsString(v)) {
         size_t len;
         const char *text = JS_ToCStringLen(ctx, &len, v);
-        if (text) {
-            set_text(s, text, len);
-            JS_FreeCString(ctx, text);
+        int fits = text && len <= MOST_MESSAGE;
+        if (fits) set_text(s, text, len);
+        if (text) JS_FreeCString(ctx, text);
+        if (!fits) {
+            JS_FreeValue(ctx, v);
+            if (text) too_much_text(ctx);
+            return fatal(s, JS_GetException(ctx));
         }
     }
     JS_FreeValue(ctx, v);
@@ -442,6 +459,7 @@ void bfscript_close(uint64_t handle) {
         }
         JS_FreeValue(s->ctx, s->bf);
         js_free_rt(s->rt, s->answer);
+        bfscript_recorder_empty(s->recorder);
         JS_FreeContext(s->ctx);
     }
     if (s->rt) JS_FreeRuntime(s->rt);
@@ -459,6 +477,11 @@ void bfscript_close(uint64_t handle) {
     free(s);
 }
 
+void bfscript_hold_memory(uint64_t handle, uint64_t bytes) {
+    BfScript *s = (BfScript *)(uintptr_t)handle;
+    JS_SetMemoryLimit(s->rt, bytes < s->memory ? (size_t)(s->memory - bytes) : 1);
+}
+
 uint64_t bfscript_open(uint64_t memory) {
     BfScript *s = calloc(1, sizeof *s);
     if (!s) return 0;
@@ -469,6 +492,7 @@ uint64_t bfscript_open(uint64_t memory) {
         bfscript_close((uint64_t)(uintptr_t)s);
         return 0;
     }
+    s->memory = memory;
     JS_SetMemoryLimit(s->rt, (size_t)memory);
     JS_SetMaxStackSize(s->rt, SCRIPT_STACK);
     JS_SetContextOpaque(s->ctx, s);

@@ -221,6 +221,24 @@ test "variables that grow without end are refused" {
     assert long.at(0.0)[node_of(long, "a")].font_family.len() == 5001
 }
 
+test "the rule index keeps the order of the style sheet" {
+    let page = page_of("* { width: 1px } .b { width: 2px } p { width: 3px } .a { width: 4px } .b.a { width: 5px } :is(p) { height: 6px } i, .c { height: 7px } #n { height: 8px } p.c { height: 9px }", "<p id=m class='a b a'></p><p id=n class=c></p><i id=o class=c></i>")
+    let styles = page.at(0.0)
+    let sides = [page_side(styles[node_of(page, id)].width) for id in ["m", "n", "o"]]
+    assert sides == [5.0, 3.0, 1.0]
+    assert [page_side(styles[node_of(page, id)].height) for id in ["m", "n", "o"]] == [6.0, 8.0, 7.0]
+}
+
+fn page_side(size: web.style.Length) -> f64 { if size is .Px(v) { v } else { -1.0 } }
+
+test "style values have a memory limit" {
+    let long = std.text.repeat("a", 60000)
+    let page = page_of("i { --x: $long; --y: var(--x) var(--x); --z: var(--n) }", std.text.repeat("<i style='--n: 1'></i>", 20000))
+    let start = std.perf.now_ns()
+    let _ = page.at(0.0)
+    assert codes(page) == ["style-memory"] && std.perf.now_ns() - start < 4_000_000_000
+}
+
 fn sized(attributes: str, before: str, after: str) -> Page {
     let parsed = web.markup.parse("<body>$before<div data-composition-id=main data-duration=1 $attributes></div>$after</body>", "film.html")
     Page.new(parsed.document, "film.html", [], Map.new<u64, f64>())

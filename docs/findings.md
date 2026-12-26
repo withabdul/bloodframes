@@ -40,6 +40,9 @@ A test compares this table with the codes in the source.
 | `native-look` | warning | A `<button>` has no border and background of its own | Set `border` and `background` |
 | `block-in-inline` | warning | An inline element holds a block | Use `<div>` for the outer element, or `display: block` |
 | `too-deep` | error | Elements are more than 512 levels deep | Remove wrapper elements, and look for tags that are not closed |
+| `too-many-elements` | error | The page has more than 100000 elements and texts | Use fewer elements, or draw small parts in one canvas |
+| `too-much-text` | error | More than 200000 characters show at one time | Show less text at one time |
+| `many-findings` | warning | There are more than 1000 findings. The others are not shown | Correct the first findings, then run `lint` again |
 | `unknown-reference` | error | `<use>` names an `id` that is not there | Correct the `href` |
 
 ## CSS
@@ -55,6 +58,8 @@ A test compares this table with the codes in the source.
 | `unsupported-keyframe` | error | A keyframe has a bad position, or changes `--x` or `content` | Use `from`, `to` or percentages, and animate usual properties |
 | `unknown-animation` | error | No `@keyframes` has this name | Add it, or correct the name |
 | `undefined-variable` | error | `var(--x)` has no value and no fallback | Define `--x`, or write `var(--x, fallback)` |
+| `style-memory` | error | The CSS values of all elements together have more than 128 MB of text | Use shorter custom properties, on fewer elements |
+| `too-many-imports` | error | The film has more than 64 stylesheets | Put several files in one |
 | `animation-jumps` | warning | Two keyframes cannot be mixed, so the value jumps in the middle | Use the same functions in the same order in each keyframe |
 | `no-transition` | warning | `transition` does not run | Use `@keyframes` or a GSAP tween |
 | `no-effect` | warning | The property or attribute does nothing in a video, for example `cursor` or `onclick` | Remove it, or ignore the message |
@@ -76,7 +81,7 @@ A test compares this table with the codes in the source.
 | Code | Level | Meaning | Fix |
 | --- | --- | --- | --- |
 | `nested-cycle` | error | A file contains itself | Remove one `data-composition-src` |
-| `nested-limit` | error | More than 20 levels of files, or more than 200000 elements | Use fewer nested files |
+| `nested-limit` | error | More than 20 levels of files, more than 100000 elements, or more than 128 MB of text | Use fewer nested files |
 | `unsupported-nested-file` | error | A script added `data-composition-src` | Write the host element in the HTML |
 | `invalid-variables` | warning | A variable list or value is not valid JSON of the right kind | Correct the JSON. See [film-format.md](film-format.md#variables) |
 | `unknown-variable` | warning | `data-variable-values` has a name that the nested file does not declare | Correct the name, or add it to `data-composition-variables` of the nested file |
@@ -87,6 +92,7 @@ A test compares this table with the codes in the source.
 | --- | --- | --- | --- |
 | `script-error` | error | A script failed, or it uses a part of the browser that is not supported | Read the message, and correct this line |
 | `script-stopped` | error | A script ran too long or used too much memory | Look for a loop that does not end |
+| `script-memory` | error | Scripts, page text, and saved canvas states and paths need more than 512 MB together | Make shorter paths and less text |
 | `slow-setup` | error | The page was not ready after 20 seconds | Do less work before the first frame |
 | `slow-frame` | error | A promise in `waitUntil` did not end | Give it work that needs no timer and no network |
 | `missing-timeline` | warning | A composition has no GSAP timeline in `window.__timelines` | Register it, or add `data-no-timeline` to the element |

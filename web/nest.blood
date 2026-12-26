@@ -2,7 +2,7 @@ namespace web.nest
 
 pub const FILE_LINES: u64 = 1048576
 const MOST_LEVELS: u64 = 20
-const MOST_NODES: u64 = 200000
+const MOST_BYTES: u64 = 134217728
 const ID: str = "data-composition-id"
 const SRC: str = "data-composition-src"
 const DECLARED: str = "data-composition-variables"
@@ -27,6 +27,7 @@ struct Nest {
     mounts: Vec<Mount>
     links: Vec<u64>
     scripts: Vec<u64>
+    bytes: u64
 }
 
 pub fn place(files: [str], line: u64) -> (str, u64) {
@@ -333,8 +334,13 @@ fn Nest.mount(mut n: Nest, host: Host) needs { std.sys.Env, std.sys.Fs, std.sys.
         n.note(.Error, "nested-limit", "Compositions can be nested $MOST_LEVELS files deep at most", node)
         return
     }
-    if n.d.nodes.len() + source.document.nodes.len() > MOST_NODES {
-        n.note(.Error, "nested-limit", "The nested compositions have more than $MOST_NODES elements together", node)
+    if n.d.nodes.len() + source.document.nodes.len() > web.dom.MOST_NODES {
+        n.note(.Error, "nested-limit", "The nested compositions have more than ${web.dom.MOST_NODES} elements together", node)
+        return
+    }
+    n.bytes += source.document.held()
+    if n.bytes > MOST_BYTES {
+        n.note(.Error, "nested-limit", "The nested compositions have more than ${MOST_BYTES >> 20} MB of text together", node)
         return
     }
     if level_of(n.d, node) + source.levels > web.markup.MOST_LEVELS {
@@ -671,7 +677,7 @@ pub fn mounted(parsed: web.dom.Document, path: str, store: media.assets.Store) -
     if is_plain(parsed) { return Nested { document: parsed.clone(), files: [path.clone()], findings: [] } }
     let n = Nest {
         store: store.clone(), d: parsed.clone(), files: [path.clone()], findings: [], sources: Map.new<str, Option<Source>>()
-        counts: Map.new<str, u64>(), used: Map.new<str, u64>(), waiting: [], mounts: [], links: [], scripts: []
+        counts: Map.new<str, u64>(), used: Map.new<str, u64>(), waiting: [], mounts: [], links: [], scripts: [], bytes: 0
     }
     n.open_template()
     n.keep_templates()

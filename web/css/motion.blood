@@ -88,9 +88,12 @@ fn repeat_count(text: str) -> Option<f64> {
     if v < 0.0 { .None } else { .Some(v) }
 }
 
+const MOST_ANIMATIONS: u64 = 200
+
 pub fn Motions.set(mut m: Motions, name: str, value: str) -> Option<bool> {
     if !name.starts_with("animation") { return .None }
     let parts = split_top(value, COMMA)
+    if parts.len() > MOST_ANIMATIONS { return .Some(false) }
     if name == "animation" { return .Some(m.set_all(parts)) }
     match name {
         "animation-name" => { m.names = [if part == "none" { "" } else { unquote(part) } for part in parts] }

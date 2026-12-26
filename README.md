@@ -99,7 +99,7 @@ blood build --release -o out/bloodframes.exe
 sh gl/fetch-angle.sh out
 ```
 
-The second command downloads the two WebGL files and checks their hashes. To run the tests:
+The second command downloads the two WebGL files and checks their hashes. If you built them with `sh gl/angle/build.sh`, it copies your files. [Architecture](ARCHITECTURE.md#angle) tells you more. To run the tests:
 
 ```sh
 sh setup-tests.sh

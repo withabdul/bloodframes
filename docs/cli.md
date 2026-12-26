@@ -28,6 +28,7 @@ bloodframes render film.html -o film.mp4 [--fps 30]
 | `--offline` | all | Uses only files that were downloaded before. See [network.md](network.md) |
 | `--allow-outside` | all | Allows local files outside the folder of the film |
 | `--allow-script-network` | all | Allows scripts to download any public address |
+| `--memory-limit` | all | Stops the command when the engine and ffmpeg together use more than this number of MB. The least is 256. The default is 8192, or 3/4 of the memory of the computer if that is less. `off` removes the limit. The environment variable `BLOODFRAMES_MEMORY_LIMIT` does the same. This works only on Windows |
 
 With one `--at`, the picture has the name from `-o`. With more, the time is added: `-o frame.png --at 1 --at 2.5` writes `frame-1.0s.png` and `frame-2.5s.png`.
 
@@ -43,6 +44,7 @@ A file that exists is replaced, but only after the command succeeds. If the comm
 | 1 | The film has errors, or a file or a tool is missing |
 | 2 | The GPU did not work. Only `intro` uses this code |
 | 3 | ffmpeg failed, or the output file could not be written |
+| 4 | The engine and ffmpeg used more memory than `--memory-limit` allows. A `.part` file can stay in the output folder |
 | 64 | Wrong command or option |
 
 ## Output

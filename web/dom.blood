@@ -1,5 +1,9 @@
 namespace web.dom
 
+pub const MOST_NODES: u64 = 100000
+const NODE_BYTES: u64 = 160
+const ATTR_BYTES: u64 = 48
+
 pub struct Attr { name: str, value: str }
 
 pub enum Kind {
@@ -9,12 +13,87 @@ pub enum Kind {
 
 pub struct Node { kind: Kind, parent: Option<u64>, children: Vec<u64>, line: u64 }
 
-pub struct Document { nodes: Vec<Node>, root: u64 }
+@derive(Copy)
+pub struct Place { at: u64 = 0, count: u64 = 0, tag_at: u64 = 0, tag_count: u64 = 0, before: Option<u64> = .None, after: Option<u64> = .None }
+
+pub struct Document { nodes: Vec<Node>, root: u64, places: Vec<Place> = [] }
 
 @derive(Copy, Eq, Show)
 pub enum Severity { Error, Warning }
 
 pub struct Finding { severity: Severity, code: str, message: str, file: str, line: u64 }
+
+fn Node.held(node: Node) -> u64 {
+    let total = NODE_BYTES + node.children.len() * 8
+    match node.kind {
+        .Element { attrs, .. } => { for attr in attrs { total += ATTR_BYTES + attr.name.len() + attr.value.len() } }
+        .Text { value } => { total += value.len() }
+    }
+    total
+}
+
+pub fn Document.held(d: Document) -> u64 {
+    let total: u64 = 0
+    for node in d.nodes { total += node.held() }
+    total
+}
+
+pub fn too_many_nodes() -> str { "The page has more than $MOST_NODES elements and texts" }
+
+const MOST_FINDINGS: u64 = 1000
+
+fn has_error(findings: [Finding]) -> bool {
+    for f in findings { if f.severity == .Error { return true } }
+    false
+}
+
+fn first_line(severity: Severity, code: str, message: str, file: str) -> Finding { Finding { severity, code: code.clone(), message: message.clone(), file: file.clone(), line: 1 } }
+
+pub fn keep_finding(mut findings: Vec<Finding>, move f: Finding) {
+    if findings.len() < MOST_FINDINGS || (findings.len() > MOST_FINDINGS && f.severity == .Error && !has_error(findings)) {
+        findings.push(move f)
+        return
+    }
+    if findings.len() > MOST_FINDINGS { return }
+    findings.push(first_line(.Warning, "many-findings", "Only the first $MOST_FINDINGS findings are shown", f.file))
+    if f.severity == .Error { findings.push(move f) }
+}
+
+fn Document.is_sibling(d: Document, node: u64) -> bool { d.nodes[node].kind is .Element { tag, .. } && !tag.starts_with("::") }
+
+fn Document.places_in(d: Document, parent: u64) -> Vec<(u64, Place)> {
+    let out: Vec<(u64, Place)> = []
+    let tags = Map.new<str, u64>()
+    let before: Option<u64> = .None
+    for child in d.nodes[parent].children {
+        if !d.is_sibling(child) { continue }
+        let tag = d.tag(child)
+        let tag_at = tags.lookup(tag) ?? 0
+        tags.insert(tag, tag_at + 1)
+        out.push((child, Place { at: out.len(), tag_at, before }))
+        before = .Some(child)
+    }
+    for i in 0..out.len() {
+        out[i].1.count = out.len()
+        if i + 1 < out.len() { out[i].1.after = .Some(out[i + 1].0) }
+        out[i].1.tag_count = tags.lookup(d.tag(out[i].0)) ?? 1
+    }
+    out
+}
+
+pub fn Document.settle_places(mut d: Document) {
+    d.places = Vec.filled<Place>(d.nodes.len(), Place { count: 1, tag_count: 1 })
+    for parent in 0..d.nodes.len() {
+        if d.nodes[parent].children.is_empty() { continue }
+        for found in d.places_in(parent) { d.places[found.0] = found.1 }
+    }
+}
+
+pub fn Document.place(d: Document, node: u64) -> Place {
+    if d.places.len() == d.nodes.len() { return d.places[node] }
+    if d.nodes[node].parent is .Some(parent) { for found in d.places_in(parent) { if found.0 == node { return found.1 } } }
+    Place { count: 1, tag_count: 1 }
+}
 
 pub fn Document.tag(d: Document, node: u64) -> str {
     match d.nodes[node].kind {

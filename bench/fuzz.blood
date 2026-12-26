@@ -1,0 +1,156 @@
+namespace bench.fuzz
+
+const USAGE: str = "fuzz TARGET SEED SECONDS SEED_FILE...   or   fuzz TARGET SEED case:NUMBER SEED_FILE..."
+const MARKS: [str; 20] = ["{", "}", "(", ")", "\"", "'", "<", ">", "&", ";", ":", ",", "/*", "@media ", "var(--a)", "1e999", "-1", "NaN", "\u{0}", "\u{202e}"]
+const SLOW_MS: f64 = 3000.0
+
+enum Target { Woff, Pam, Probe, Path, Page, Css }
+
+fn target_of(name: str) -> Option<Target> {
+    match name {
+        "woff" => .Some(.Woff)
+        "pam" => .Some(.Pam)
+        "probe" => .Some(.Probe)
+        "path" => .Some(.Path)
+        "page" => .Some(.Page)
+        "css" => .Some(.Css)
+        _ => .None
+    }
+}
+
+fn below(mut r: noise.Rng, count: u64) -> u64 { std.num.min((r.next() * count.to_f64()).to_u64(), std.num.max(count, 1) - 1) }
+
+fn odd_byte(mut r: noise.Rng) -> u8 { [0u8, 1, 127, 128, 255, 254, 253, 32][below(mut r, 8)] }
+
+fn add_all(mut out: Vec<u8>, more: [u8]) { for b in more { out.push(b) } }
+
+fn changed(mut r: noise.Rng, source: [u8], other: [u8]) -> Vec<u8> {
+    let out = source.to_vec()
+    for _ in 0..1 + below(mut r, 8) {
+        if out.is_empty() { return out }
+        let at = below(mut r, out.len())
+        let count = std.num.min(1 + below(mut r, if r.next() < 0.8 { 16 } else { 4096 }), out.len() - at)
+        match below(mut r, 7) {
+            0 => { out[at] = (below(mut r, 256)).to_u8() }
+            1 => { out[at] = odd_byte(mut r) }
+            2 => { out[at] = out[at] ^ (1u8 << below(mut r, 8).to_u8()) }
+            3 => {
+                let kept = out.view_of()[0..at].to_vec()
+                add_all(mut kept, out.view_of()[at + count..])
+                out = move kept
+            }
+            4 => {
+                let kept = out.view_of()[0..at + count].to_vec()
+                add_all(mut kept, out.view_of()[at..])
+                out = move kept
+            }
+            5 => {
+                let kept = out.view_of()[0..at].to_vec()
+                add_all(mut kept, std.bytes.of_str(MARKS[below(mut r, MARKS.len())]).view_of())
+                add_all(mut kept, out.view_of()[at..])
+                out = move kept
+            }
+            _ => {
+                let from = below(mut r, other.len())
+                let kept = out.view_of()[0..at].to_vec()
+                add_all(mut kept, other[from..std.num.min(from + count, other.len())])
+                add_all(mut kept, out.view_of()[at..])
+                out = move kept
+            }
+        }
+    }
+    out
+}
+
+fn as_text(bytes: [u8]) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < bytes.len() {
+        let end = at
+        while end < bytes.len() && bytes[end] < 128 { end += 1 }
+        out.push(std.text.from_utf8_slice(bytes[at..end]) ?? "")
+        if end < bytes.len() { out.push("é") }
+        at = end + 1
+    }
+    out
+}
+
+fn try_font(bytes: [u8]) -> bool needs { text.Shaper } {
+    let set = text.FontSet.empty()
+    let done = (try set.add(text.FaceSource { family: "f" }, bytes)).is_ok()
+    if done {
+        let p = text.Paragraph.new(set, [text.Item.Text { value: "Affi \u{628}\u{644}\u{627} \u{1f600}", style: text.TextStyle { families: ["f"] } }], .Normal)
+        done = p.lines(set, 40.0).len() > 0
+    }
+    set.close()
+    done
+}
+
+fn draw_page(html: str, t: f64, fonts: text.FontSet) -> bool needs { text.Shaper } {
+    let parsed = web.markup.parse(html, "f.html")
+    let sheets: Vec<web.css.Sheet> = []
+    for source in web.cascade.sheet_sources(parsed.document) {
+        if source is .Embedded { text: css, line } { sheets.push(web.css.Sheet.parse(css, "f.html", line)) }
+    }
+    let page = web.cascade.Page.new(parsed.document, "f.html", sheets, Map.new<u64, f64>())
+    let styles = page.at(t)
+    let tree = web.layout.arrange(page, styles, fonts, Map.new<u64, web.box.Natural>())
+    let outlines = text.Outlines.new()
+    let picture = web.compose.compose(web.compose.Scene { document: page.document, styles, tree, fonts, shelf: web.compose.Shelf.new() }, 64, 48, mut outlines)
+    web.paint.paint(picture, []).px.len() == 12288
+}
+
+fn run_case(target: Target, bytes: [u8], fonts: text.FontSet) -> bool needs { text.Shaper } {
+    match target {
+        .Woff => try_font(bytes)
+        .Pam => {
+            let whole = std.bytes.Bytes.with_capacity(bytes.len())
+            whole.push_bytes(bytes)
+            if media.images.from_pam(move whole) is .Some(p) { p.image().w > 0 } else { false }
+        }
+        .Probe => media.video.read_info(as_text(bytes)).has_picture
+        .Path => (try web.svg_path.parse(as_text(bytes))).is_ok()
+        .Page => draw_page(as_text(bytes), 0.4, fonts)
+        .Css => draw_page("<style>${as_text(bytes)}</style><div data-composition-id=m data-width=64 data-height=48 data-duration=2 class=a id=a><p class=b>x</p><span>y</span></div>", 0.4, fonts)
+    }
+}
+
+fn case_bytes(seed: u64, index: u64, seeds: [Vec<u8>]) -> Vec<u8> {
+    let r = noise.Rng.new(((seed * 1000003 + index * 7919 + 1) % 4294967291).to_u32())
+    let source = seeds[below(mut r, seeds.len())].clone()
+    changed(mut r, source, seeds[below(mut r, seeds.len())])
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host, text.Shaper } {
+        let args = std.os.args()
+        let found = if args.len() < 4 { Option.None<Target> } else { target_of(args[0]) }
+        let .Some(target) = found else {
+            std.sys.Stdio.eprintln(USAGE)
+            return 64
+        }
+        let seed = std.num.parse_u64(args[1]) ?? 1
+        let seeds: Vec<Vec<u8>> = []
+        for i in 3..args.len() { seeds.push(std.sys.Fs.read(args[i])?) }
+        let fonts = text.FontSet.bundled()
+        if args[2].starts_with("case:") {
+            let bytes = case_bytes(seed, std.num.parse_u64(args[2][5..args[2].len()]) ?? 0, seeds)
+            std.sys.Fs.write("out/case.bin", bytes)?
+            std.sys.Stdio.eprintln("${run_case(target, bytes, fonts)}")
+            return 0
+        }
+        let until = std.perf.now_ns() + (std.num.parse_u64(args[2]) ?? 10) * 1000000000
+        let index: u64 = 0
+        let good: u64 = 0
+        while std.perf.now_ns() < until {
+            if index % 100 == 0 { std.sys.Stdio.eprintln("at $index") }
+            let began = std.perf.now_ns()
+            if run_case(target, case_bytes(seed, index, seeds), fonts) { good += 1 }
+            let ms = (std.perf.now_ns() - began).to_f64() / 1000000.0
+            if ms > SLOW_MS { std.sys.Stdio.eprintln("slow case $index: $ms ms") }
+            index += 1
+        }
+        std.sys.Stdio.eprintln("done: $index cases, $good accepted")
+        0
+    }
+}

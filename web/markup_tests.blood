@@ -76,3 +76,10 @@ test "raw text ends only at its own tag" {
     let style = d.nodes[d.nodes[0].children[0]].children[0]
     assert d.text(style) == "a</styles>b"
 }
+
+test "a page has a limit for elements and for findings" {
+    let full = parse("<body>${std.text.repeat("<i></i>", web.dom.MOST_NODES + 10)}</body>", "a.html")
+    assert full.document.nodes.len() <= web.dom.MOST_NODES + 1 && full.findings.any { f => f.code == "too-many-elements" }
+    let noisy = parse("<body>${std.text.repeat("<i a a></i>", 3000)}</body>", "a.html")
+    assert noisy.findings.len() == 1001 && noisy.findings[1000].code == "many-findings"
+}

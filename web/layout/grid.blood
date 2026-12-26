@@ -136,13 +136,34 @@ fn Axis.lane(axis: Axis, start: web.style.GridLine, end: web.style.GridLine) -> 
     Lane { start: .None, span }
 }
 
-fn meets(taken: [Spot], spot: Spot) -> bool {
-    for t in taken { if spot.x < t.x + t.w && t.x < spot.x + spot.w && spot.y < t.y + t.h && t.y < spot.y + spot.h { return true } }
-    false
+const BAND: i64 = 8
+
+@derive(Copy, Eq, Hash)
+struct Want { x: Option<i64>, w: i64, h: i64 }
+
+struct Taken { bands: Map<i64, Vec<Spot>>, reached: Map<Want, (i64, i64)> }
+
+fn Spot.meets(a: Spot, b: Spot) -> bool { a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h }
+
+fn band_of(y: i64) -> i64 { std.i64.div_floor(y, BAND) }
+
+fn Taken.add(mut t: Taken, spot: Spot) {
+    for band in band_of(spot.y)..=band_of(spot.y + spot.h - 1) {
+        let list = t.bands.remove(band) ?? []
+        list.push(spot)
+        t.bands.insert(band, move list)
+    }
+}
+
+fn Taken.in_way(t: Taken, spot: Spot) -> Option<Spot> {
+    for band in band_of(spot.y)..=band_of(spot.y + spot.h - 1) {
+        if t.bands.get_view(band) is .Some(list) { for one in list.view_of() { if spot.meets(one) { return .Some(one) } } }
+    }
+    .None
 }
 
 fn settle_spots(lanes: [(Lane, Lane)], columns: i64, dense: bool) -> (Vec<Spot>, i64) {
-    let taken: Vec<Spot> = []
+    let taken = Taken { bands: Map.new<i64, Vec<Spot>>(), reached: Map.new<Want, (i64, i64)>() }
     let out = Vec.filled<Spot>(lanes.len(), Spot { x: 0, y: 0, w: 1, h: 1 })
     let wide = std.num.max(columns, 1)
     let low: i64 = 0
@@ -157,17 +178,17 @@ fn settle_spots(lanes: [(Lane, Lane)], columns: i64, dense: bool) -> (Vec<Spot>,
         let (across, down) = lanes[i]
         if across.start is .Some(x) && down.start is .Some(y) {
             out[i] = Spot { x, y, w: across.span, h: down.span }
-            taken.push(out[i])
+            taken.add(out[i])
         }
     }
     for i in 0..lanes.len() {
         let (across, down) = lanes[i]
         if across.start.is_some() || down.start.is_none() { continue }
         let spot = Spot { x: low, y: down.start ?? 0, w: across.span, h: down.span }
-        while meets(taken, spot) { spot.x += 1 }
+        while taken.in_way(spot) is .Some(other) { spot.x = other.x + other.w }
         wide = std.num.max(wide, spot.x + spot.w)
         out[i] = spot
-        taken.push(spot)
+        taken.add(spot)
     }
     let top: i64 = 0
     for pair in lanes { if pair.1.start is .Some(y) { top = std.num.min(top, y) } }
@@ -176,28 +197,32 @@ fn settle_spots(lanes: [(Lane, Lane)], columns: i64, dense: bool) -> (Vec<Spot>,
     for i in 0..lanes.len() {
         let (across, down) = lanes[i]
         if down.start.is_some() { continue }
+        let want = Want { x: across.start, w: across.span, h: down.span }
         if dense {
-            x = low
-            y = top
+            let (from_x, from_y) = taken.reached.lookup(want) ?? (low, top)
+            x = from_x
+            y = from_y
         }
         let spot = Spot { x, y, w: across.span, h: down.span }
         if across.start is .Some(own) {
             if own < x && !dense { spot.y += 1 }
             spot.x = own
-            while meets(taken, spot) { spot.y += 1 }
+            while taken.in_way(spot) is .Some(other) { spot.y = other.y + other.h }
         } else {
-            while spot.x + spot.w > wide || meets(taken, spot) {
-                spot.x += 1
+            while true {
                 if spot.x + spot.w > wide {
                     spot.x = low
                     spot.y += 1
                 }
+                let .Some(other) = taken.in_way(spot) else { break }
+                spot.x = other.x + other.w
             }
         }
         x = spot.x
         y = spot.y
         out[i] = spot
-        taken.push(spot)
+        taken.add(spot)
+        if dense { taken.reached.insert(want, (x, y)) }
     }
     (out, low)
 }
@@ -251,20 +276,20 @@ fn range_sum(v: [f64], gaps: [f64], from: u64, to: u64) -> f64 {
 fn share(track: web.style.TrackSize) -> f64 { if track.high is .Share(v) { v } else { 0.0 } }
 
 fn flex_unit(sizes: [web.style.TrackSize], base: [f64], gaps: [f64], from: u64, to: u64, room: f64) -> f64 {
-    let fixed = Vec.filled<bool>(sizes.len(), false)
+    let fixed = Vec.filled<bool>(to - from, false)
     for _ in from..to + 1 {
         let left = room
         let sum = 0.0
         for i in from..to {
             if i > from { left -= gaps[i] }
-            if share(sizes[i]) > 0.0 && !fixed[i] { sum += share(sizes[i]) } else { left -= base[i] }
+            if share(sizes[i]) > 0.0 && !fixed[i - from] { sum += share(sizes[i]) } else { left -= base[i] }
         }
         if sum <= 0.0 { return 0.0 }
         let unit = more(left, 0.0) / more(sum, 1.0)
         let again = false
         for i in from..to {
-            if share(sizes[i]) > 0.0 && !fixed[i] && unit * share(sizes[i]) < base[i] - 0.0001 {
-                fixed[i] = true
+            if share(sizes[i]) > 0.0 && !fixed[i - from] && unit * share(sizes[i]) < base[i] - 0.0001 {
+                fixed[i - from] = true
                 again = true
             }
         }
@@ -312,12 +337,14 @@ fn Axis.solve(axis: Axis, loads: [Load], room: Option<f64>, gap: f64, stretches:
         for wanted in [load.min, load.max] {
             let open = [i for i in load.from..load.to if is_intrinsic(sizes[i].high, room) && (wanted == load.min || !(sizes[i].high is .MinContent))]
             if open.is_empty() { continue }
-            let now = Vec.filled<f64>(n, 0.0)
-            for i in load.from..load.to { now[i] = if std.f64.is_finite(limit[i]) { limit[i] } else { base[i] } }
-            let lacking = wanted - range_sum(now, gaps, load.from, load.to)
-            hand_out(mut now, Vec.filled<f64>(n, std.f64.INFINITY), open, lacking, false)
+            let from = load.from
+            let now = [if std.f64.is_finite(limit[i]) { limit[i] } else { base[i] } for i in from..load.to]
+            let lacking = wanted
+            for i in from..load.to { lacking -= now[i - from] + (if i > from { gaps[i] } else { 0.0 }) }
+            let no_limits = Vec.filled<f64>(now.len(), std.f64.INFINITY)
+            hand_out(mut now, no_limits, [i - from for i in open], lacking, false)
             for i in open {
-                limit[i] = more(now[i], base[i])
+                limit[i] = more(now[i - from], base[i])
                 if sizes[i].high is .FitContent(most) && px(most, room) is .Some(v) { limit[i] = more(less(limit[i], v), base[i]) }
             }
         }

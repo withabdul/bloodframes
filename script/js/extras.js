@@ -96,6 +96,10 @@
     }
   }
   const KINDS = { a: "attributes", d: "attributes", t: "characterData", c: "childList" };
+  const missingFrom = (known, kids) => {
+    const seen = new Set(known);
+    return kids.filter((kid) => !seen.has(kid));
+  };
   const notice = (fields) => {
     const type = KINDS[fields[0]];
     if (!type) return;
@@ -104,8 +108,8 @@
       const before = watcher._kids.get(target) ?? [];
       if (type === "childList") watcher._kids.set(target, target._kids.slice());
       if (!watcher._wants(target, type, fields[2])) continue;
-      const added = type === "childList" ? target._kids.filter((kid) => !before.includes(kid)) : [];
-      const removed = type === "childList" ? before.filter((kid) => !target._kids.includes(kid)) : [];
+      const added = type === "childList" ? missingFrom(before, target._kids) : [];
+      const removed = type === "childList" ? missingFrom(target._kids, before) : [];
       watcher._add({ type, target, attributeName: type === "attributes" ? fields[2] : null, oldValue: null, addedNodes: list(added), removedNodes: list(removed), previousSibling: null, nextSibling: null });
     }
   };

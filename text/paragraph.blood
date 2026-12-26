@@ -3,6 +3,7 @@ namespace text
 const STRIDE: u64 = 6
 const MOST_BALANCED: u64 = 6
 const SLACK: f64 = 0.01
+const MOST_NOTICES: u64 = 500
 
 pub enum Item {
     Text { value: str, style: TextStyle }
@@ -51,6 +52,7 @@ pub struct Paragraph {
     priv modes: Vec<web.style.WhiteSpace>
     priv wrappings: Vec<web.style.WordWrap>
     priv levels: Vec<Vec<u8>>
+    priv spots: Vec<u64>
 }
 
 @derive(Copy)
@@ -90,7 +92,7 @@ fn lost_mark(set: FontSet, look: Look, text: str, at: u64) -> Option<u32> needs 
     .None
 }
 
-fn note(mut notices: Vec<Notice>, move notice: Notice) { if !notices.contains(notice) { notices.push(move notice) } }
+fn note(mut notices: Vec<Notice>, move notice: Notice) { if notices.len() < MOST_NOTICES && !notices.contains(notice) { notices.push(move notice) } }
 
 fn split_spans(set: FontSet, text: str, from: u64, to: u64, looks: [Look], levels: [u8], mut notices: Vec<Notice>) -> Vec<Span> needs { Shaper } {
     let spans: Vec<Span> = []
@@ -371,13 +373,22 @@ fn Paragraph.place_items(mut p: Paragraph, set: FontSet, items: [Item], mut noti
     }
 }
 
+fn Paragraph.find_spots(mut p: Paragraph, count: u64) {
+    p.spots = Vec.filled<u64>(count, p.clusters.len())
+    for back in 0..p.clusters.len() {
+        let i = p.clusters.len() - 1 - back
+        p.spots[p.clusters[i].item] = i
+    }
+}
+
 pub fn Paragraph.directed(set: FontSet, items: [Item], mode: web.style.WhiteSpace, backward: bool) -> Paragraph needs { Shaper } {
-    let p = Paragraph { texts: [], notices: [], runs: [], chains: [], clusters: [], modes: [], wrappings: [], levels: [] }
+    let p = Paragraph { texts: [], notices: [], runs: [], chains: [], clusters: [], modes: [], wrappings: [], levels: [], spots: [] }
     let after_space = true
     for item in items { p.add_item(item, mode, mut after_space) }
     if backward || has_backward(p.texts) { p.levels = find_levels(p.texts, [item is .Box { .. } for item in items], backward) }
     let notices: Vec<Notice> = []
     p.place_items(set, items, mut notices)
+    p.find_spots(items.len())
     p.notices = move notices
     p.find_breaks()
     if !p.levels.is_empty() { p.level_marks() }
@@ -469,7 +480,8 @@ pub fn Paragraph.is_blank(p: Paragraph) -> bool {
 }
 
 pub fn Paragraph.set_width(mut p: Paragraph, item: u64, width: f64) {
-    for i in 0..p.clusters.len() { if p.clusters[i].item == item { p.clusters[i].width = width } }
+    let spot = p.spots[item]
+    if spot < p.clusters.len() && p.clusters[spot].item == item { p.clusters[spot].width = width }
 }
 
 fn widest(cuts: [Cut]) -> f64 {
