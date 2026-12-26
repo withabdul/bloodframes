@@ -1,5 +1,7 @@
 namespace web.layout
 
+const SLACK: f64 = 0.01
+
 @derive(Copy, Eq)
 enum PieceKind { Text, Break, Open, Close, Atom, Out }
 
@@ -177,14 +179,8 @@ fn Work.take_run(mut w: Work, scene: Scene, nodes: [u64]) -> InlineRun needs { t
     let pieces: Vec<Piece> = []
     let items: Vec<text.Item> = []
     for node in nodes { scene.gather(node, mut pieces, mut items) }
-    let paragraph = w.shape(scene, items)
-    for notice in paragraph.notices {
-        match notice {
-            .MissingFamily { family } => w.note(scene, nodes[0], .Warning, "missing-font", "The font `$family` is not loaded, so the next font in the list is used")
-            .MissingGlyph { codepoint } => w.note(scene, nodes[0], .Warning, "missing-glyph", "No loaded font has the character U+${std.text.fmt_hex_u64_upper(codepoint.to_u64(), 4)}")
-            .ColorGlyph { codepoint } => w.note(scene, nodes[0], .Warning, "color-glyph", "The color character U+${std.text.fmt_hex_u64_upper(codepoint.to_u64(), 4)} is not drawn in color")
-        }
-    }
+    let paragraph = w.shape(scene, items, scene.style(scene.page.document.nodes[nodes[0]].parent ?? nodes[0]).backward)
+    for note in text.notes_for(paragraph.notices) { w.note(scene, nodes[0], .Warning, note.code, note.message) }
     InlineRun { nodes: nodes.to_vec(), pieces, paragraph }
 }
 
@@ -245,6 +241,14 @@ fn Work.open_inline(mut w: Work, scene: Scene, node: u64, x: f64, baseline: f64,
     } }
 }
 
+fn Frag.turn_around(mut f: Frag, edge: f64) {
+    let shift = f.x - edge
+    f.x = edge
+    f.w = shift + f.border.left + f.padding.left
+    for i in 0..f.runs.len() { f.runs[i].x += shift }
+    for i in 0..f.children.len() { f.children[i].x += shift }
+}
+
 fn Work.close_inline(mut w: Work, scene: Scene, mut stack: Vec<Open>, mut out: Flow, x: f64, cw: f64, ch: Option<f64>, ends: bool) needs { text.Shaper } {
     let top = stack.pop() catch { NotFound => return }
     let Open { frag: f } = move top
@@ -252,7 +256,10 @@ fn Work.close_inline(mut w: Work, scene: Scene, mut stack: Vec<Open>, mut out: F
         f.border.right = 0.0
         f.padding.right = 0.0
     }
-    f.w = more(x - (if ends { f.margin.right } else { 0.0 }) - f.x, across(f.border) + across(f.padding))
+    let edge = x - f.border.right - f.padding.right
+    if ends && edge - f.margin.right < f.x - SLACK { f.turn_around(edge) } else {
+        f.w = more(x - (if ends { f.margin.right } else { 0.0 }) - f.x, across(f.border) + across(f.padding))
+    }
     if f.has_waiting && scene.style(f.node).position != .Static {
         let left = f.border.left
         let above = f.border.top
@@ -272,7 +279,9 @@ fn spread(mut line: text.Line, room: f64) {
     if gaps == 0 || room <= 0.0 { return }
     let each = room / gaps.to_f64()
     let moved = 0.0
-    for i in 0..line.parts.len() {
+    let order = [i for i in 0..line.parts.len()]
+    order.sort_by_key { i => line.parts[i].x }
+    for i in order {
         line.parts[i].x += moved
         let inside = 0.0
         for j in 0..line.parts[i].glyphs.len() {
@@ -288,11 +297,13 @@ fn spread(mut line: text.Line, room: f64) {
     line.width += moved
 }
 
-fn align_share(align: web.style.TextAlign) -> f64 {
+fn align_share(align: web.style.TextAlign, backward: bool) -> f64 {
     match align {
+        .Start | .Justify => if backward { 1.0 } else { 0.0 }
+        .End => if backward { 0.0 } else { 1.0 }
         .Center => 0.5
         .Right => 1.0
-        _ => 0.0
+        .Left => 0.0
     }
 }
 
@@ -326,7 +337,7 @@ fn Work.lay_atoms(mut w: Work, scene: Scene, mut run: InlineRun, cw: f64, ch: Op
 fn Work.set_lines(mut w: Work, scene: Scene, owner: u64, mut run: InlineRun, move atoms: Map<u64, Frag>, cw: f64, ch: Option<f64>) -> Flow needs { text.Shaper } {
     let out = Flow {}
     let base = scene.style(owner)
-    let share = align_share(base.text_align)
+    let share = align_share(base.text_align, base.backward)
     if run.paragraph.is_blank() {
         for piece in run.pieces {
             if piece.kind != .Out { continue }
@@ -371,7 +382,7 @@ fn Work.set_lines(mut w: Work, scene: Scene, owner: u64, mut run: InlineRun, mov
         let baseline = y + rise.up
         let bottom = baseline + rise.down
         if base.text_align == .Justify && !line.forced { spread(mut line, cw - line.width) }
-        let x0 = more(cw - line.width, 0.0) * share
+        let x0 = (if base.backward { cw - line.width } else { more(cw - line.width, 0.0) }) * share
         let stack: Vec<Open> = []
         for node in opened { stack.push(w.open_inline(scene, node, x0, baseline + (if lifted { w.shift_of(scene, node, owner, .Some(rise)) } else { 0.0 }), cw, false)) }
         let end = x0 + line.width

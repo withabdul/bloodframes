@@ -109,7 +109,7 @@
     });
   }
 
-  const INITIAL = { "will-change": "auto", cursor: "auto", "pointer-events": "auto", "user-select": "auto", float: "none", clear: "none", outline: "none", "text-indent": "0px", "word-spacing": "0px", direction: "ltr", transition: "all", contain: "none", "text-rendering": "auto", "touch-action": "auto", appearance: "none", hyphens: "manual", "word-break": "normal", "font-variant": "normal", content: "normal", "-webkit-text-stroke": "0px" };
+  const INITIAL = { "will-change": "auto", cursor: "auto", "pointer-events": "auto", "user-select": "auto", float: "none", clear: "none", outline: "none", "text-indent": "0px", "word-spacing": "0px", transition: "all", contain: "none", "text-rendering": "auto", "touch-action": "auto", appearance: "none", hyphens: "manual", "word-break": "normal", "font-variant": "normal", content: "normal", "-webkit-text-stroke": "0px" };
   const readComputed = (node, name) => {
     if (!node.isConnected) return "";
     if (!name.startsWith("--") && name in INITIAL) return node.style.getPropertyValue(name) || INITIAL[name];

@@ -1,0 +1,150 @@
+namespace text
+
+fn set_of(set: FontSet, value: str, style: TextStyle) -> Paragraph needs { Shaper } { Paragraph.new(set, [Item.Text { value: value.clone(), style: style.clone() }], .Pre) }
+
+fn families_of(set: FontSet, value: str) -> str needs { Shaper } { std.text.join([set.face(run.look).family.clone() for run in set_of(set, value, TextStyle { size: 20.0 }).runs], "|") }
+
+fn glyph_count(set: FontSet, value: str) -> u64 needs { Shaper } {
+    let total: u64 = 0
+    for run in set_of(set, value, TextStyle {}).runs { total += run.glyphs.len() }
+    total
+}
+
+test "packed fonts match their table" {
+    provide { Shaper } {
+        let handle: u64 = 0
+        for font in packed_fonts() {
+            wake(handle)
+            let range = [0.0f32, 0.0, 0.0]
+            let found = Shaper.axis(handle, WEIGHT_AXIS, mut range) == 1
+            assert Shaper.is_awake(handle) == 1 && Shaper.units(handle).to_f64() == font.units
+            assert (Shaper.color(handle) == 1) == font.color
+            assert if found { range[0].to_u64() == font.weight_min && range[2].to_u64() == font.weight_max } else { font.weight_min == 400 && font.weight_max == 400 }
+            handle += 1
+        }
+        let nothing: Vec<u8> = []
+        assert Shaper.packed(handle.to_u32(), mut nothing) == 0
+    }
+}
+
+test "every emoji sequence is one color glyph" {
+    provide { Shaper } {
+        let set = FontSet.bundled()
+        let wrong: Vec<str> = []
+        for value in ["😀", "👨‍👩‍👧‍👦", "👩🏽‍💻", "👍🏿", "🏳️‍🌈", "❤️‍🔥", "❤‍🔥", "🇮🇩", "🏴󠁧󠁢󠁥󠁮󠁧󠁿", "1️⃣", "#⃣", "©️", "☀️", "⭐", "🫩"] {
+            let p = set_of(set, value, TextStyle { weight: 800, italic: true, letter_spacing: 1.0 })
+            if p.notices.len() != 0 || p.runs.len() != 1 || p.runs[0].glyphs.len() != 1 || set.face(p.runs[0].look).family != EMOJI { wrong.push(value.clone()) }
+            assert p.runs[0].look.flags & (BOLD | SLANT) == 0
+            let outlines = Outlines.new()
+            for line in p.lines(set, 1000.0) { for part in line.parts { assert outlines.colored(set, part, 0.0, 0.0, web.style.Rgba { a: 1.0 }).len() > 2 } }
+        }
+        assert std.text.join(wrong, " ") == ""
+        assert glyph_count(set, "🇮🇩🇯🇵🇺🇸") == 3
+        assert families_of(set, "a 😀 b") == "Inter|Noto Color Emoji|Inter"
+        assert families_of(set, "1 # © ™ ↔") == "Inter"
+        assert families_of(set, "❤") == "Inter" && families_of(set, "☀︎") != EMOJI
+        set.close()
+    }
+}
+
+test "common characters never fall out of the bundled fonts" {
+    provide { Shaper } {
+        let set = FontSet.bundled()
+        let value = "→⇒↦⟶∀∃∈ℝ∑∫√≈≠∞┌─┐█▓⠿✓✗✔★☆⚙☎♠♥⌘⌥⏎①ⓐ𝔸▲▼◆◐ Ελλάδα Привет Tiếng Việt สวัสดี नमस्ते हिन्दी שלום مرحبا بالعالم ١٢٣ ₽₹₿"
+        for family in ["Inter", "serif", "monospace", "cursive"] { assert set_of(set, value, TextStyle { families: [family.clone()], weight: 700 }).notices.is_empty() }
+        assert families_of(set, "مرحبا") == "Noto Sans Arabic" && families_of(set, "สวัสดี") == "Noto Sans Thai"
+        set.close()
+    }
+}
+
+fn first_family(set: FontSet, move families: Vec<str>) -> str { set.face(set.resolve(TextStyle { families }).looks[0]).family.clone() }
+
+test "common family names get a bundled font and a warning" {
+    provide { Shaper, std.sys.Host } {
+        let set = FontSet.bundled()
+        for (name, actual) in [("system-ui", SANS), ("Arial", SANS), ("Helvetica Neue", SANS), ("Georgia", SERIF), ("ui-serif", SERIF), ("Courier New", MONO), ("ui-monospace", MONO), ("cursive", LATIN_HAND), ("Comic Sans MS", LATIN_HAND)] {
+            assert first_family(set, [name.clone()]) == actual
+        }
+        let georgia = set.resolve(TextStyle { families: ["Georgia", "serif"] })
+        assert georgia.replaced.len() == 1 && georgia.missing.is_empty()
+        let stack = set.resolve(TextStyle { families: ["system-ui", "sans-serif", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", "Arial", "Nope"] })
+        assert stack.replaced.is_empty() && stack.missing.is_empty() && set.face(stack.looks[0]).family == SANS
+        set.add(FaceSource { family: "Tiny" }, std.sys.Fs.read("text/testdata/tiny.ttf")?)?
+        assert first_family(set, ["Georgia", "Tiny"]) == "Tiny"
+        set.close()
+    }
+}
+
+test "missing characters are named by script with a fix" {
+    provide { Shaper } {
+        let set = FontSet.bundled()
+        let notes = notes_for(set_of(set, "漢字かな বাংলা \u{e123}", TextStyle {}).notices)
+        assert notes.len() == 3
+        assert notes[0].message.starts_with("No loaded font has these Japanese characters: 漢 (U+6F22), 字 (U+5B57), か")
+        assert missing_hint(notes[0].message).contains("noto-sans-jp-japanese-400-normal.woff2")
+        assert notes[1].message.contains("Bengali") && missing_hint(notes[1].message).contains("Noto Sans Bengali")
+        assert notes[2].message == "No loaded font has these characters: U+E123"
+        assert notes_for(set_of(set, "漢", TextStyle {}).notices)[0].message.contains("Chinese")
+        assert notes_for(set_of(set, "한글 漢", TextStyle {}).notices)[0].message.contains("Korean")
+        assert is_same_note(notes[0].message, "No loaded font has these Japanese characters: x") && !is_same_note(notes[1].message, notes[0].message)
+        set.close()
+    }
+}
+
+fn drawn(file: str, value: str) -> canvas.Image needs { Shaper, std.sys.Fs } fails { FontError, std.sys.IoError } {
+    let set = FontSet.empty()
+    set.add(FaceSource { family: "Tiny" }, std.sys.Fs.read("text/testdata/$file")?)?
+    let outlines = Outlines.new()
+    let marks: Vec<web.picture.Mark> = []
+    for line in set_of(set, value, TextStyle { families: ["Tiny"], size: 20.0 }).lines(set, 100.0) {
+        for part in line.parts { for mark in outlines.colored(set, part, 0.0, 20.0, web.style.Rgba { b: 1.0, a: 1.0 }) { marks.push(mark.clone()) } }
+    }
+    set.close()
+    web.paint.paint(web.picture.Picture { width: 20, height: 20, marks }, [])
+}
+
+fn pixel(img: canvas.Image, x: u64, y: u64) -> u32 { std.bytes.load_u32_le(img.px, (y * img.w + x) * 4) }
+
+test "film fonts draw both color formats" {
+    provide { Shaper, std.sys.Host } {
+        let red: u32 = 0xffff0000
+        let green: u32 = 0xff00ff00
+        let blue: u32 = 0xff0000ff
+        let layers = drawn("tiny-colr0.ttf", "A")?
+        assert pixel(layers, 4, 10) == red && pixel(layers, 15, 10) == blue
+        let along = drawn("tiny-colr1.ttf", "A")?
+        assert pixel(along, 1, 10) >> 16 & 255 > 230 && pixel(along, 18, 10) >> 8 & 255 > 230
+        let inside = drawn("tiny-colr1.ttf", "B")?
+        assert pixel(inside, 4, 10) == red && pixel(inside, 15, 10) == 0
+        let outside = drawn("tiny-colr1.ttf", "C")?
+        assert pixel(outside, 4, 10) == 0 && pixel(outside, 15, 10) == red
+        let around = drawn("tiny-colr1.ttf", "D")?
+        assert pixel(around, 10, 3) == red && pixel(around, 10, 17) == green
+        let turned = drawn("tiny-colr1.ttf", "E")?
+        assert pixel(turned, 10, 15) == red && pixel(turned, 10, 4) == 0
+        let rings = drawn("tiny-colr1.ttf", "F")?
+        assert pixel(rings, 10, 10) == red && pixel(rings, 1, 1) == green
+        assert pixel(drawn("tiny-colr1.ttf", "G")?, 10, 10) >> 24 is 127 | 128
+        assert pixel(drawn("tiny-colr1.ttf", "H")?, 10, 10) == blue
+    }
+}
+
+test "a film emoji font wins and an unread color format is reported" {
+    provide { Shaper, std.sys.Host } {
+        let set = FontSet.bundled()
+        set.add(FaceSource { family: "Pictures" }, std.sys.Fs.read("text/testdata/tiny-cbdt.ttf")?)?
+        set.add(FaceSource { family: "Paint" }, std.sys.Fs.read("text/testdata/tiny-colr1.ttf")?)?
+        let last = set.faces.len() - 1
+        assert set.faces[last].color && set.faces[last - 1].unread && !set.faces[last - 1].color
+        let look = set.resolve(TextStyle { families: ["Paint"] }).looks
+        assert set.face(find_look(set, look, 65, .Color) ?? look[0]).family == "Paint"
+        let pictures = set.resolve(TextStyle { families: ["Pictures"] }).looks
+        assert has_unread_color(set, pictures, 65) && find_look(set, pictures, 65, .Color) is .Some(_)
+        set.close()
+    }
+}
+
+test "reversed outlines keep their shape" {
+    let path: Vec<web.picture.Step> = [.Move { x: 0.0, y: 0.0 }, .Line { x: 4.0, y: 0.0 }, .Quad { cx: 5.0, cy: 2.0, x: 4.0, y: 4.0 }, .Close]
+    assert describe(reversed(path)) == "M4.0,4.0 Q5.0,2.0,4.0,0.0 L0.0,0.0 Z "
+}

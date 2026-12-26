@@ -1,0 +1,187 @@
+namespace text
+
+@derive(Copy, Eq, Show)
+enum Way { Left, Right, Arabic, Digit, ArabicDigit, Sign, Money, Comma, Mark, Blank, Other }
+
+@derive(Copy)
+struct Letter { item: u64, at: u64, c: u32, way: Way, level: u8 }
+
+fn can_run_backward(c: u32) -> bool {
+    c >= 0x590 && (c < 0x900 || c == 0x200f || (c >= 0xfb1d && c <= 0xfdff) || (c >= 0xfe70 && c <= 0xfefc) || (c >= 0x10800 && c <= 0x10fff) || (c >= 0x1e800 && c <= 0x1efff))
+}
+
+fn has_backward(texts: [str]) -> bool {
+    for text in texts { for c in text.chars() { if can_run_backward(c) { return true } } }
+    false
+}
+
+fn way_of(c: u32) -> Way needs { Shaper } {
+    match Shaper.way(c) {
+        0 => .Left
+        1 => .Right
+        2 => .Arabic
+        3 => .Digit
+        4 => .ArabicDigit
+        5 => .Sign
+        6 => .Money
+        7 => .Comma
+        8 => .Mark
+        9 => .Blank
+        _ => .Other
+    }
+}
+
+fn is_strong(way: Way) -> bool { way is .Left | .Right | .Arabic }
+
+fn is_neutral(way: Way) -> bool { way is .Blank | .Other | .Sign | .Money | .Comma }
+
+fn settle_numbers(mut row: [Letter], base: Way) {
+    let previous = base
+    let strong = base
+    for i in 0..row.len() {
+        if row[i].way == .Mark { row[i].way = previous }
+        if row[i].way == .Digit && strong == .Arabic { row[i].way = .ArabicDigit }
+        if is_strong(row[i].way) { strong = row[i].way }
+        previous = row[i].way
+    }
+    for i in 0..row.len() { if row[i].way == .Arabic { row[i].way = .Right } }
+    for i in 1..row.len() {
+        if i + 1 >= row.len() { break }
+        let before = row[i - 1].way
+        if before != row[i + 1].way { continue }
+        if (row[i].way == .Sign || row[i].way == .Comma) && before == .Digit { row[i].way = .Digit }
+        if row[i].way == .Comma && before == .ArabicDigit { row[i].way = .ArabicDigit }
+    }
+    let i: u64 = 0
+    while i < row.len() {
+        let end = i
+        while end < row.len() && row[end].way == .Money { end += 1 }
+        let touches = end > i && ((i > 0 && row[i - 1].way == .Digit) || (end < row.len() && row[end].way == .Digit))
+        for k in i..end { row[k].way = if touches { .Digit } else { .Other } }
+        i = end + 1
+    }
+    strong = if base == .Arabic { .Right } else { base }
+    for k in 0..row.len() {
+        if row[k].way == .Digit && strong == .Left { row[k].way = .Left }
+        if is_strong(row[k].way) { strong = row[k].way }
+    }
+}
+
+fn closing_of(c: u32) -> u32 {
+    match c {
+        40 => 41
+        91 => 93
+        123 => 125
+        _ => 0
+    }
+}
+
+fn side(way: Way) -> Option<Way> {
+    match way {
+        .Left => .Some(.Left)
+        .Right | .Arabic | .Digit | .ArabicDigit => .Some(.Right)
+        _ => .None
+    }
+}
+
+fn settle_brackets(mut row: [Letter], base: Way) {
+    let opened: Vec<(u64, u32)> = []
+    for i in 0..row.len() {
+        if row[i].way != .Other { continue }
+        let closing = closing_of(row[i].c)
+        if closing != 0 {
+            opened.push((i, closing))
+            continue
+        }
+        let found: Option<u64> = .None
+        for k in 0..opened.len() { if opened[k].1 == row[i].c { found = .Some(k) } }
+        let .Some(k) = found else { continue }
+        let from = opened[k].0
+        opened.truncate(k)
+        let holds_base = false
+        let holds_other = false
+        for at in from + 1..i {
+            let .Some(way) = side(row[at].way) else { continue }
+            if way == base { holds_base = true } else { holds_other = true }
+        }
+        if !holds_base && !holds_other { continue }
+        let before = base
+        for at in 0..from { if side(row[at].way) is .Some(way) { before = way } }
+        let chosen = if holds_base { base } else { before }
+        row[from].way = chosen
+        row[i].way = chosen
+    }
+}
+
+fn settle_neutrals(mut row: [Letter], base: Way) {
+    let before = base
+    let i: u64 = 0
+    while i < row.len() {
+        if !is_neutral(row[i].way) {
+            before = side(row[i].way) ?? before
+            i += 1
+            continue
+        }
+        let end = i
+        while end < row.len() && is_neutral(row[end].way) { end += 1 }
+        let after = if end < row.len() { side(row[end].way) ?? base } else { base }
+        for k in i..end { row[k].way = if before == after { before } else { base } }
+        i = end
+    }
+}
+
+fn settle_row(mut row: [Letter], backward: bool) {
+    let base: Way = if backward { .Right } else { .Left }
+    settle_numbers(mut row, base)
+    settle_brackets(mut row, base)
+    settle_neutrals(mut row, base)
+    for i in 0..row.len() {
+        row[i].level = match row[i].way {
+            .Left => if backward { 2u8 } else { 0 }
+            .Right => 1
+            _ => 2
+        }
+    }
+}
+
+fn find_levels(texts: [str], opaque: [bool], backward: bool) -> Vec<Vec<u8>> needs { Shaper } {
+    let letters: Vec<Letter> = []
+    let base: u8 = if backward { 1 } else { 0 }
+    for item in 0..texts.len() {
+        if opaque[item] { letters.push(Letter { item, at: 0, c: BOX, way: .Other, level: base }) }
+        let at: u64 = 0
+        while at < texts[item].len() {
+            let d = std.text.decode_char(texts[item], at)
+            letters.push(Letter { item, at, c: d.c, way: way_of(d.c), level: base })
+            at += d.len
+        }
+    }
+    let from: u64 = 0
+    for i in 0..=letters.len() {
+        if i < letters.len() && letters[i].c != 10 { continue }
+        settle_row(mut letters.items.slice_mut(from, i), backward)
+        from = i + 1
+    }
+    let levels = [Vec.filled<u8>(std.num.max(text.len(), 1), base) for text in texts]
+    for letter in letters { levels[letter.item][letter.at] = letter.level }
+    levels
+}
+
+fn visual_order(levels: [u8]) -> Vec<u64> {
+    let order = [i for i in 0..levels.len()]
+    let highest: u8 = 0
+    for level in levels { highest = std.num.max(highest, level) }
+    while highest > 0 {
+        let i: u64 = 0
+        while i < order.len() {
+            let end = i
+            while end < order.len() && levels[order[end]] >= highest { end += 1 }
+            let turned = order.slice(i, end)
+            turned.reverse()
+            for k in 0..turned.len() { order[i + k] = turned[k] }
+            i = end + 1
+        }
+        highest -= 1
+    }
+    order
+}

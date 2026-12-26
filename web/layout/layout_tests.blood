@@ -337,5 +337,17 @@ test "text with control characters keeps its own shape" {
     let style = text.TextStyle {}
     let joined = [text.Item.Text { value: "a\u{7}\u{6}", style: style.clone() }]
     let split = [text.Item.Text { value: "a", style: style.clone() }, text.Item.Break]
-    assert key_for(joined) != key_for(split)
+    assert key_for(joined, false) != key_for(split, false) && key_for(split, false) != key_for(split, true)
+}
+
+test "right to left text starts at the right and keeps its boxes" {
+    provide { text.Shaper } {
+        assert runs("#a { width: 100px }", "<div id=a dir=rtl>aaaa</div>") == "76 13 24"
+        assert runs("#a { width: 100px; direction: rtl; text-align: end }", "<div id=a>aaaa</div>") == "0 13 24"
+        assert runs("#a { width: 100px; direction: rtl; text-align: left }", "<div id=a>aaaa</div>") == "0 13 24"
+        assert runs("#a { width: 100px; direction: rtl }", "<div id=a><b>aaaa</b></div>") == "76 13 24"
+        expect("#a { width: 100px; direction: rtl } #b { padding: 0 4px 0 6px } i { display: inline-block; width: 10px; height: 5px }", "<div id=a><i id=c></i><span id=b><i id=d></i><i id=e></i></span></div>", "c d e", "c 90 8 10 5, d 76 8 10 5, e 66 8 10 5")
+        let boxed = placed("#a { width: 100px; direction: rtl } #b { padding: 0 4px 0 6px } i { display: inline-block; width: 10px; height: 5px }", "<div id=a><i></i><span id=b><i></i><i></i></span></div>", "b")
+        assert boxed.starts_with("b 60 ") && boxed.contains(" 30 ")
+    }
 }

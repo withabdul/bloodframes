@@ -194,6 +194,11 @@ fn text_path(s: Scene, mut w: Work, run: web.box.TextRun, x: f64, y: f64, mut pa
     w.outlines.append(s.fonts, run.part, run.x + x, run.baseline + y, mut path)
 }
 
+fn paint_colored(s: Scene, mut w: Work, run: web.box.TextRun, x: f64, y: f64, ink: web.style.Rgba) needs { text.Shaper } {
+    if ink.a <= 0.0 { return }
+    for mark in move w.outlines.colored(s.fonts, run.part, run.x + x, run.baseline + y, ink) { w.marks.push(move mark) }
+}
+
 fn paint_run(s: Scene, mut w: Work, run: web.box.TextRun, owner: u64) needs { text.Shaper } {
     if run.part.is_box { return }
     let style = s.styles[run.node]
@@ -211,7 +216,7 @@ fn paint_run(s: Scene, mut w: Work, run: web.box.TextRun, owner: u64) needs { te
     let lines = lines_of(s, run.node)
     for line in lines { if !line.over { paint_line(s, mut w, run, line, k) } }
     let inked = style.ink_width > 0.0
-    if style.color.a > 0.0 || inked {
+    if s.fonts.is_colored(run.part) { paint_colored(s, mut w, run, 0.0, 0.0, faded(style.color, k)) } else if style.color.a > 0.0 || inked {
         let path: Vec<web.picture.Step> = []
         text_path(s, mut w, run, 0.0, 0.0, mut path)
         if !path.is_empty() {

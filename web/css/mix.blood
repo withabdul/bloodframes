@@ -522,6 +522,7 @@ fn Draft.copy_choice(mut d: Draft, from: Draft, name: str) {
         "font-style" => { d.style.italic = s.italic }
         "font-family" => { d.style.font_family = s.font_family.clone() }
         "text-align" => { d.style.text_align = s.text_align }
+        "direction" => { d.style.backward = s.backward }
         "white-space" => { d.style.white_space = s.white_space }
         "text-transform" => { d.style.text_case = s.text_case }
         "text-decoration-line" => {

@@ -10,17 +10,20 @@ const IDEOGRAPHIC: u64 = 4
 const BOTTOM: u64 = 5
 const HANGING_PART: f64 = 0.8
 
-struct Words { width: f64, steps: Vec<web.picture.Step>, notices: Vec<text.Notice> }
+struct Words { width: f64, steps: Vec<web.picture.Step>, colored: Vec<web.picture.Mark>, cover: Vec<web.picture.Step>, notices: Vec<text.Notice> }
 
 @derive(Copy)
 struct Lines { ascent: f64, descent: f64 }
 
-fn set_words(value: str, style: text.TextStyle, spacing: f64, fonts: text.FontSet, mut outlines: text.Outlines) -> Words needs { text.Shaper } {
+fn set_words(value: str, style: text.TextStyle, spacing: f64, fonts: text.FontSet, ink: web.style.Rgba, mut outlines: text.Outlines) -> Words needs { text.Shaper } {
     let own = text.TextStyle { letter_spacing: spacing, white_space: .Some(.Pre), ..style.clone() }
     let paragraph = text.Paragraph.new(fonts, [.Text { value: value.clone(), style: move own }], .Pre)
     let steps: Vec<web.picture.Step> = []
+    let colored: Vec<web.picture.Mark> = []
+    let cover: Vec<web.picture.Step> = []
     let pen: f64 = 0.0
-    for run in paragraph.runs {
+    for index in paragraph.run_order() {
+        let run = paragraph.runs[index]
         let glyphs = Vec.with_capacity<text.Glyph>(run.glyphs.len())
         let start = pen
         for g in run.glyphs {
@@ -28,9 +31,12 @@ fn set_words(value: str, style: text.TextStyle, spacing: f64, fonts: text.FontSe
             pen += g.advance
         }
         let part = text.Part { item: 0, look: run.look, size: run.size, x: start, width: pen - start, start: 0, end: 0, is_box: false, glyphs: move glyphs }
-        outlines.append(fonts, part, 0.0, 0.0, mut steps)
+        if fonts.is_colored(part) {
+            outlines.append(fonts, part, 0.0, 0.0, mut cover)
+            for mark in outlines.colored(fonts, part, 0.0, 0.0, ink) { colored.push(mark.clone()) }
+        } else { outlines.append(fonts, part, 0.0, 0.0, mut steps) }
     }
-    Words { width: pen, steps: move steps, notices: paragraph.notices.clone() }
+    Words { width: pen, steps: move steps, colored: move colored, cover: move cover, notices: paragraph.notices.clone() }
 }
 
 fn lines_of(style: text.TextStyle, fonts: text.FontSet) -> Lines needs { text.Shaper } {
@@ -60,7 +66,7 @@ fn aligned(width: f64, align: u64) -> f64 {
     }
 }
 
-fn Words.box(w: Words) -> web.paint.Box { web.paint.steps_box(w.steps, canvas.Affine {}) }
+fn Words.box(w: Words) -> web.paint.Box { web.paint.steps_box(w.steps, canvas.Affine {}).join(web.paint.steps_box(w.cover, canvas.Affine {})) }
 
 fn measured(w: Words, style: text.TextStyle, state: State, fonts: text.FontSet) -> str needs { text.Shaper } {
     let lines = lines_of(style, fonts)
@@ -94,13 +100,7 @@ fn font_text(style: text.TextStyle) -> str {
     "$slant$weight${plain_number(style.size)}px $families"
 }
 
-fn notice_text(notice: text.Notice) -> str {
-    match notice {
-        .MissingFamily { family } => "missing-font\u{1f}The font `$family` is not loaded, so the next font in the list is used"
-        .MissingGlyph { codepoint } => "missing-glyph\u{1f}No loaded font has the character U+${std.text.fmt_hex_u64_upper(codepoint.to_u64(), 4)}"
-        .ColorGlyph { codepoint } => "color-glyph\u{1f}The color character U+${std.text.fmt_hex_u64_upper(codepoint.to_u64(), 4)} is not drawn in color"
-    }
-}
+fn note_lines(notices: [text.Notice]) -> Vec<str> { ["${note.code}\u{1f}${note.message}" for note in text.notes_for(notices)] }
 
 fn plain_number(v: f64) -> str {
     let text = "$v"
