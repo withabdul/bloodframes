@@ -1,0 +1,183 @@
+namespace web.css
+
+fn background_fit(value: str) -> Option<web.style.ObjectFit> {
+    match value {
+        "cover" => .Some(.Cover)
+        "contain" => .Some(.Contain)
+        "100% 100%" => .Some(.Fill)
+        "auto" | "auto auto" => .Some(.None)
+        _ => .None
+    }
+}
+
+fn blending(value: str) -> Option<web.style.Blend> {
+    .Some(match value {
+        "normal" => .Normal
+        "multiply" => .Multiply
+        "screen" => .Screen
+        "overlay" => .Overlay
+        "soft-light" => .SoftLight
+        "plus-lighter" => .PlusLighter
+        _ => return .None
+    })
+}
+
+fn Draft.set_paint(mut d: Draft, name: str, value: str, units: Units) -> Option<bool> {
+    let word = lower(value)
+    match name {
+        "background-color" => {
+            let .Some(tint) = color(value, d.style.color) else { return .Some(false) }
+            d.backdrop = tint
+        }
+        "background-image" => {
+            let found: Vec<web.style.Fill> = []
+            for part in split_top(value, COMMA) {
+                if part == "none" { continue }
+                let .Some(fill) = image(part, units, d.style.color) else { return .Some(false) }
+                found.push(fill)
+            }
+            d.images = move found
+        }
+        "background-size" => {
+            let fits: Vec<web.style.ObjectFit> = []
+            for part in split_top(word, COMMA) {
+                let .Some(fit) = background_fit(part) else { return .Some(false) }
+                fits.push(fit)
+            }
+            d.fits = move fits
+        }
+        "background-position" => {
+            let places: Vec<web.style.Transform> = []
+            for part in split_top(word, COMMA) {
+                let .Some(spot) = place(part, units) else { return .Some(false) }
+                places.push(.Translate { x: spot.0, y: spot.1 })
+            }
+            d.places = move places
+        }
+        "background-repeat" => {
+            let repeats: Vec<bool> = []
+            for part in split_top(word, COMMA) {
+                if part != "repeat" && part != "no-repeat" { return .Some(false) }
+                repeats.push(part == "repeat")
+            }
+            d.repeats = move repeats
+        }
+        "background-clip" | "-webkit-background-clip" => {
+            if word != "text" && word != "border-box" { return .Some(false) }
+            d.style.clip_background_to_text = word == "text"
+        }
+        "box-shadow" => {
+            let .Some(found) = shadows(value, units, d.style.color) else { return .Some(false) }
+            d.style.box_shadow = move found
+        }
+        "opacity" => {
+            let v = plain_number(word, units)
+            if v.is_none() { v = fraction(word) }
+            let .Some(amount) = v else { return .Some(false) }
+            d.style.opacity = std.f64.clamp(amount, 0.0, 1.0)
+        }
+        "transform" => {
+            let .Some(found) = transforms(value, units) else { return .Some(false) }
+            d.style.transform = move found
+        }
+        "translate" | "rotate" | "scale" => {
+            let found: Vec<web.style.Transform> = []
+            if word != "none" {
+                let parts = split_top(word, SPACE)
+                let one = match name {
+                    "translate" => move_by(parts, units)
+                    "scale" => scale_by(parts, units)
+                    _ => turn_by(parts)
+                }
+                let .Some(t) = one else { return .Some(false) }
+                found.push(t)
+            }
+            if name == "translate" { d.moved = move found } else if name == "rotate" { d.turned = move found } else { d.scaled = move found }
+        }
+        "transform-origin" => {
+            let parts = split_top(word, SPACE)
+            if parts.len() == 3 {
+                if pixels(parts[2], units) is .Some(z) && z == 0.0 { parts.truncate(2) } else { return .Some(false) }
+            }
+            let .Some(spot) = place(std.text.join(parts, " "), units) else { return .Some(false) }
+            d.style.origin_x = spot.0
+            d.style.origin_y = spot.1
+        }
+        "filter" => {
+            let .Some(found) = filters(value, units) else { return .Some(false) }
+            d.style.filter = move found
+        }
+        "mix-blend-mode" => {
+            let .Some(found) = blending(word) else { return .Some(false) }
+            d.style.blend = found
+        }
+        "object-fit" => {
+            d.style.object_fit = match word {
+                "fill" => .Fill
+                "contain" => .Contain
+                "cover" => .Cover
+                "none" => .None
+                _ => return .Some(false)
+            }
+        }
+        "object-position" => return .Some(word == "center" || word == "50% 50%" || word == "center center")
+        _ => return .None
+    }
+    .Some(true)
+}
+
+fn turn_by(parts: [str]) -> Option<web.style.Transform> {
+    if parts.len() != 1 { return .None }
+    let .Some(v) = degrees(parts[0]) else { return .None }
+    .Some(.Rotate { degrees: v })
+}
+
+fn svg_paint(value: str, current: web.style.Rgba) -> Option<Option<web.style.Rgba>> {
+    if value == "none" { return .Some(.None) }
+    let .Some(tint) = color(value, current) else { return .None }
+    .Some(.Some(tint))
+}
+
+fn svg_size(value: str, units: Units) -> Option<f64> {
+    let plain = plain_number(value, units)
+    if plain.is_some() { plain } else { pixels(value, units) }
+}
+
+fn Draft.set_svg(mut d: Draft, name: str, value: str, units: Units) -> Option<bool> {
+    match name {
+        "fill" => {
+            let .Some(tint) = svg_paint(value, d.style.color) else { return .Some(false) }
+            d.style.svg_fill = tint
+        }
+        "stroke" => {
+            let .Some(tint) = svg_paint(value, d.style.color) else { return .Some(false) }
+            d.style.svg_stroke = tint
+        }
+        "stroke-width" => return .Some(put_size(mut d.style.svg_stroke_width, svg_size(value, units)))
+        "stroke-dashoffset" => {
+            let .Some(v) = svg_size(value, units) else { return .Some(false) }
+            d.style.svg_dash_offset = v
+        }
+        "stroke-dasharray" => {
+            let dashes: Vec<f64> = []
+            if value != "none" {
+                for part in split_top(value.replace(",", " "), SPACE) {
+                    let .Some(v) = svg_size(part, units) else { return .Some(false) }
+                    if v < 0.0 { return .Some(false) }
+                    dashes.push(v)
+                }
+            }
+            d.style.svg_dashes = move dashes
+        }
+        "fill-rule" => {
+            if value != "evenodd" && value != "nonzero" { return .Some(false) }
+            d.style.svg_even_odd = value == "evenodd"
+        }
+        "stroke-linecap" => {
+            if value != "round" && value != "butt" { return .Some(false) }
+            d.style.svg_round_cap = value == "round"
+        }
+        _ => return .None
+    }
+    .Some(true)
+}

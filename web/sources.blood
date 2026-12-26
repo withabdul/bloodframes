@@ -160,6 +160,12 @@ pub fn media_files(store: media.assets.Store, document: web.dom.Document, mut re
 
 pub fn Media.length(m: Media) -> f64 { std.f64.max((m.info.duration - m.offset) / m.rate, 0.0) }
 
+pub fn lengths_of(found: [Media]) -> Map<u64, f64> {
+    let out = Map.new<u64, f64>()
+    for m in found { out.insert(m.node, m.length()) }
+    out
+}
+
 pub fn Shelves.new() -> Shelves { Shelves { shelf: web.compose.Shelf.new(), stills: [], by_path: Map.new<str, u64>(), failed: Set.new<str>() } }
 
 fn load_still(store: media.assets.Store, mut shelves: Shelves, url: str) -> u64 needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { media.Failure } {
@@ -208,6 +214,12 @@ pub fn Shelves.add_page(mut shelves: Shelves, store: media.assets.Store, page: w
         for frames in sheet.keyframes { for frame in frames.frames { for decl in frame.decls {
             for url in urls_in(decl.value) { shelves.add_url(store, url, sheet.file, decl.line, mut report) }
         } } }
+    }
+}
+
+pub fn Shelves.add_video_sizes(mut shelves: Shelves, page: web.cascade.Page, found: [Media]) {
+    for m in found {
+        if m.info.has_picture && page.document.tag(m.node) == "video" { shelves.shelf.naturals.insert(m.node, web.box.Natural { width: m.info.width.to_f64(), height: m.info.height.to_f64() }) }
     }
 }
 

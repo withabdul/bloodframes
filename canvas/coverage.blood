@@ -1,0 +1,119 @@
+namespace canvas
+
+fn to_edge(v: f64, lo: u64, hi: u64) -> u64 { std.f64.clamp(v, lo.to_f64(), hi.to_f64()).to_u64() }
+
+pub fn path_region(path: Path, limit: Region) -> Option<Region> {
+    if path.pts.is_empty() { return .None }
+    let first = path.pts[0]
+    let x0 = first.x
+    let y0 = first.y
+    let x1 = first.x
+    let y1 = first.y
+    for p in path.pts {
+        if p.x < x0 { x0 = p.x }
+        if p.y < y0 { y0 = p.y }
+        if p.x > x1 { x1 = p.x }
+        if p.y > y1 { y1 = p.y }
+    }
+    let r = Region {
+        x0: to_edge(std.f64.floor(x0), limit.x0, limit.x1)
+        y0: to_edge(std.f64.floor(y0), limit.y0, limit.y1)
+        x1: to_edge(std.f64.ceil(x1), limit.x0, limit.x1)
+        y1: to_edge(std.f64.ceil(y1), limit.y0, limit.y1)
+    }
+    if r.x1 > r.x0 && r.y1 > r.y0 { .Some(r) } else { .None }
+}
+
+fn accumulate_row(mut row: [f32], from: f32, to: f32, d: f32) {
+    let x0 = if from < to { from } else { to }
+    let x1 = if from < to { to } else { from }
+    let left = std.f32.floor(x0)
+    let i = left.to_u64()
+    let right = std.f32.ceil(x1)
+    let last = right.to_u64()
+    if last <= i + 1 {
+        let mean = 0.5 * (x0 + x1) - left
+        row[i] += d - d * mean
+        row[i + 1] += d * mean
+        return
+    }
+    let s = 1.0 / (x1 - x0)
+    let head = 1.0 - (x0 - left)
+    let a0 = 0.5 * s * head * head
+    let tail = x1 - right + 1.0
+    let am = 0.5 * s * tail * tail
+    row[i] += d * a0
+    if last == i + 2 {
+        row[i + 1] += d * (1.0 - a0 - am)
+    } else {
+        let a1 = s * (head + 0.5)
+        row[i + 1] += d * (a1 - a0)
+        for x in (i + 2)..(last - 1) { row[x] += d * s }
+        let a2 = a1 + (last - i - 3).to_f32() * s
+        row[last - 1] += d * (1.0 - a2 - am)
+    }
+    row[last] += d * am
+}
+
+fn accumulate_line(mut acc: [f32], r: Region, a: Pt, b: Pt) {
+    if a.y == b.y { return }
+    let dir: f64 = if a.y < b.y { 1.0 } else { -1.0 }
+    let top = if a.y < b.y { a } else { b }
+    let bottom = if a.y < b.y { b } else { a }
+    let slope = (bottom.x - top.x) / (bottom.y - top.y)
+    let lo = std.f64.max(top.y, r.y0.to_f64())
+    let hi = std.f64.min(bottom.y, r.y1.to_f64())
+    if lo >= hi { return }
+    let width = r.x1 - r.x0
+    let stride = width + 2
+    let wide = width.to_f64()
+    let left = r.x0.to_f64()
+    let y = lo
+    let row = lo.to_u64()
+    while y < hi {
+        let next = std.f64.min((row + 1).to_f64(), hi)
+        let xa = std.f64.clamp(top.x + (y - top.y) * slope - left, 0.0, wide)
+        let xb = std.f64.clamp(top.x + (next - top.y) * slope - left, 0.0, wide)
+        let base = (row - r.y0) * stride
+        accumulate_row(mut acc[base..base + stride], xa.to_f32(), xb.to_f32(), ((next - y) * dir).to_f32())
+        y = next
+        row += 1
+    }
+}
+
+pub fn accumulate_path(mut acc: Vec<f32>, r: Region, path: Path) {
+    let need = (r.x1 - r.x0 + 2) * (r.y1 - r.y0)
+    if acc.len() < need {
+        acc.reserve(need - acc.len())
+        while acc.len() < need { acc.push(0.0) }
+    }
+    for s in 0..path.starts.len() {
+        let from = path.starts[s]
+        let to = if s + 1 < path.starts.len() { path.starts[s + 1] } else { path.pts.len() }
+        if to - from < 2 { continue }
+        for i in from..(to - 1) { accumulate_line(mut acc, r, path.pts[i], path.pts[i + 1]) }
+        accumulate_line(mut acc, r, path.pts[to - 1], path.pts[from])
+    }
+}
+
+pub fn resolve_row(mut acc: [f32], even_odd: bool, mut cov: [u8]) {
+    let n = cov.len()
+    let sum: f32 = 0.0
+    let level: u8 = 0
+    for x in 0..n {
+        let d = acc[x]
+        if d != 0.0 {
+            acc[x] = 0.0
+            sum += d
+            let cover = if sum < 0.0 { -sum } else { sum }
+            if even_odd {
+                cover = cover - 2.0 * std.f32.floor(cover * 0.5)
+                if cover > 1.0 { cover = 2.0 - cover }
+            }
+            level = (std.f32.min(cover, 1.0) * 255.0 + 0.5).to_u8()
+        }
+        cov[x] = level
+    }
+    acc[n] = 0.0
+    acc[n + 1] = 0.0
+}

@@ -1,0 +1,58 @@
+namespace script
+
+const PAGE: str = "film-page"
+const ROOM_FOR_TURNS: u64 = 200000
+
+struct Program { node: u64, code: str, name: str, module: bool }
+
+fn blank_lines(count: u64) -> str {
+    let out = ""
+    for _ in 0..count { out.push("\n") }
+    out
+}
+
+fn Scripted.read_program(mut s: Scripted, node: u64, module: bool) -> Option<Program> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let line = s.page.source.nodes[node].line
+    if s.page.source.attr(node, "src") is .Some(url) {
+        match try s.read_code(url) {
+            .Ok(code) => return .Some(Program { node, code, name: url.trim().replace(" ", "%20"), module })
+            .Err(failure) => {
+                s.report.failed(failure, url, s.page.file.clone(), line)
+                return .None
+            }
+        }
+    }
+    let children = s.page.source.nodes[node].children
+    if children.is_empty() { return .None }
+    let first = s.page.source.nodes[children[0]].line
+    .Some(Program { node, code: "${blank_lines(first - std.num.min(first, 1))}${s.page.source.text(node)}", name: PAGE.clone(), module })
+}
+
+fn Scripted.read_code(s: Scripted, url: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { media.Failure } {
+    let path = s.store.locate("", url)?
+    std.sys.Fs.read_text(path) catch { _ => fail media.Failure { source: url.clone(), reason: "the script is not readable UTF-8 text" } }
+}
+
+fn Scripted.run_programs(mut s: Scripted) needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } {
+    let now: Vec<Program> = []
+    let later: Vec<Program> = []
+    for node in s.page.source.in_order() {
+        if s.page.source.tag(node) != "script" || s.page.source.has_attr(node, "nomodule") { continue }
+        let kind = web.css.lower(s.page.source.attr(node, "type") ?? "").trim()
+        if kind == "importmap" {
+            let _ = s.call("enter", "$node")
+            let _ = s.call("importMap", s.page.source.text(node))
+            continue
+        }
+        let module = kind == "module"
+        if !module && !kind.is_empty() && !kind.ends_with("javascript") { continue }
+        let .Some(program) = s.read_program(node, module) else { continue }
+        if module || (s.page.source.has_attr(node, "defer") && s.page.source.has_attr(node, "src")) { later.push(program) } else { now.push(program) }
+    }
+    now.append_move(move later)
+    for p in now {
+        let _ = s.call("enter", if p.module { "" } else { "${p.node}" })
+        let _ = s.run(if p.module { .Module } else { .Script }, p.code, p.name)
+        s.take_reports()
+    }
+}

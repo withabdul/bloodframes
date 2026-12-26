@@ -1,0 +1,157 @@
+namespace script
+
+fn count_faces(sheets: [web.css.Sheet]) -> u64 {
+    let count: u64 = 0
+    for sheet in sheets { count += sheet.fonts.len() }
+    count
+}
+
+fn Scripted.reuse_sheets(mut s: Scripted) {
+    if !s.sheets_stale { return }
+    s.sheets_stale = false
+    s.stale = true
+    let sheets: Vec<web.css.Sheet> = []
+    for source in web.cascade.sheet_sources(s.page.source) {
+        match source {
+            .Embedded { text: css, line } => sheets.push(web.css.Sheet.parse(css, s.page.file, line))
+            .Linked { href, line } => {
+                let found = false
+                for old in s.page.sheets {
+                    if old.file != href || found { continue }
+                    sheets.push(old.clone())
+                    found = true
+                }
+                if !found { s.note(.Error, "late-asset", "`$href` is added after the first frame", s.page.file.clone(), line) }
+            }
+        }
+    }
+    if count_faces(sheets) != count_faces(s.page.sheets) { s.note(.Error, "late-asset", "A script adds an `@font-face` after the first frame", s.page.file.clone(), 1) }
+    s.page.sheets = move sheets
+}
+
+fn Scripted.load_sheets(mut s: Scripted) needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper } {
+    if !s.sheets_stale { return }
+    s.sheets_stale = false
+    s.stale = true
+    let faces = count_faces(s.page.sheets)
+    s.page.sheets = web.sources.sheets(s.store, s.page.source, mut s.report)
+    if count_faces(s.page.sheets) == faces { return }
+    let old = std.mem.replace(mut s.fonts, web.sources.fonts(s.store, s.page.sheets, mut s.report))
+    old.close()
+}
+
+fn Scripted.is_leaf(s: Scripted, node: u64) -> bool {
+    for child in s.page.document.nodes[node].children { if s.page.document.is_element(child) { return false } }
+    true
+}
+
+fn Scripted.settle_styles(mut s: Scripted) {
+    if s.stale {
+        s.stale = false
+        s.watched = Map.new<str, bool>()
+        s.page.refresh()
+        s.tree = .None
+    } else if !s.changed.is_empty() {
+        let before = [s.page.styles[node].transform.is_empty() for node in s.changed]
+        s.page.restyle(s.changed)
+        for i in 0..before.len() { if before[i] != s.page.styles[s.changed[i]].transform.is_empty() && !s.is_leaf(s.changed[i]) { s.tree = .None } }
+    } else { return }
+    s.changed.clear()
+    s.styles = .None
+    if !s.loading { s.take_page_findings() }
+}
+
+fn Scripted.is_watched(mut s: Scripted, name: str) -> bool {
+    if s.watched.lookup(name) is .Some(known) { return known }
+    let found = s.find_watched(name)
+    s.watched.insert(name.clone(), found)
+    found
+}
+
+fn Scripted.find_watched(s: Scripted, name: str) -> bool {
+    for sheet in s.page.sheets { for rule in sheet.rules {
+        for each in rule.selectors { if each.reads(name) { return true } }
+        for decl in rule.decls { if decl.name == "content" && decl.value.contains("attr(") { return true } }
+    } }
+    false
+}
+
+fn shapes_page(name: str) -> bool {
+    match name {
+        "class" | "id" | "data-start" | "data-duration" | "data-composition-id" | "data-width" | "data-height" | "href" | "rel" => true
+        _ => false
+    }
+}
+
+fn is_media(tag: str) -> bool { tag == "video" || tag == "audio" || tag == "source" }
+
+fn Scripted.touch_tag(mut s: Scripted, node: u64) {
+    let tag = s.page.source.tag(node)
+    if tag == "style" || tag == "link" { s.sheets_stale = true }
+    if !is_media(tag) { return }
+    if s.loading { s.media_stale = true } else {
+        s.note(.Error, "late-asset", "A script changes `<$tag>` after the first frame", s.page.file.clone(), s.page.source.nodes[node].line)
+    }
+}
+
+fn Scripted.set_attribute(mut s: Scripted, node: u64, name: str, value: Option<str>) {
+    if value is .Some(v) { s.page.source.set_attr(node, name, v) } else { s.page.source.remove_attr(node, name) }
+    if name == "src" || name == "href" || name == "rel" || name == "media" || name.starts_with("data-") { s.touch_tag(node) }
+    if s.stale { return }
+    if shapes_page(name) || node >= s.page.document.nodes.len() || s.is_watched(name) {
+        s.stale = true
+        return
+    }
+    if value is .Some(v) { s.page.document.set_attr(node, name, v) } else { s.page.document.remove_attr(node, name) }
+    s.changed.push(node)
+}
+
+fn Scripted.add_node(mut s: Scripted, id: u64, move kind: web.dom.Kind, line: u64) {
+    if id != s.page.source.nodes.len() { return }
+    s.page.source.nodes.push(web.dom.Node { kind: move kind, parent: .None, children: [], line: std.num.max(line, 1) })
+    s.stale = true
+}
+
+fn Scripted.set_children(mut s: Scripted, node: u64, list: str) {
+    let children: Vec<u64> = if list.is_empty() { [] } else { [id_of(part) for part in fields(list, 44)] }
+    for old in s.page.source.nodes[node].children.clone() { if s.page.source.nodes[old].parent == .Some(node) { s.page.source.nodes[old].parent = .None } }
+    for child in children {
+        s.page.source.nodes[child].parent = .Some(node)
+        s.touch_tag(child)
+    }
+    s.page.source.nodes[node].children = move children
+    s.touch_tag(node)
+    s.stale = true
+}
+
+fn Scripted.set_text(mut s: Scripted, node: u64, value: str) {
+    s.page.source.nodes[node].kind = .Text { value: value.clone() }
+    if s.page.source.nodes[node].parent is .Some(parent) { s.touch_tag(parent) }
+    if node < s.page.document.nodes.len() && !s.stale { s.page.document.nodes[node].kind = .Text { value: value.clone() } } else { s.stale = true }
+    s.tree = .None
+}
+
+fn Scripted.apply(mut s: Scripted, ops: str) {
+    if ops.is_empty() { return }
+    for row in fields(ops, RECORD) {
+        let parts = fields(row, FIELD)
+        if parts.len() < 2 { continue }
+        let node = id_of(parts[1])
+        if parts[0] != "p" && (parts[0] != "m" || s.is_moving()) { s.tree = .None }
+        match parts[0] {
+            "p" => s.set_attribute(node, "style", .Some(parts[2].clone()))
+            "s" => s.set_attribute(node, "style", if parts[2].is_empty() { .None } else { .Some(parts[2].clone()) })
+            "a" => s.set_attribute(node, parts[2], .Some(parts[3].clone()))
+            "d" => s.set_attribute(node, parts[2], .None)
+            "t" => s.set_text(node, parts[2])
+            "n" => s.add_node(node, .Element { tag: parts[3].clone(), attrs: [] }, id_of(parts[2]))
+            "x" => s.add_node(node, .Text { value: parts[3].clone() }, id_of(parts[2]))
+            "c" => s.set_children(node, parts[2])
+            "m" => {
+                s.time = std.num.parse_f64(parts[1]) ?? s.time
+                s.styles = .None
+            }
+            _ => {}
+        }
+    }
+}

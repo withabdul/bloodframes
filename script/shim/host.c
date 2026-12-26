@@ -55,12 +55,47 @@ static const char clock_js[] = {
 static const char web_js[] = {
 #embed "../js/web.js"
     , 0};
+static const char wire_js[] = {
+#embed "../js/wire.js"
+    , 0};
+static const char style_js[] = {
+#embed "../js/style.js"
+    , 0};
+static const char geometry_js[] = {
+#embed "../js/geometry.js"
+    , 0};
 static const char dom_js[] = {
 #embed "../js/dom.js"
+    , 0};
+static const char elements_js[] = {
+#embed "../js/elements.js"
+    , 0};
+static const char svg_js[] = {
+#embed "../js/svg.js"
+    , 0};
+static const char page_js[] = {
+#embed "../js/page.js"
     , 0};
 static const char film_js[] = {
 #embed "../js/film.js"
     , 0};
+
+static const struct {
+    const char *name;
+    const char *source;
+    size_t len;
+} boot_scripts[] = {
+    {"bf:clock.js", clock_js, sizeof clock_js - 1},
+    {"bf:web.js", web_js, sizeof web_js - 1},
+    {"bf:wire.js", wire_js, sizeof wire_js - 1},
+    {"bf:style.js", style_js, sizeof style_js - 1},
+    {"bf:geometry.js", geometry_js, sizeof geometry_js - 1},
+    {"bf:dom.js", dom_js, sizeof dom_js - 1},
+    {"bf:elements.js", elements_js, sizeof elements_js - 1},
+    {"bf:svg.js", svg_js, sizeof svg_js - 1},
+    {"bf:page.js", page_js, sizeof page_js - 1},
+    {"bf:film.js", film_js, sizeof film_js - 1},
+};
 
 static void to_caller(BfScript *s) {
 #if defined(_WIN32)
@@ -359,8 +394,9 @@ uint64_t bfscript_open(uint64_t memory) {
     JS_SetPropertyStr(s->ctx, host, "utf8", JS_NewCFunction(s->ctx, host_utf8, "utf8", 3));
     JS_SetPropertyStr(s->ctx, global, "__bf", JS_DupValue(s->ctx, host));
     s->bf = host;
-    int ok = boot(s, clock_js, sizeof clock_js - 1, "bf:clock.js") && boot(s, web_js, sizeof web_js - 1, "bf:web.js")
-        && boot(s, dom_js, sizeof dom_js - 1, "bf:dom.js") && boot(s, film_js, sizeof film_js - 1, "bf:film.js");
+    int ok = 1;
+    for (size_t i = 0; ok && i < sizeof boot_scripts / sizeof boot_scripts[0]; i++)
+        ok = boot(s, boot_scripts[i].source, boot_scripts[i].len, boot_scripts[i].name);
     JSAtom name = JS_NewAtom(s->ctx, "__bf");
     JS_DeleteProperty(s->ctx, global, name, 0);
     JS_FreeAtom(s->ctx, name);

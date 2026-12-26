@@ -73,15 +73,12 @@ pub fn Film.from_text(html: str, path: str, store: media.assets.Store, fps: u64)
     if web.sources.has_scripts(parsed.document) { return Film.with_scripts(script.Scripted.open(parsed.document, path, store.clone(), script.Limits {}), fps, mut report) }
     let sheets = web.sources.sheets(store, parsed.document, mut report)
     let found = web.sources.media_files(store, parsed.document, mut report)
-    let lengths = Map.new<u64, f64>()
-    for m in found { lengths.insert(m.node, m.length()) }
+    let lengths = web.sources.lengths_of(found)
     let page = web.cascade.Page.new(parsed.document, path, sheets, lengths)
     report.add_all(page.findings)
     let fonts = web.sources.fonts(store, sheets, mut report)
     let shelves = web.sources.images(store, page, mut report)
-    for m in found {
-        if m.info.has_picture && page.document.tag(m.node) == "video" { shelves.shelf.naturals.insert(m.node, web.box.Natural { width: m.info.width.to_f64(), height: m.info.height.to_f64() }) }
-    }
+    shelves.add_video_sizes(page, found)
     let shapes = web.layout.Shapes.new(page, page.at(0.0), fonts, shelves.shelf.naturals)
     let film = Film { page: move page, findings: [], fonts: move fonts, shapes: move shapes, shelf: shelves.shelf.clone(), stills: shelves.stills.clone(), clips: [], tracks: [], scripted: [], width: 0, height: 0, fps, frames: 0 }
     film.finish(found, mut report)

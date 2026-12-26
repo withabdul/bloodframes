@@ -1,0 +1,108 @@
+namespace script
+
+fn Scripted.call(mut s: Scripted, name: str, argument: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } {
+    let out = s.run(.Call, argument, name)
+    s.take_reports()
+    out
+}
+
+fn Scripted.run(mut s: Scripted, kind: Kind, source: str, name: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } {
+    if s.stopped { return "" }
+    let state = s.start(kind, source, name, s.limits.setup_ms)
+    while state == ASKING {
+        let question = host_text(s.handle)
+        s.load_sheets()
+        state = s.answer(question, try s.load(question))
+    }
+    s.finish(state, kind, name)
+}
+
+fn Scripted.run_frame(mut s: Scripted, argument: str, name: str) -> str needs { text.Shaper, ScriptHost } {
+    if s.stopped { return "" }
+    let state = s.start(.Call, argument, name, s.limits.frame_ms)
+    while state == ASKING {
+        let question = host_text(s.handle)
+        s.reuse_sheets()
+        state = s.answer(question, try s.reply(question))
+    }
+    s.finish(state, .Call, name)
+}
+
+fn Scripted.start(s: Scripted, kind: Kind, source: str, name: str, limit: f64) -> u32 needs { ScriptHost } {
+    ScriptHost.start(s.handle, kind.code(), std.bytes.of_str(source).view_of(), std.bytes.of_str(name).view_of(), limit)
+}
+
+fn Scripted.answer(s: Scripted, question: str, reply: Result<Vec<u8>, media.Failure>) -> u32 needs { ScriptHost } {
+    match reply {
+        .Ok(bytes) => ScriptHost.answer(s.handle, 1, if question.starts_with("bytes\u{1f}") { 1 } else { 0 }, bytes.view_of())
+        .Err(failure) => ScriptHost.answer(s.handle, 0, 0, std.bytes.of_str(failure.text()).view_of())
+    }
+}
+
+fn Scripted.finish(mut s: Scripted, state: u32, kind: Kind, name: str) -> str needs { ScriptHost } {
+    let out = host_text(s.handle)
+    if state != FAILED { return out }
+    s.stopped = true
+    s.report.add(.Error, "script-stopped", out, if kind == .Call || name == PAGE { s.page.file.clone() } else { name.clone() }, 1)
+    ""
+}
+
+fn refuse(reason: str) -> media.Failure { media.Failure { source: "", reason: reason.clone() } }
+
+fn parted(question: str) -> (str, str) {
+    let cut = question.find("\u{1f}") ?? question.len()
+    (question[0..cut].clone(), if cut < question.len() { question[cut + 1..question.len()].clone() } else { "" })
+}
+
+fn Scripted.load(mut s: Scripted, question: str) -> Vec<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper } fails { media.Failure } {
+    let (kind, url) = parted(question)
+    match kind {
+        "bytes" => {
+            let path = s.store.locate("", url)?
+            return std.sys.Fs.read(path) catch { _ => fail refuse("$url: the file could not be read") }
+        }
+        "load" => return std.bytes.of_str(s.read_code(url)?)
+        "image" => {
+            if s.shelves.shelf.urls.lookup(url).is_none() {
+                let index = web.sources.load_still(s.store, mut s.shelves, url) catch {
+                    media.Failure { source, reason } => {
+                        s.shelves.failed.insert(url.clone())
+                        fail media.Failure { source, reason }
+                    }
+                }
+                s.shelves.shelf.urls.insert(url.clone(), index)
+            }
+        }
+        _ => {}
+    }
+    s.reply(question)?
+}
+
+fn Scripted.reply(mut s: Scripted, question: str) -> Vec<u8> needs { text.Shaper } fails { media.Failure } {
+    let (kind, rest) = parted(question)
+    std.bytes.of_str(match kind {
+        "sync" => {
+            s.apply(rest)
+            ""
+        }
+        "bytes" | "load" => fail too_late(rest)
+        "image" => s.image_size(rest)?
+        "html" => s.fragment(rest)
+        "length" => "${read_outline(rest)?.length()}"
+        "bounds" => if read_outline(rest)?.bounds() is .Some(r) { "${r.x} ${r.y} ${r.x + r.w} ${r.y + r.h}" } else { "" }
+        "point" => {
+            let parts = fields(rest, FIELD)
+            let p = read_outline(parts[1])?.point(std.num.parse_f64(parts[0]) ?? 0.0)
+            "${p.x} ${p.y}"
+        }
+        _ => s.look(kind, fields(rest, FIELD))?
+    })
+}
+
+fn too_late(url: str) -> media.Failure { refuse("`$url` is loaded after the first frame. Load it while the page starts") }
+
+fn Scripted.image_size(s: Scripted, url: str) -> str fails { media.Failure } {
+    let .Some(index) = s.shelves.shelf.urls.lookup(url) else { fail too_late(url) }
+    let size = s.shelves.shelf.sizes[index]
+    "${size.width} ${size.height}"
+}
