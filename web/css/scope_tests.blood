@@ -1,0 +1,38 @@
+namespace web.css
+
+fn card() -> Scope { Scope.new("card__hf1", "card", "stage", ["glow"]) }
+
+fn check_scoped(css: str, wanted: str) needs { std.test.Asserts } { std.r#test.assert_eq(css, card().sheet(css), wanted) }
+
+test "nested rules of a file stay inside its host" {
+    let host = "[data-composition-id=\"card__hf1\"]"
+    let inner = "$host > [data-hf-inner-root]"
+    check_scoped(".a, p > b { color: red }", "$host .a, $host p > b{ color: red }")
+    check_scoped("html, body { margin: 0 }", "$inner, $inner{ margin: 0 }")
+    check_scoped("* { margin: 0 }", "*{ margin: 0 }")
+    check_scoped("[data-composition-id='card'] .t { top: 1px }", "$inner .t{ top: 1px }")
+    check_scoped("[data-composition-id=\"card\"][data-start=\"0\"]::before { top: 1px }", "$inner::before{ top: 1px }")
+    check_scoped("[data-duration=\"2\"][data-composition-id=\"card\"] { top: 1px }", "$inner{ top: 1px }")
+    check_scoped("[data-composition-id=\"other\"] i { top: 1px }", "$host [data-composition-id=\"other\"] i{ top: 1px }")
+    check_scoped("#stage .t { top: 1px }", "$host [data-hf-authored-id=\"stage\"] .t{ top: 1px }")
+    check_scoped("#glow, #glows, [href=\"#glow\"] { top: 1px }", "$host [data-hf-drawing-id=\"glow\"], $host #glows, $host [href=\"#glow\"]{ top: 1px }")
+}
+
+test "nested at-rules keep their names and rules inside media are scoped" {
+    let host = "[data-composition-id=\"card__hf1\"]"
+    check_scoped("@keyframes a { from { top: 0 } to { top: 1px } }", "@keyframes a { from { top: 0 } to { top: 1px } }")
+    check_scoped("@font-face { font-family: A; src: url(a.ttf) }", "@font-face { font-family: A; src: url(a.ttf) }")
+    check_scoped("@media screen { .a { top: 0 } }", "@media screen { $host .a{ top: 0 } }")
+    check_scoped("@import url(a.css); .a { top: 0 }", "@import url(a.css); $host .a{ top: 0 }")
+}
+
+test "nested scoped rules keep their lines" {
+    let css = "/* one\n two */\n.a,\n.b\n{ top: 0 }\n.c { left: 0 }"
+    let sheet = Sheet.parse(card().sheet(css), "card.html", 10)
+    assert sheet.findings.is_empty()
+    assert sheet.rules[0].decls[0].line == 14 && sheet.rules[1].decls[0].line == 15
+}
+
+test "nested scripts look for the host instead of the inner root" {
+    assert card().renamed("[data-composition-id=\"card\"] #stage > é, #glow") == "[data-composition-id=\"card__hf1\"] [data-hf-authored-id=\"stage\"] > é, [data-hf-drawing-id=\"glow\"]"
+}

@@ -1,6 +1,6 @@
 namespace web.sources
 
-pub struct Media { node: u64, path: str, info: media.video.Info, offset: f64, rate: f64 }
+pub struct Media { node: u64, path: str, info: media.video.Info, offset: f64, rate: f64, loops: bool }
 
 pub struct Shelves { shelf: web.compose.Shelf, stills: Vec<web.paint.Source>, by_path: Map<str, u64>, failed: Set<str> }
 
@@ -40,13 +40,16 @@ fn next_url(text: str, from: u64) -> Option<(u64, u64)> {
     if end >= text.len() { .None } else { .Some((open + 4, end)) }
 }
 
-pub fn rebased(text: str, sheet: str) -> str {
+pub fn rebased(text: str, sheet: str) -> str { with_urls(text, [from_sheet(sheet, url) for url in urls_in(text)]) }
+
+pub fn with_urls(text: str, urls: [str]) -> str {
     let out = ""
     let at: u64 = 0
-    while next_url(text, at) is .Some(found) {
+    for url in urls {
+        let .Some(found) = next_url(text, at) else { break }
         let (start, end) = found
         out.push(text[at..start])
-        out.push("\"${from_sheet(sheet, web.css.unquote(text[start..end].trim()))}\"")
+        out.push(if web.css.unquote(text[start..end].trim()) == url { text[start..end].clone() } else { "\"$url\"" })
         at = end
     }
     out.push(text[at..text.len()])
@@ -117,6 +120,22 @@ pub fn number(document: web.dom.Document, node: u64, name: str, normal: f64, low
     normal
 }
 
+pub fn volume(document: web.dom.Document, node: u64, mut report: Report) -> f64 {
+    let .Some(given) = document.attr(node, "data-volume") else { return 1.0 }
+    let text = given.trim()
+    let end = web.css.number_end(text, 0)
+    let read = web.css.number(text[0..end]) ?? 1.0
+    let used = std.f64.clamp(read, 0.0, 3.98)
+    if end < text.len() || end == 0 || used != read { report.add(.Warning, "invalid-number", "`data-volume=\"$given\"` must be a number from 0 to 3.98, so $used is used", report.file.clone(), document.nodes[node].line) }
+    used
+}
+
+fn check_effects(document: web.dom.Document, node: u64, mut report: Report) {
+    for name in ["data-color-grading", "data-automation", "data-hf-audio-fx"] {
+        if document.has_attr(node, name) { report.add(.Error, "unsupported-attribute", "`$name` is not supported", report.file.clone(), document.nodes[node].line) }
+    }
+}
+
 fn media_url(document: web.dom.Document, node: u64) -> Option<str> {
     if document.attr(node, "src") is .Some(url) { return .Some(url) }
     for child in document.nodes[node].children {
@@ -135,22 +154,23 @@ pub fn media_files(store: media.assets.Store, document: web.dom.Document, mut re
     let out: Vec<Media> = []
     for node in document.in_order() {
         let tag = document.tag(node)
-        if tag != "video" && tag != "audio" { continue }
+        if tag != "video" && tag != "audio" && tag != "img" { continue }
+        check_effects(document, node, mut report)
+        if tag == "img" { continue }
         let file = report.file.clone()
         let line = document.nodes[node].line
         let .Some(url) = media_url(document, node) else {
             report.add(.Error, "missing-src", "`<$tag>` needs a `src`", file, line)
             continue
         }
-        if document.has_attr(node, "loop") { report.add(.Warning, "unsupported-loop", "`loop` on `<$tag>` is not supported, so it plays once", file, line) }
         if !document.has_attr(node, "data-start") { report.add(.Warning, "missing-start", "`<$tag>` has no `data-start`, so it starts with its parent clip", file, line) }
-        let offset = number(document, node, "data-media-start", 0.0, 0.0, 1000000.0, mut report)
+        let offset = number(document, node, if document.has_attr(node, "data-media-start") { "data-media-start" } else { "data-playback-start" }, 0.0, 0.0, 1000000.0, mut report)
         let rate = number(document, node, "data-playback-rate", 1.0, 0.1, 10.0, mut report)
         match try probe(store, url) {
             .Ok(found) => {
                 if tag == "video" && !found.1.has_picture { report.add(.Error, "asset", "`$url` has no video", file, line) }
                 if tag == "audio" && !found.1.has_sound { report.add(.Error, "asset", "`$url` has no sound", file, line) }
-                out.push(Media { node, path: found.0.clone(), info: found.1.clone(), offset, rate })
+                out.push(Media { node, path: found.0.clone(), info: found.1.clone(), offset, rate, loops: document.has_attr(node, "loop") && document.has_attr(node, "data-duration") })
             }
             .Err(failure) => report.failed(failure, url, file, line)
         }

@@ -22,8 +22,9 @@ fn Scripted.look(mut s: Scripted, kind: str, parts: [str]) -> str needs { text.S
         "style" => s.computed(node, parts[1])
         "box" => s.box_of(node)
         "clip" => {
-            let length = if s.page.clock.hosts[node] is .Some(host) && s.page.clock.spans[host] is .Some(span) && span.length is .Some(v) { "$v" } else { "" }
-            "${s.page.clock.start_of(node)} $length"
+            let span = if s.page.clock.hosts[node] is .Some(host) { s.page.clock.spans[host] ?? web.clock.Span { start: 0.0, length: .None } } else { web.clock.Span { start: 0.0, length: .None } }
+            let length = if span.length is .Some(v) { "$v" } else { "" }
+            "${span.start} $length ${span.lead} ${span.rate}"
         }
         _ => fail refuse("the engine does not know the request `$kind`")
     }

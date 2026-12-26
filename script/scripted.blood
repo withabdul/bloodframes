@@ -98,7 +98,9 @@ fn Scripted.set_up(mut s: Scripted) needs { std.sys.Env, std.sys.Fs, std.sys.Pro
     let _ = s.call("enter", "")
     let _ = s.call("loaded", "")
     for _ in 0..ROOM_FOR_TURNS {
-        if s.engine.stopped || s.call("settled", "") != "more" { break }
+        let state = s.call("settled", "")
+        if state.starts_with("run ") { s.run_added(id_of(state[4..state.len()])) }
+        if s.engine.stopped || !(state == "more" || state.starts_with("run ")) { break }
         if (std.perf.now_ns() - began).to_f64() / 1000000.0 > s.engine.limits.setup_ms {
             s.note(.Error, "slow-setup", "The scripts did not finish their setup in time", s.page.file.clone(), 1)
             break
@@ -148,7 +150,9 @@ fn Scripted.dress(mut s: Scripted, styles: [web.style.Style]) -> web.compose.She
 }
 
 pub fn Scripted.pass(mut s: Scripted, t: f64) needs { text.Shaper, ScriptHost } {
-    s.apply(s.run_frame("$t", "seek"))
+    let changes = s.run_frame("$t", "seek")
+    s.apply(changes)
+    if changes.ends_with("w\u{1f}") { s.apply(s.run_frame("", "flush")) }
     s.reuse_sheets()
     s.read_reports(s.run_frame("", "takeReports"))
     s.now.time = t

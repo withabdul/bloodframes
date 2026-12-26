@@ -1,0 +1,112 @@
+namespace web.variables
+
+pub struct Values { names: Vec<str>, values: Vec<std.json.Value> }
+
+pub fn Values.new() -> Values { Values { names: [], values: [] } }
+
+fn Values.set(mut v: Values, name: str, value: std.json.Value) {
+    for i in 0..v.names.len() {
+        if v.names[i] != name { continue }
+        v.values[i] = value.clone()
+        return
+    }
+    v.names.push(name.clone())
+    v.values.push(value.clone())
+}
+
+pub fn Values.add(mut v: Values, more: Values) { for i in 0..more.names.len() { v.set(more.names[i], more.values[i]) } }
+
+fn Values.find(v: Values, name: str) -> Option<std.json.Value> {
+    for i in 0..v.names.len() { if v.names[i] == name { return .Some(v.values[i].clone()) } }
+    .None
+}
+
+fn member(value: std.json.Value, name: str) -> Option<std.json.Value> {
+    let .Object { keys, values } = value else { return .None }
+    for i in 0..keys.len() { if keys[i] == name { return .Some(values[i].clone()) } }
+    .None
+}
+
+fn text_of(value: Option<std.json.Value>) -> Option<str> {
+    let .Some(.Str { value: text }) = value else { return .None }
+    .Some(text.clone())
+}
+
+pub fn defaults(text: str) -> Option<Values> {
+    let .Ok(whole) = try std.json.decode<std.json.Value>(text) else { return .None }
+    let .List { items } = whole else { return .None }
+    let out = Values.new()
+    for i in 0..items.len() {
+        if text_of(member(items[i], "id")) is .Some(id) && member(items[i], "default") is .Some(value) { out.set(id, value) }
+    }
+    .Some(out)
+}
+
+pub fn object(text: str) -> Option<Values> {
+    let .Ok(whole) = try std.json.decode<std.json.Value>(text) else { return .None }
+    let .Object { keys, values } = whole else { return .None }
+    let out = Values.new()
+    for i in 0..keys.len() { out.set(keys[i], values[i]) }
+    .Some(out)
+}
+
+pub fn Values.json(v: Values) -> str {
+    let parts = ["${std.json.encode(v.names[i])}:${std.json.encode(v.values[i])}" for i in 0..v.names.len()]
+    "{${std.text.join(parts, ",")}}"
+}
+
+fn scalar(value: std.json.Value) -> Option<str> {
+    match value {
+        .Str { value: text } => .Some(text.clone())
+        .Number { .. } => .Some(std.json.encode(value))
+        .Bool { value: on } => .Some("$on")
+        _ => .None
+    }
+}
+
+pub fn Values.text(v: Values, name: str) -> Option<str> { if v.find(name) is .Some(value) { scalar(value) } else { .None } }
+
+pub fn Values.address(v: Values, name: str) -> Option<str> {
+    let .Some(value) = v.find(name) else { return .None }
+    let found = text_of(.Some(value.clone())) ?? text_of(member(value, "url")) ?? ""
+    if found.is_empty() { .None } else { .Some(found) }
+}
+
+fn slug(name: str) -> str {
+    let out = ""
+    for b in std.bytes.of_str(web.css.lower(name)) {
+        if b < 128 && (web.css.is_letter(b) || web.css.is_digit(b)) { out.push_byte(b) } else if !out.is_empty() && !out.ends_with("-") { out.push("-") }
+    }
+    if out.ends_with("-") { out = out[0..out.len() - 1].clone() }
+    if out.is_empty() { "node" } else { out }
+}
+
+fn is_name(text: str) -> bool {
+    for b in std.bytes.of_str(text) { if !web.css.is_letter(b) && !web.css.is_digit(b) && b != 45 && b != 95 && b < 128 { return false } }
+    !text.is_empty()
+}
+
+fn harmless(value: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if b != 59 && b != 123 && b != 125 && b != 60 && b != 62 && b != 10 && b != 13 { continue }
+        out.push(value[from..i])
+        from = i + 1
+    }
+    out.push(value[from..value.len()])
+    out
+}
+
+pub fn Values.rule(v: Values, selector: str) -> str {
+    let body = ""
+    for i in 0..v.names.len() {
+        let value = harmless(scalar(v.values[i]) ?? text_of(member(v.values[i], "name")) ?? "")
+        if value.trim().is_empty() { continue }
+        let name = slug(v.names[i])
+        body.push("--$name:$value;")
+        if v.names[i] != name && is_name(v.names[i]) { body.push("--${v.names[i]}:$value;") }
+    }
+    if body.is_empty() { "" } else { "$selector{$body}" }
+}

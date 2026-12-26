@@ -8,9 +8,11 @@ struct Listing { ok: bool, errors: u64, warnings: u64, findings: Vec<Entry> }
 
 pub fn hint(code: str) -> str {
     match code {
-        "unsupported-script" => "Put the script in the HTML file"
+        "unsupported-script" => "Put the script in the HTML file, or add it before the first frame"
         "script-error" => "Correct the script. The line is the place in your file that started the problem"
         "script-stopped" => "Look for an endless loop, or for data that grows without a limit"
+        "slow-frame" => "Give `waitUntil` a promise that ends in the same frame"
+        "unsupported-attribute" => "Remove this attribute, or make the same change in the media file"
         "slow-setup" => "Do less work before the first frame"
         "missing-timeline" => "Register it with `window.__timelines = window.__timelines || {}; window.__timelines[\"id\"] = gsap.timeline({ paused: true })`"
         "unknown-timeline" => "Use the same name in `window.__timelines` and in `data-composition-id`"
@@ -29,9 +31,11 @@ pub fn hint(code: str) -> str {
         "unsupported-at-rule" => "Write the rules directly. A video has one fixed size, so `@media` is not needed"
         "unsupported-nesting" => "Write the nested rule as its own rule with the full selector"
         "unsupported-tag" => "Use `<div>`, `<span>`, `<img>`, `<video>`, `<audio>` or `<svg>` shapes"
-        "unsupported-nested-file" => "Copy the nested composition into this file"
+        "unsupported-nested-file" => "Write the host element with `data-composition-src` in the HTML file"
+        "nested-cycle" => "Remove `data-composition-src` from one of these files"
+        "nested-limit" => "Use fewer nested compositions, or put some of them in one file"
+        "invalid-variables" => "Write `data-composition-variables` as a JSON list of `{\"id\", \"type\", \"default\"}` and `data-variable-values` as a JSON object"
         "unsupported-list-marker" => "Add `list-style: none` and draw the marker as text or with `::before`"
-        "unsupported-loop" => "Repeat the clip, or use a longer file"
         "missing-composition" => "Add `data-composition-id`, `data-start=\"0\"`, `data-width`, `data-height` and `data-duration` to one root element"
         "missing-size" => "Add for example `data-width=\"1920\" data-height=\"1080\"`"
         "missing-duration" => "Add `data-duration` in seconds"
