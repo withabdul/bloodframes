@@ -38,3 +38,8 @@ test "wrong commands explain what to do" {
     assert complaint("snapshot a.html --at soon").contains("time in seconds")
     assert complaint("lint a.html -o x").contains("no `-o`")
 }
+
+test "a render needs a known output format" {
+    for name in ["x.mp4", "x.WEBM", "x.mov", "x.gif"] { assert job_of("render a.html -o $name").is_some() }
+    for name in ["x", "x.mkv", "out/film.avi"] { assert complaint("render a.html -o $name") == "`$name` has no known output format. End the name with `.mp4`, `.webm`, `.mov` or `.gif`" }
+}

@@ -13,19 +13,8 @@ const TAGS: [str; 6] = ["-colorspace", "bt709", "-color_primaries", "bt709", "-c
 const TO_VIDEO: str = "scale=in_range=pc:out_range=tv:out_color_matrix=bt709:flags=bicubic+accurate_rnd+full_chroma_int"
 const DITHER: str = "bayer:bayer_scale=4:diff_mode=rectangle"
 
-fn lowercase(text: str) -> str {
-    let out = ""
-    for i in 0..text.len() {
-        let b = text.byte(i)
-        out.push_byte(if b >= 65 && b <= 90 { b + 32 } else { b })
-    }
-    out
-}
-
 pub fn format_of(path: str) -> Option<Format> {
-    let start = std.num.max(path.len(), 5) - 5
-    while !path.is_char_boundary(start) { start += 1 }
-    let ending = lowercase(path[start..path.len()])
+    let ending = path.lower()
     for (name, format) in [(".mp4", Format.Mp4), (".webm", Format.Webm), (".mov", Format.Mov), (".gif", Format.Gif)] {
         if ending.ends_with(name) { return .Some(format) }
     }

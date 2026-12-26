@@ -1,0 +1,31 @@
+namespace canvas
+
+fn dots(w: u64, h: u64, colors: [(u64, u32)]) -> Image {
+    let img = Image.blank(w, h)
+    for (at, color) in colors { img.px.put_u32_le(at * 4, color) }
+    img
+}
+
+fn dot(img: Image, at: u64) -> u32 { std.bytes.load_u32_le(img.px, at * 4) }
+
+test "straight colour is the colour before the cover, and clear pixels take a colour from beside them" {
+    let img = dots(5, 3, [(0, 0x80804000), (7, 0xffff0000)])
+    img.straighten()
+    assert dot(img, 0) == 0x80ff8000 && dot(img, 7) == 0xffff0000
+    for at in 0..15u64 { if at != 0 && at != 7 { assert dot(img, at) >> 24 == 0 && (dot(img, at) >> 16) & 255 >= 250 && dot(img, at) & 255 == 0 } }
+    for (w, h) in [(1u64, 1u64), (1, 7), (9, 2)] {
+        let faint = dots(w, h, [(0, 0x01010101)])
+        faint.straighten()
+        for at in 0..w * h { assert dot(faint, at) & 0xffffff == 0xffffff }
+        let empty = Image.blank(w, h)
+        empty.straighten()
+        for at in 0..w * h { assert dot(empty, at) == 0 }
+    }
+}
+
+test "a picture lets light through only when one can see it" {
+    let full = dots(2, 1, [(0, 0xff102030), (1, 0xfe102030)])
+    assert !full.lets_through() && dots(2, 1, [(0, 0xff102030), (1, 0x80102030)]).lets_through()
+    full.lay_on_white()
+    assert dot(full, 0) == 0xff102030 && dot(full, 1) >> 24 == 255
+}

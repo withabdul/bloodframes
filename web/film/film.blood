@@ -139,7 +139,7 @@ fn Film.measure(mut film: Film, mut report: web.sources.Report) {
     film.width = c.width
     film.height = c.height
     if c.width == 0 || c.height == 0 { return }
-    if c.width % 2 == 1 || c.height % 2 == 1 { report.add(.Error, "invalid-size", "`data-width` and `data-height` must be even numbers for MP4", file, line) }
+    if c.width % 2 == 1 || c.height % 2 == 1 { report.add(.Error, "invalid-size", "`data-width` and `data-height` must be even numbers for video", file, line) }
     if c.width > LARGEST_SIDE || c.height > LARGEST_SIDE { report.add(.Error, "invalid-size", "`data-width` and `data-height` can be $LARGEST_SIDE at most", file, line) }
     let seconds = film.length()
     if !(seconds > 0.0) { report.add(.Error, "missing-duration", "The composition root needs `data-duration` in seconds", file, line) }

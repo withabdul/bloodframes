@@ -31,7 +31,7 @@ fn ready_frames(move painted: Vec<pipeline.Packed>) -> Option<Vec<Vec<u8>>> {
 fn check_mark(mut s: script.Scripted, shot: script.Shot, marks: [Mark], frame: u64, t: f64) needs { std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } {
     for mark in marks {
         if mark.frame != frame || s.print(shot) == mark.print { continue }
-        s.note(.Warning, "kept-state", "The picture at $t s depends on earlier frames, and the check before the render did not find this. The MP4 is correct, but `snapshot` can show a different picture. Calculate the picture from the time only", s.page.file.clone(), 1)
+        s.note(.Warning, "kept-state", "The picture at $t s depends on earlier frames, and the check before the render did not find this. The video is correct, but `snapshot` can show a different picture. Calculate the picture from the time only", s.page.file.clone(), 1)
     }
 }
 

@@ -7,3 +7,15 @@ test "native films take an output path and a sound file" {
     assert tracks.len() == 1 && tracks[0].path == "b.wav"
     assert tracks[0].duration == 5.2 && tracks[0].fade_in == 0.15 && tracks[0].fade_out == 1.6
 }
+
+test "a fast GIF gets 50 frames per second and tells the user, also about the sound" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bffast")?
+        defer dir.close_quiet()
+        let _ = media.run_tool("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=d=1", dir.join("tone.wav")?], 30, "test media")?
+        std.sys.write_text(dir.join("film.html")?, film_page("0.2", "<audio id=\"s\" src=\"tone.wav\" data-start=\"0\"></audio>"))?
+        let (bad, text) = told(Job { verb: .Render, film: dir.join("film.html")?, output: dir.join("film.gif")?, fps: 60 })
+        assert !bad && text.contains("50 frames per second at most") && text.contains("cannot have sound") && text.contains("rendered 10 frames")
+        std.r#test.assert_eq("files", std.sys.Fs.list(dir.join("film.html")?.replace("film.html", ""))?.len(), 3)
+    }
+}
