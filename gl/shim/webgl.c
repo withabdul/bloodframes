@@ -36,7 +36,7 @@
 
 enum { PROGRAM_CACHE_BYTES = 32 * 1024 * 1024 };
 enum { LARGEST_SIDE = 8192, MOST_PIXELS = 16777216, MOST_CONTEXTS = 16, LARGEST_UPLOAD_SIDE = 16384, MOST_NUMBERS = 65536, MOST_NOTES = 40, RING = 3 };
-static const uint64_t MOST_GPU_BYTES = 2147483648ull;
+static const uint64_t MOST_GPU_BYTES = 2147483648ull, OBJECT_BYTES = 8192;
 #ifndef EGL_CONTEXT_WEBGL_COMPATIBILITY_ANGLE
 #define EGL_CONTEXT_WEBGL_COMPATIBILITY_ANGLE 0x33AC
 #endif
@@ -240,7 +240,11 @@ static GLuint id_of(Call *c, int i, enum Kind kind) {
     return 0;
 }
 
-static void forget_id(Call *c, int i, enum Kind kind) { thing_of(c, i, kind)->id = 0; }
+static void forget_id(Call *c, int i, enum Kind kind) {
+    uint64_t *bytes = &c->g->host->gpu_bytes;
+    thing_of(c, i, kind)->id = 0;
+    *bytes -= *bytes < OBJECT_BYTES ? *bytes : OBJECT_BYTES;
+}
 
 static void unlink_thing(Thing *thing) {
     if (!thing->g) return;
@@ -532,14 +536,20 @@ FN(drawElementsInstanced) {
     DONE;
 }
 
-#define CREATE(js, name, kind) FN(js) { GLuint id = 0; p_##name(1, &id); return wrap(c, kind, id); }
+static int claim_object(BfGlHost *h) {
+    if (h->gpu_bytes + OBJECT_BYTES > MOST_GPU_BYTES) return 0;
+    h->gpu_bytes += OBJECT_BYTES;
+    return 1;
+}
+
+#define CREATE(js, name, kind) FN(js) { GLuint id = 0; if (!claim_object(c->g->host)) return too_heavy(c); p_##name(1, &id); return wrap(c, kind, id); }
 CREATE(createBuffer, GenBuffers, BUFFER)
 CREATE(createTexture, GenTextures, TEXTURE)
 CREATE(createFramebuffer, GenFramebuffers, FRAMEBUFFER)
 CREATE(createRenderbuffer, GenRenderbuffers, RENDERBUFFER)
-FN(createVertexArray) { GLuint id = 0; FOR(c->g, GenVertexArrays)(1, &id); return wrap(c, VERTEX_ARRAY, id); }
-FN(createProgram) { return wrap(c, PROGRAM, p_CreateProgram()); }
-FN(createShader) { return wrap(c, SHADER, p_CreateShader(I(c, 0))); }
+FN(createVertexArray) { GLuint id = 0; if (!claim_object(c->g->host)) return too_heavy(c); FOR(c->g, GenVertexArrays)(1, &id); return wrap(c, VERTEX_ARRAY, id); }
+FN(createProgram) { if (!claim_object(c->g->host)) return too_heavy(c); return wrap(c, PROGRAM, p_CreateProgram()); }
+FN(createShader) { if (!claim_object(c->g->host)) return too_heavy(c); return wrap(c, SHADER, p_CreateShader(I(c, 0))); }
 
 #define DELETE_IDS(js, name, kind) FN(js) { GLuint id = id_of(c, 0, kind); if (id) { p_##name(1, &id); forget_charge(c->g, kind, id); forget_id(c, 0, kind); } DONE; }
 DELETE_IDS(deleteBuffer, DeleteBuffers, BUFFER)
@@ -547,7 +557,7 @@ DELETE_IDS(deleteTexture, DeleteTextures, TEXTURE)
 DELETE_IDS(deleteRenderbuffer, DeleteRenderbuffers, RENDERBUFFER)
 FN(deleteVertexArray) { GLuint id = id_of(c, 0, VERTEX_ARRAY); if (id) { FOR(c->g, DeleteVertexArrays)(1, &id); forget_id(c, 0, VERTEX_ARRAY); } DONE; }
 FN(deleteProgram) { GLuint id = id_of(c, 0, PROGRAM); if (id) { p_DeleteProgram(id); forget_id(c, 0, PROGRAM); } DONE; }
-FN(deleteShader) { GLuint id = id_of(c, 0, SHADER); if (id) { p_DeleteShader(id); forget_id(c, 0, SHADER); } DONE; }
+FN(deleteShader) { GLuint id = id_of(c, 0, SHADER); if (id) { p_DeleteShader(id); forget_charge(c->g, SHADER, id); forget_id(c, 0, SHADER); } DONE; }
 
 static void bind_framebuffer(BfGl *g, GLenum target, GLuint id) {
     if (target != GL_READ_FRAMEBUFFER) g->draw_binding = id;
@@ -763,7 +773,12 @@ FN(shaderSource) {
     const char *s = text_of(c, 1, &n);
     if (!s) return JS_EXCEPTION;
     GLint length = (GLint)n;
-    p_ShaderSource(id_of(c, 0, SHADER), 1, &s, &length);
+    GLuint shader = id_of(c, 0, SHADER);
+    if (!charge(c->g, SHADER, shader, 0, n)) {
+        JS_FreeCString(c->ctx, s);
+        return too_heavy(c);
+    }
+    p_ShaderSource(shader, 1, &s, &length);
     JS_FreeCString(c->ctx, s);
     DONE;
 }

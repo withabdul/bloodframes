@@ -3,6 +3,7 @@ namespace text
 const STRIDE: u64 = 6
 const MOST_BALANCED: u64 = 6
 const SLACK: f64 = 0.01
+const MOST_NOTICES: u64 = 500
 
 pub enum Item {
     Text { value: str, style: TextStyle }
@@ -48,6 +49,7 @@ pub struct Paragraph {
     priv modes: Vec<web.style.WhiteSpace>
     priv wrappings: Vec<web.style.WordWrap>
     priv levels: Vec<Vec<u8>>
+    priv spots: Vec<u64>
 }
 
 @derive(Copy)
@@ -87,7 +89,7 @@ fn lost_mark(set: FontSet, look: Look, text: str, at: u64) -> Option<u32> needs 
     .None
 }
 
-fn note(mut notices: Vec<Notice>, move notice: Notice) { if !notices.contains(notice) { notices.push(move notice) } }
+fn note(mut notices: Vec<Notice>, move notice: Notice) { if notices.len() < MOST_NOTICES && !notices.contains(notice) { notices.push(move notice) } }
 
 fn split_spans(set: FontSet, text: str, from: u64, to: u64, looks: [Look], levels: [u8], mut notices: Vec<Notice>) -> Vec<Span> needs { Shaper } {
     let spans: Vec<Span> = []
@@ -142,7 +144,6 @@ fn shape(set: FontSet, look: Look, text: [u8], base: u64, size: f64, spacing: f6
 
 fn Paragraph.add_run(mut p: Paragraph, run: Run, end: u64) {
     let index = p.runs.len()
-    let text = p.texts[run.item].clone()
     let found: Vec<Cluster> = []
     let count = run.glyphs.len()
     let first: u64 = 0
@@ -154,7 +155,7 @@ fn Paragraph.add_run(mut p: Paragraph, run: Run, end: u64) {
             last += 1
         }
         let at = run.glyphs[first].at
-        found.push(Cluster { shape: if text.byte(at) == 32 { .Space } else { .Word }, item: run.item, at, end, width, run: index, first, last, break_after: false, level: run.level })
+        found.push(Cluster { shape: if p.texts[run.item].byte(at) == 32 { .Space } else { .Word }, item: run.item, at, end, width, run: index, first, last, break_after: false, level: run.level })
         first = last
     }
     if found.len() > 1 && found[0].at > found[1].at { found.reverse() }
@@ -267,12 +268,15 @@ fn Paragraph.place_item(mut p: Paragraph, set: FontSet, item: Item, index: u64, 
 }
 
 pub fn Paragraph.directed(set: FontSet, items: [Item], mode: web.style.WhiteSpace, backward: bool) -> Paragraph needs { Shaper } {
-    let p = Paragraph { texts: [], notices: [], runs: [], clusters: [], modes: [], wrappings: [], levels: [] }
+    let p = Paragraph { texts: [], notices: [], runs: [], clusters: [], modes: [], wrappings: [], levels: [], spots: [] }
     let after_space = true
     for item in items { p.add_item(item, mode, mut after_space) }
     if backward || has_backward(p.texts) { p.levels = find_levels(p.texts, [item is .Box { .. } for item in items], backward) }
     let notices: Vec<Notice> = []
-    for index in 0..items.len() { p.place_item(set, items[index], index, mut notices) }
+    for index in 0..items.len() {
+        p.spots.push(p.clusters.len())
+        p.place_item(set, items[index], index, mut notices)
+    }
     p.notices = move notices
     p.find_breaks()
     if !p.levels.is_empty() { p.level_marks() }
@@ -364,7 +368,8 @@ pub fn Paragraph.is_blank(p: Paragraph) -> bool {
 }
 
 pub fn Paragraph.set_width(mut p: Paragraph, item: u64, width: f64) {
-    for i in 0..p.clusters.len() { if p.clusters[i].item == item { p.clusters[i].width = width } }
+    let spot = p.spots[item]
+    if spot < p.clusters.len() && p.clusters[spot].item == item { p.clusters[spot].width = width }
 }
 
 fn widest(cuts: [Cut]) -> f64 {
@@ -383,15 +388,14 @@ fn Paragraph.part(p: Paragraph, set: FontSet, from: u64, to: u64, x: f64) -> Par
     let run = p.runs[a.run]
     let first = std.num.min(a.first, z.first)
     let last = std.num.max(a.last, z.last)
-    let text = std.bytes.of_str(p.texts[a.item])
     let torn = (first > 0 && run.glyphs[first].joined) || (last < run.glyphs.len() && run.glyphs[last].joined)
     let shaped = if torn {
-        shape(set, run.look, text.view_of()[a.at..z.end], a.at, run.size, run.spacing)
+        shape(set, run.look, std.bytes.of_str(p.texts[a.item][a.at..z.end]).view_of(), a.at, run.size, run.spacing)
     } else { run.glyphs.slice(first, last) }
     let glyphs = Vec.with_capacity<Glyph>(shaped.len())
     let pen = 0.0
     for g in shaped {
-        glyphs.push(Glyph { id: g.id, x: pen + g.dx, y: g.dy, advance: g.advance, at: g.at, space: text[g.at] == 32 })
+        glyphs.push(Glyph { id: g.id, x: pen + g.dx, y: g.dy, advance: g.advance, at: g.at, space: p.texts[a.item].byte(g.at) == 32 })
         pen += g.advance
     }
     Part { item: a.item, look: run.look, size: run.size, x, width: pen, start: a.at, end: z.end, is_box: false, glyphs }

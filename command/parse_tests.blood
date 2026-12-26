@@ -15,6 +15,9 @@ test "commands read their options in any order" {
     assert plain.output == "dir.v1/film.mp4"
     let .Some(open) = job_of("render f.html --allow-script-network") else { fail std.NotFound {} }
     assert open.script_network && !open.allow_outside && !plain.script_network
+    let .Some(small) = job_of("lint f.html --memory-limit 900") else { fail std.NotFound {} }
+    assert small.memory == "900" && plain.memory.is_empty()
+    assert job_of("lint f.html --memory-limit off").is_some()
     assert read_command([]) is .Help
     for name in ["version", "--version", "-V"] { assert read_command([name.clone()]) is .Version }
     assert read_command(["intro"]) is .Intro
@@ -23,6 +26,7 @@ test "commands read their options in any order" {
 test "wrong commands explain what to do" {
     assert complaint("render f.html --fsp 3").contains("Known options")
     assert complaint("render f.html --allow").contains("Did you mean `--allow-outside`")
+    for size in ["0", "255", "lots", "-5", "99999999999999999999"] { assert complaint("render f.html --memory-limit $size").contains("256 to 1048576") }
     assert complaint("play f.html").contains("Unknown command `play`")
     assert complaint("render").contains("needs an HTML file")
     assert complaint("render a.html b.html").contains("Only one film")

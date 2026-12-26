@@ -76,6 +76,8 @@ struct Work {
     inks: Vec<Ink>
     records: bool
     made: Map<str, text.Paragraph>
+    counted: Set<u64>
+    letters: u64
 }
 
 @derive(Copy, Eq)
@@ -110,7 +112,7 @@ fn Scene.is_flex_item(scene: Scene, node: u64) -> bool {
 fn Work.note(mut w: Work, scene: Scene, node: u64, severity: web.dom.Severity, code: str, message: str) {
     let line = scene.page.document.nodes[node].line
     for f in w.findings { if f.line == line && f.code == code && f.message == message { return } }
-    w.findings.push(web.dom.Finding { severity, code: code.clone(), message: message.clone(), file: scene.page.file.clone(), line })
+    web.dom.keep_finding(mut w.findings, web.dom.Finding { severity, code: code.clone(), message: message.clone(), file: scene.page.file.clone(), line })
 }
 
 fn wait_for(node: u64, x: f64, y: f64, ax: f64, ay: f64) -> Frag {
@@ -371,7 +373,7 @@ fn emit(move f: Frag, ox: f64, oy: f64, parent: Option<u64>, mut boxes: Vec<web.
 fn Work.new(records: bool) -> Work {
     Work {
         findings: [], runs: Map.new<u64, InlineRun>(), known_widths: Map.new<u64, Widths>(), heights: Map.new<SizeKey, Sized>(), inks: []
-        records, made: Map.new<str, text.Paragraph>()
+        records, made: Map.new<str, text.Paragraph>(), counted: Set.new<u64>(), letters: 0
     }
 }
 

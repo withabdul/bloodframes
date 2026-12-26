@@ -2,7 +2,9 @@ namespace web.sources
 
 pub struct Media { node: u64, path: str, info: media.video.Info, offset: f64, rate: f64, loops: bool }
 
-pub struct Shelves { shelf: web.compose.Shelf, stills: Vec<web.paint.Source>, by_path: Map<str, u64>, failed: Set<str> }
+pub struct Shelves { shelf: web.compose.Shelf, stills: Vec<web.paint.Source>, by_path: Map<str, u64>, failed: Set<str>, held: u64 }
+
+const MOST_STILL_BYTES: u64 = 1073741824
 
 pub struct Report { file: str, findings: Vec<web.dom.Finding> }
 
@@ -20,7 +22,7 @@ pub fn Report.add(mut r: Report, severity: web.dom.Severity, code: str, message:
         }
     }
     for known in r.findings { if known.line == line && known.code == code && known.message == short && known.file == file { return } }
-    r.findings.push(web.dom.Finding { severity, code: code.clone(), message: move short, file: file.clone(), line })
+    web.dom.keep_finding(mut r.findings, web.dom.Finding { severity, code: code.clone(), message: move short, file: file.clone(), line })
 }
 
 pub fn Report.add_all(mut r: Report, more: [web.dom.Finding]) { for f in more { r.add(f.severity, f.code, f.message, f.file, f.line) } }
@@ -101,7 +103,7 @@ pub fn urls_in(text: str) -> Vec<str> {
 
 fn read_sheet(store: media.assets.Store, href: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } fails { media.Failure } {
     let path = store.locate("", href)?
-    std.sys.Fs.read_text(path) catch { _ => fail media.Failure { source: href.clone(), reason: "the stylesheet is not readable UTF-8 text" } }
+    media.read_text(path, href, "the stylesheet is not readable UTF-8 text")?
 }
 
 const MOST_IMPORTS: u64 = 64
@@ -112,7 +114,11 @@ fn add_sheet(store: media.assets.Store, move sheet: web.css.Sheet, mut chain: Ve
     for one in wanted {
         let is_known = chain.contains(one.href)
         for old in out { if old.file == one.href { is_known = true } }
-        if is_known || out.len() + chain.len() >= MOST_IMPORTS { continue }
+        if is_known { continue }
+        if out.len() + chain.len() >= MOST_IMPORTS {
+            report.add(.Error, "too-many-imports", "The film has more than $MOST_IMPORTS stylesheets, so `@import` was not followed", sheet.file, one.line)
+            break
+        }
         match try read_sheet(store, one.href) {
             .Ok(css) => {
                 let inner = web.css.Sheet.parse(rebased(css, store.address(one.href)), one.href, 1)
@@ -144,11 +150,18 @@ pub fn sheets(store: media.assets.Store, document: web.dom.Document, mut report:
     out
 }
 
+fn too_many_fonts() -> str { "the fonts of the film need more than ${text.MOST_FONT_BYTES >> 20} MB of memory together" }
+
 fn try_font(store: media.assets.Store, mut fonts: text.FontSet, face: web.css.FontFace, url: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper } fails { media.Failure } {
     let path = store.locate("", url)?
+    let size = std.sys.Fs.stat(path)?.len catch { _ => 0 }
+    if size > text.MOST_FONT_BYTES { fail media.Failure { source: url.clone(), reason: too_many_fonts() } }
     let bytes = std.sys.Fs.read(path) catch { _ => fail media.Failure { source: url.clone(), reason: "the font file could not be read" } }
     let source = text.FaceSource { family: face.family.clone(), weight_min: face.weight_from, weight_max: face.weight_to, italic: face.italic }
-    fonts.add(source, bytes) catch { _ => fail media.Failure { source: url.clone(), reason: "the file is not a usable TTF, OTF, WOFF or WOFF2 font" } }
+    fonts.add(source, bytes) catch {
+        text.FontError.TooMuch => fail media.Failure { source: url.clone(), reason: too_many_fonts() }
+        _ => fail media.Failure { source: url.clone(), reason: "the file is not a usable TTF, OTF, WOFF or WOFF2 font" }
+    }
 }
 
 pub fn fonts(store: media.assets.Store, sheets: [web.css.Sheet], mut report: Report) -> text.FontSet needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper } {
@@ -243,12 +256,17 @@ pub fn lengths_of(found: [Media]) -> Map<u64, f64> {
     out
 }
 
-pub fn Shelves.new() -> Shelves { Shelves { shelf: web.compose.Shelf.new(), stills: [], by_path: Map.new<str, u64>(), failed: Set.new<str>() } }
+pub fn Shelves.new() -> Shelves { Shelves { shelf: web.compose.Shelf.new(), stills: [], by_path: Map.new<str, u64>(), failed: Set.new<str>(), held: 0 } }
 
 pub fn load_still(store: media.assets.Store, mut shelves: Shelves, url: str) -> u64 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } fails { media.Failure } {
     let path = store.locate("", url)?
     if shelves.by_path.lookup(path) is .Some(known) { return known }
     let img = media.images.decode(path)?
+    shelves.held += img.w * img.h * 4
+    if shelves.held > MOST_STILL_BYTES {
+        shelves.held -= img.w * img.h * 4
+        fail media.Failure { source: url.clone(), reason: "the pictures of the film need more than ${MOST_STILL_BYTES >> 20} MB of memory together. Use fewer or smaller pictures" }
+    }
     let index = shelves.stills.len()
     shelves.shelf.sizes.push(web.box.Natural { width: img.w.to_f64(), height: img.h.to_f64() })
     shelves.stills.push(web.paint.Source.new(move img))

@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { MOST_NUMBERS_WAITING = 1 << 17, MOST_BYTES_WAITING = 32 << 20, MOST_TRACE = 1 << 24, IDLE_STILLS = 16 };
+enum { MOST_NUMBERS_WAITING = 1 << 17, MOST_BYTES_WAITING = 32 << 20, MOST_TRACE = 1 << 24, IDLE_STILLS = 16, IDLE_ROOM = 8 << 20 };
 enum { SELECT = 20, COLOR = 26, FILL = 50, STROKE = 51, CLIP = 52, TRACE = 62 };
 
 typedef struct { double *at; size_t count, room; } Numbers;
@@ -27,15 +27,36 @@ struct BfRecorder {
 
 static BfRecorder *recorder(JSContext *ctx) { return bfscript_recorder_of(ctx); }
 
-static int make_room(Numbers *n, size_t more) {
+static void *grow_counted(BfRecorder *r, void *old, size_t size) {
+    JSRuntime *rt = JS_GetRuntime(r->ctx);
+    void *grown = js_realloc_rt(rt, old, size);
+    if (grown) return grown;
+    JS_RunGC(rt);
+    return js_realloc_rt(rt, old, size);
+}
+
+static int make_room(BfRecorder *r, Numbers *n, size_t more) {
     if (n->count + more <= n->room) return 1;
     size_t room = n->room ? n->room : 64;
     while (room < n->count + more) room *= 2;
-    double *at = realloc(n->at, room * sizeof *at);
+    double *at = grow_counted(r, n->at, room * sizeof *at);
     if (!at) return 0;
     n->at = at;
     n->room = room;
     return 1;
+}
+
+static void drop_large_room(BfRecorder *r) {
+    JSRuntime *rt = JS_GetRuntime(r->ctx);
+    if (r->ops.room * sizeof *r->ops.at > IDLE_ROOM) {
+        js_free_rt(rt, r->ops.at);
+        r->ops = (Numbers){0};
+    }
+    if (r->byte_room > IDLE_ROOM) {
+        js_free_rt(rt, r->bytes);
+        r->bytes = NULL;
+        r->byte_room = 0;
+    }
 }
 
 static JSValue send(JSContext *ctx, BfRecorder *r) {
@@ -45,6 +66,7 @@ static JSValue send(JSContext *ctx, BfRecorder *r) {
     r->sending = 0;
     r->ops.count = r->byte_count = 0;
     r->selected = 0;
+    drop_large_room(r);
     return ok ? JS_UNDEFINED : JS_EXCEPTION;
 }
 
@@ -54,7 +76,7 @@ static JSValue sent_if_full(JSContext *ctx, BfRecorder *r) {
 
 static double *command(BfRecorder *r, uint32_t pen, int op, size_t count) {
     int select = pen && r->selected != pen;
-    if (!make_room(&r->ops, count + 1 + (select ? 2 : 0))) return NULL;
+    if (!make_room(r, &r->ops, count + 1 + (select ? 2 : 0))) return NULL;
     double *at = r->ops.at + r->ops.count;
     if (select) {
         *at++ = SELECT + 256.0;
@@ -72,7 +94,7 @@ static double *path_command(JSContext *ctx, Numbers *n, int op, size_t count) {
         JS_ThrowRangeError(ctx, "a Path2D has too many parts");
         return NULL;
     }
-    if (!make_room(n, count + 1)) {
+    if (!make_room(recorder(ctx), n, count + 1)) {
         JS_ThrowOutOfMemory(ctx);
         return NULL;
     }
@@ -193,7 +215,7 @@ static int keep_bytes(BfRecorder *r, const uint8_t *from, size_t length) {
     if (r->byte_count + length > r->byte_room) {
         size_t room = r->byte_room ? r->byte_room : 4096;
         while (room < r->byte_count + length) room *= 2;
-        uint8_t *bytes = realloc(r->bytes, room);
+        uint8_t *bytes = grow_counted(r, r->bytes, room);
         if (!bytes) return 0;
         r->bytes = bytes;
         r->byte_room = room;
@@ -368,7 +390,7 @@ static void free_pen(JSRuntime *rt, JSValueConst v) {
 static void free_path(JSRuntime *rt, JSValueConst v) {
     JSClassID id;
     Numbers *path = JS_GetAnyOpaque(v, &id);
-    if (path) free(path->at);
+    if (path) js_free_rt(rt, path->at);
     js_free_rt(rt, path);
 }
 
@@ -440,7 +462,7 @@ static JSValue extend_path(JSContext *ctx, JSValueConst self, int argc, JSValueC
     if (!count) return JS_UNDEFINED;
     if (!from) return JS_ThrowTypeError(ctx, "the path has no numbers");
     if (path->count + count > MOST_TRACE) return JS_ThrowRangeError(ctx, "a Path2D has too many parts");
-    if (!make_room(path, count)) return JS_ThrowOutOfMemory(ctx);
+    if (!make_room(r, path, count)) return JS_ThrowOutOfMemory(ctx);
     memcpy(path->at + path->count, path == other ? (const uint8_t *)path->at : from, count * sizeof(double));
     path->count += count;
     return JS_UNDEFINED;
@@ -498,11 +520,10 @@ static JSValue make_png(JSContext *ctx, JSValueConst self, int argc, JSValueCons
     if (!from || !w || !h || w > 65535 || h > 65535 || length / 4 / w < h) return JS_ThrowTypeError(ctx, "a PNG needs pixels and a size");
     size_t row = (size_t)w * 4, raw = (row + 1) * h, blocks = (raw + 65534) / 65535, packed = raw + blocks * 5 + 6;
     if (packed > 0x7fffffff) return JS_ThrowRangeError(ctx, "the picture is too large for a PNG");
-    uint8_t *out = js_malloc(ctx, packed + 57), *plain = malloc(raw);
+    uint8_t *out = js_malloc(ctx, packed + 57), *plain = out ? js_malloc(ctx, raw) : NULL;
     if (!out || !plain) {
         js_free(ctx, out);
-        free(plain);
-        return JS_ThrowOutOfMemory(ctx);
+        return JS_EXCEPTION;
     }
     uint32_t low = 1, high = 0;
     for (uint32_t y = 0; y < h; y++) {
@@ -534,7 +555,7 @@ static JSValue make_png(JSContext *ctx, JSValueConst self, int argc, JSValueCons
         at += n;
     }
     put_u32(to, high << 16 | low);
-    free(plain);
+    js_free(ctx, plain);
     uint8_t *end = put_chunk(put_chunk(body, "IDAT", packed), "IEND", 0);
     return JS_NewArrayBuffer(ctx, out, (size_t)(end - out), 0, resize_png, NULL, false);
 }
@@ -572,6 +593,16 @@ BfRecorder *bfscript_recorder_open(JSContext *ctx, JSValueConst bf) {
     return r;
 }
 
+void bfscript_recorder_empty(BfRecorder *r) {
+    if (!r) return;
+    JSRuntime *rt = JS_GetRuntime(r->ctx);
+    js_free_rt(rt, r->ops.at);
+    js_free_rt(rt, r->bytes);
+    r->ops = (Numbers){0};
+    r->bytes = NULL;
+    r->byte_count = r->byte_room = 0;
+}
+
 void bfscript_recorder_close(BfRecorder *r) {
     if (!r) return;
     while (r->stills) {
@@ -580,8 +611,6 @@ void bfscript_recorder_close(BfRecorder *r) {
         free(s->pixels);
         free(s);
     }
-    free(r->ops.at);
-    free(r->bytes);
     free(r->dead);
     free(r);
 }

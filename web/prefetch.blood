@@ -93,7 +93,7 @@ fn Walk.add_code(mut w: Walk, code: str, base: str) {
 fn Walk.text_of(w: Walk, url: str) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } {
     let ready = media.assets.Rules { offline: true, ..w.store.rules.clone() }
     let .Ok(path) = try media.assets.Store { rules: ready, ..w.store.clone() }.locate("", url) else { return .None }
-    let text: Option<str> = try std.sys.Fs.read_text(path)
+    let text: Option<str> = try media.read_text(path, url, "")
     text
 }
 

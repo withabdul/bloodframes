@@ -120,3 +120,39 @@ test "a restarted page follows the same network rule and downloads nothing" {
         }
     }
 }
+
+fn small_film(code: str) -> Scripted needs { std.sys.Host, text.Shaper, ScriptHost } { Scripted.open(web.markup.parse(plain("", code), "film.html").document, "film.html", here(true), Limits { memory: 50000000 }) }
+
+test "paths, saved canvas states and page text count in the memory limit" {
+    provide { std.sys.Host, text.Shaper, ScriptHost } {
+        let board = "const c = document.createElement('canvas'); c.width = c.height = 8; document.getElementById('root').append(c); const x = c.getContext('2d');"
+        for each in [
+            ("const kept = []; for (let i = 0; i < 40; i++) { const p = new Path2D(); for (let k = 0; k < 200000; k++) p.lineTo(k, 1); kept.push(p); }", "out of memory")
+            ("$board const p = new Path2D(); for (let k = 0; k < 200000; k++) p.lineTo(k % 9, 1); for (let i = 0; i < 40; i++) { x.beginPath(); for (let k = 0; k < 200000; k++) x.lineTo(k % 9, i); x.getImageData(0, 0, 1, 1); }", "")
+            ("$board const dash = new Array(1000).fill(2); for (let i = 0; i < 20000; i++) { x.setLineDash(dash); x.save(); } x.getImageData(0, 0, 1, 1);", "error[script-memory]")
+            ("const text = 'a'.repeat(1000000); for (let i = 0; i < 60; i++) { const p = document.createElement('p'); p.style.display = 'none'; p.textContent = text + i; document.getElementById('root').append(p); if (p.matches('b')) break; }", "error[script-")
+        ] {
+            let s = small_film(each.0)
+            defer s.close()
+            if !(if each.1.is_empty() { list(s) == CLEAN } else { list(s).contains(each.1) }) { assert "${each.0}: ${list(s)}" == "" }
+        }
+    }
+}
+
+test "a script cannot make more elements than the limit" {
+    provide { std.sys.Host, text.Shaper, ScriptHost } {
+        let s = open_film(plain("", "document.getElementById('root').innerHTML = '<i></i>'.repeat(${web.dom.MOST_NODES});"))
+        defer s.close()
+        assert list(s).contains("too-many-elements")
+    }
+}
+
+test "slow drawing counts in the time limit of the script" {
+    provide { std.sys.Host, text.Shaper, ScriptHost } {
+        let code = "const c = document.createElement('canvas'); c.width = c.height = 8; const x = c.getContext('2d'); const p = new Path2D(); for (let i = 0; i < 20000; i++) p.lineTo(i % 9, i % 7); for (;;) { x.stroke(p); x.getImageData(0, 0, 1, 1); }"
+        let start = std.perf.now_ns()
+        let s = Scripted.open(web.markup.parse(plain("", code), "film.html").document, "film.html", here(true), Limits { setup_ms: 300.0 })
+        defer s.close()
+        assert list(s).contains("ran for too long") && std.perf.now_ns() - start < 5_000_000_000
+    }
+}

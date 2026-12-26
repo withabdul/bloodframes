@@ -61,6 +61,9 @@ pub struct Page {
     sheets: Vec<web.css.Sheet>
     decls: Vec<Vec<web.css.Decl>>
     vars: Vec<Map<str, str>>
+    vars_from: Vec<u64>
+    text_held: Vec<u64>
+    text_total: u64
     drafts: Vec<web.css.Draft>
     styles: Vec<web.style.Style>
     moving: Vec<bool>
@@ -68,6 +71,7 @@ pub struct Page {
     units: web.css.Units
     matched: Vec<Option<Vec<Ranked>>>
     containers: Map<u64, (f64, f64)>
+    rules: Rules
 }
 
 fn finding(severity: web.dom.Severity, code: str, message: str, file: str, line: u64) -> web.dom.Finding {
@@ -97,7 +101,7 @@ pub fn Page.new(document: web.dom.Document, file: str, sheets: [web.css.Sheet], 
         document: document.clone(), file: file.clone(), source: document.clone(), lengths: media_lengths.clone()
         clock: web.clock.Clock { composition: .None, spans: [], hosts: [], above: [] }
         fonts: [], findings: [], browser: web.css.Sheet.parse(BROWSER_SHEET, "browser", 1), sheets: sheets.to_vec()
-        decls: [], vars: [], drafts: [], styles: [], moving: [], order: [], units: web.css.Units {}, matched: [], containers: Map.new<u64, (f64, f64)>()
+        decls: [], vars: [], vars_from: [], text_held: [], text_total: 0, drafts: [], styles: [], moving: [], order: [], units: web.css.Units {}, matched: [], containers: Map.new<u64, (f64, f64)>(), rules: Rules.none()
     }
     page.refresh()
     page
@@ -114,6 +118,7 @@ pub fn Page.refresh(mut page: Page) {
     }
     page.expand_uses()
     page.fit_sheets()
+    page.sort_rules()
     page.add_pseudo_elements()
     let reading = web.clock.read(page.document, page.file, page.lengths)
     page.clock = reading.clock.clone()
@@ -122,9 +127,13 @@ pub fn Page.refresh(mut page: Page) {
         page.units = web.css.Units { vw: c.width.to_f64() / 100.0, vh: c.height.to_f64() / 100.0, cqw: c.width.to_f64() / 100.0, cqh: c.height.to_f64() / 100.0, ..page.units }
     }
     page.order = page.document.in_order()
+    page.document.settle_places()
     let count = page.document.nodes.len()
     page.decls = Vec.filled<Vec<web.css.Decl>>(count, [])
     page.vars = Vec.filled<Map<str, str>>(count, Map.new<str, str>())
+    page.vars_from = Vec.filled<u64>(count, 0)
+    page.text_held = Vec.filled<u64>(count, 0)
+    page.text_total = 0
     page.drafts = Vec.filled<web.css.Draft>(count, web.css.Draft.new())
     page.styles = Vec.filled<web.style.Style>(count, web.style.Style {})
     page.moving = Vec.filled<bool>(count, false)
@@ -207,7 +216,7 @@ pub fn Page.measure_containers(mut page: Page, tree: web.box.Tree) -> bool {
 
 fn Page.add_finding(mut page: Page, f: web.dom.Finding) {
     for k in page.findings { if k.line == f.line && k.code == f.code && k.message == f.message && k.file == f.file { return } }
-    page.findings.push(f.clone())
+    web.dom.keep_finding(mut page.findings, f.clone())
 }
 
 fn Page.add_findings(mut page: Page, more: [web.dom.Finding]) { for f in more { page.add_finding(f) } }
@@ -227,28 +236,32 @@ pub fn Page.still(page: Page) -> Page {
     Page {
         document: page.document.clone(), file: page.file.clone(), clock: page.clock.clone(), order: page.order.clone(), units: page.units
         source: web.dom.Document { nodes: [], root: 0 }, lengths: Map.new<u64, f64>(), browser: web.css.Sheet { file: "" }, fonts: [], findings: [], sheets: []
-        decls: [], vars: [], drafts: [], styles: [], moving: [], matched: [], containers: Map.new<u64, (f64, f64)>()
+        decls: [], vars: [], vars_from: [], text_held: [], text_total: 0, drafts: [], styles: [], moving: [], matched: [], containers: Map.new<u64, (f64, f64)>(), rules: Rules.none()
     }
 }
 
-fn wants(sheets: [web.css.Sheet], document: web.dom.Document, node: u64, pseudo: web.css.Pseudo) -> Option<str> {
+fn names_attr(value: str) -> bool { web.css.lower(value).contains("attr(") }
+
+fn Page.pseudo_text(page: Page, node: u64, pseudo: web.css.Pseudo) -> Option<str> {
     let best: u64 = 0
     let content: Option<str> = .None
-    for sheet in sheets {
-        for rule in sheet.rules {
-            if rule.off { continue }
-            for s in rule.selectors {
-                if s.pseudo != pseudo || s.weight < best || !s.matches(document, node) { continue }
-                for decl in rule.decls {
-                    if decl.name == "content" && !decl.value.contains("var(") {
-                        best = s.weight
-                        content = if decl.value == "none" || decl.value == "normal" { .None } else { web.css.content_text(decl.value, .Some((document.clone(), node))) }
-                    }
+    for index in page.rules.near(page.source, node) {
+        let spot = page.rules.spots[index]
+        if spot.sheet == 0 { continue }
+        let rule = page.rule_at(spot)
+        for s in rule.selectors {
+            if s.pseudo != pseudo || s.weight < best || !s.matches(page.source, node) { continue }
+            for decl in rule.decls {
+                if decl.name == "content" && !decl.value.contains("var(") {
+                    best = s.weight
+                    content = .Some(decl.value.clone())
                 }
             }
         }
     }
-    content
+    let .Some(value) = content else { return .None }
+    if value == "none" || value == "normal" { return .None }
+    web.css.content_text(value, if names_attr(value) { .Some((page.source.clone(), node)) } else { .None })
 }
 
 fn uses_pseudo(sheets: [web.css.Sheet]) -> bool {
@@ -258,11 +271,12 @@ fn uses_pseudo(sheets: [web.css.Sheet]) -> bool {
 
 fn Page.add_pseudo_elements(mut page: Page) {
     if !uses_pseudo(page.sheets) { return }
+    page.source.settle_places()
     for node in page.source.in_order() {
         if !page.source.is_element(node) { continue }
         let line = page.source.nodes[node].line
         for pseudo in [web.css.Pseudo.Before, web.css.Pseudo.After] {
-            let .Some(text) = wants(page.sheets, page.source, node, pseudo) else { continue }
+            let .Some(text) = page.pseudo_text(node, pseudo) else { continue }
             let id = page.document.nodes.len()
             let tag = if pseudo == .Before { "::before" } else { "::after" }
             page.document.nodes.push(web.dom.Node { kind: .Element { tag, attrs: [] }, parent: .Some(node), children: if text.is_empty() { [] } else { [id + 1] }, line })
@@ -274,6 +288,7 @@ fn Page.add_pseudo_elements(mut page: Page) {
             }
         }
     }
+    page.source.places = []
 }
 
 const MOST_COPIES: u64 = 20000
@@ -424,25 +439,23 @@ fn svg_transform(text: str) -> str {
     out.trim()
 }
 
+fn Page.rule_at(page: Page, spot: Spot) -> view web.css.Rule { if spot.sheet == 0 { page.browser.rules[spot.rule] } else { page.sheets[spot.sheet - 1].rules[spot.rule] } }
+
 fn Page.sheet_matches(page: Page, node: u64) -> Vec<Ranked> {
     let ranked: Vec<Ranked> = []
     let tag = page.document.tag(node)
     let pseudo: web.css.Pseudo = if tag == "::before" { .Before } else if tag == "::after" { .After } else { .Itself }
     let target = if pseudo == .Itself { node } else { page.document.nodes[node].parent ?? node }
-    let order: u64 = 0
-    for at in 0..page.sheets.len() + 1 {
-        let layer = if at == 0 { BROWSER } else { AUTHOR }
-        let sheet = if at == 0 { page.browser } else { page.sheets[at - 1] }
-        for rule in sheet.rules {
-            order += 1
-            if rule.off { continue }
-            let best: Option<u64> = .None
-            for s in rule.selectors {
-                if s.pseudo == pseudo && s.matches(page.document, target) { best = .Some(std.num.max(best ?? 0, s.weight)) }
-            }
-            let .Some(weight) = best else { continue }
-            for decl in rule.decls { ranked.push(Ranked { layer, weight, order, decl: decl.clone() }) }
+    for index in page.rules.near(page.document, target) {
+        let spot = page.rules.spots[index]
+        let layer = if spot.sheet == 0 { BROWSER } else { AUTHOR }
+        let rule = page.rule_at(spot)
+        let best: Option<u64> = .None
+        for s in rule.selectors {
+            if s.pseudo == pseudo && s.matches(page.document, target) { best = .Some(std.num.max(best ?? 0, s.weight)) }
         }
+        let .Some(weight) = best else { continue }
+        for decl in rule.decls { ranked.push(Ranked { layer, weight, order: index + 1, decl: decl.clone() }) }
     }
     ranked
 }
@@ -529,10 +542,22 @@ fn Page.check_button(mut page: Page, node: u64) {
     page.add_finding(finding(.Warning, "native-look", "`<button>` has no own border and background, so it does not have the look of a browser button", page.file, page.document.nodes[node].line))
 }
 
+const VAR_BYTES: u64 = 48
+const MOST_STYLE_TEXT: u64 = 134217728
+
 fn Page.resolve_decls(mut page: Page, node: u64, parent: Option<u64>) {
     let collected = page.collect(node)
-    let vars = if parent is .Some(p) { page.vars[p].clone() } else { Map.new<str, str>() }
-    for decl in collected { if decl.name.starts_with("--") { vars.insert(decl.name.clone(), decl.value.clone()) } }
+    let above = if parent is .Some(p) { page.vars_from[p] } else { node }
+    let has_vars = false
+    for decl in collected { if decl.name.starts_with("--") { has_vars = true } }
+    page.vars_from[node] = if has_vars { node } else { above }
+    let held: u64 = 0
+    if has_vars {
+        let vars = if above == node { Map.new<str, str>() } else { page.vars[above].clone() }
+        for decl in collected { if decl.name.starts_with("--") { vars.insert(decl.name.clone(), decl.value.clone()) } }
+        for name in vars.keys() { held += VAR_BYTES + name.len() + (vars.lookup(name) ?? "").len() }
+        page.vars[node] = move vars
+    } else { page.vars[node] = Map.new<str, str>() }
     let out: Vec<web.css.Decl> = []
     let own = web.css.Sheet { file: page.file.clone() }
     for decl in collected {
@@ -542,7 +567,7 @@ fn Page.resolve_decls(mut page: Page, node: u64, parent: Option<u64>) {
             continue
         }
         let left = MOST_VARS
-        let .Some(value) = substitute(decl.value, vars, 0, mut left) else {
+        let .Some(value) = substitute(decl.value, page.vars[page.vars_from[node]], 0, mut left) else {
             page.add_finding(finding(.Error, "undefined-variable", "`${decl.name}: ${decl.value}` uses a custom property that is not defined", page.file, decl.line))
             continue
         }
@@ -551,7 +576,17 @@ fn Page.resolve_decls(mut page: Page, node: u64, parent: Option<u64>) {
         out.push(web.css.Decl { name: decl.name.clone(), value: clean, important: decl.important, line: decl.line })
     }
     page.add_findings(own.findings)
-    page.vars[node] = move vars
+    for decl in out { held += decl.value.len() }
+    page.text_total = page.text_total - page.text_held[node] + held
+    page.text_held[node] = held
+    if page.text_total > MOST_STYLE_TEXT {
+        page.add_finding(finding(.Error, "style-memory", "The CSS values of all elements together have more than ${MOST_STYLE_TEXT >> 20} MB of text. Use short values, and put large pictures in files", page.file, page.document.nodes[node].line))
+        page.text_total -= held
+        page.text_held[node] = 0
+        page.vars[node] = Map.new<str, str>()
+        page.matched[node] = .Some([])
+        return
+    }
     page.decls[node] = move out
 }
 

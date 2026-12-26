@@ -47,7 +47,7 @@ fn Scripted.renamed(s: Scripted, parts: [str]) -> str { web.nest.scope_at(s.page
 
 fn Scripted.read_code(s: Scripted, url: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } fails { media.Failure } {
     let path = s.assets.store.locate("", url)?
-    std.sys.Fs.read_text(path) catch { _ => fail media.Failure { source: url.clone(), reason: "the script is not readable UTF-8 text" } }
+    media.read_text(path, url, "the script is not readable UTF-8 text")?
 }
 
 fn Scripted.run_programs(mut s: Scripted) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper, ScriptHost } {

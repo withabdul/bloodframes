@@ -64,3 +64,15 @@ test "fonts of imported sheets are listed" {
         assert found.len() == 3
     }
 }
+
+test "a long chain of stylesheets stops with a finding" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bfchain")?
+        defer dir.close_quiet()
+        for i in 0..70u64 { std.sys.write_text(dir.join("$i.css")?, "@import '${i + 1}.css'; @import '$i.css'; @import '${i + 1}.css'; p { color: red }")? }
+        let store = media.assets.Store { folder: std.path.resolve(dir.join(".")?)?, cache: ".blood/no-cache", rules: media.assets.Rules {} }
+        let report = web.sources.Report { file: "a.html", findings: [] }
+        let found = web.sources.sheets(store, web.markup.parse("<style>@import '0.css';</style>", "a.html").document, mut report)
+        assert found.len() <= 65 && report.findings.len() > 0 && report.findings[0].code == "too-many-imports"
+    }
+}

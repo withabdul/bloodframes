@@ -15,13 +15,18 @@ Options for render, snapshot and lint:
   --allow-script-network
                     let scripts download any public address, not only
                     the ones that the HTML and CSS name
+  --memory-limit MB stop when bloodframes and ffmpeg together use more memory
+                    (default 8192, or 3/4 of the computer's memory if that
+                    is less; `off` for no limit). The environment variable
+                    BLOODFRAMES_MEMORY_LIMIT does the same
 
-Exit codes: 0 ok, 1 the film has errors, 2 GPU, 3 encoder, 64 wrong command."#
+Exit codes: 0 ok, 1 the film has errors, 2 GPU, 3 encoder, 4 too much memory,
+64 wrong command."#
 
 @derive(Copy, Eq, Show)
 pub enum Verb { Render, Snapshot, Lint }
 
-pub struct Job { verb: Verb, film: str, output: str = "", times: Vec<f64> = [], fps: u64 = 30, json: bool = false, offline: bool = false, allow_outside: bool = false, script_network: bool = false }
+pub struct Job { verb: Verb, film: str, output: str = "", times: Vec<f64> = [], fps: u64 = 30, json: bool = false, offline: bool = false, allow_outside: bool = false, script_network: bool = false, memory: str = "" }
 
 pub enum Command {
     Help
@@ -31,9 +36,9 @@ pub enum Command {
     Wrong { message: str }
 }
 
-const OPTIONS: [str; 8] = ["-o", "--output", "--fps", "--at", "--json", "--offline", "--allow-outside", "--allow-script-network"]
+const OPTIONS: [str; 9] = ["-o", "--output", "--fps", "--at", "--json", "--offline", "--allow-outside", "--allow-script-network", "--memory-limit"]
 
-fn takes_value(name: str) -> bool { name == "-o" || name == "--output" || name == "--fps" || name == "--at" }
+fn takes_value(name: str) -> bool { name == "-o" || name == "--output" || name == "--fps" || name == "--at" || name == "--memory-limit" }
 
 fn wrong(message: str) -> Command { .Wrong { message: message.clone() } }
 
@@ -61,6 +66,10 @@ fn Job.apply(mut job: Job, name: str, value: str) -> Option<str> {
         "--offline" => { job.offline = true }
         "--allow-outside" => { job.allow_outside = true }
         "--allow-script-network" => { job.script_network = true }
+        "--memory-limit" => {
+            if read_cap(name, value) is .Err(message) { return .Some(message) }
+            job.memory = value.clone()
+        }
         _ => return .Some(unknown_option(name))
     }
     .None

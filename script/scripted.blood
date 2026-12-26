@@ -33,7 +33,11 @@ pub struct Scripted {
     boards: canvas2d.Boards
     screens: Vec<Screen>
     fps: u64
+    text: PageText
 }
+
+@derive(Copy)
+struct PageText { held: u64, fresh: u64 }
 
 pub fn Scripted.open(parsed: web.dom.Document, path: str, move store: media.assets.Store, move limits: Limits) -> Scripted needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper, ScriptHost } {
     let document = parsed.renumbered()
@@ -55,7 +59,7 @@ pub fn Scripted.open(parsed: web.dom.Document, path: str, move store: media.asse
         assets: Assets { store: move store, fonts: move fonts, faces: count_faces(sheets), shelves: move shelves, media: move found, lengths: move lengths, paths: Map.new<str, str>() }
         page: move page, now: Moment { time: 0.0, styles: .None, tree: .None }, due: Due { styles: .Nothing, sheets: false, media: false }
         watched: Map.new<str, bool>(), seconds: 0.0, report: move report, seen: Set.new<str>(), loading: true
-        boards: canvas2d.Boards.new(), screens: [], fps: 30
+        boards: canvas2d.Boards.new(), screens: [], fps: 30, text: PageText { held: 0, fresh: 0 }
     }
     s.start_engine()
     s
@@ -65,6 +69,7 @@ fn Scripted.start_engine(mut s: Scripted) needs { std.sys.Dns, std.sys.Env, std.
     s.engine.handle = ScriptHost.open(s.engine.limits.memory)
     s.engine.stopped = s.engine.handle == 0
     if s.engine.stopped { s.report.add(.Error, "script-stopped", "The JavaScript engine could not start", s.page.file.clone(), 1) }
+    s.weigh_page()
     s.set_up()
     if !s.due.media { s.report.add_all(s.origin.early) }
 }
@@ -94,6 +99,8 @@ pub fn Scripted.show_clip(mut s: Scripted, node: u64, sizes: Vec<web.box.Natural
     s.assets.shelves.shelf.nodes.insert(node, sizes.len() - 1)
     s.assets.shelves.shelf.sizes = sizes.clone()
 }
+
+pub fn Scripted.node_count(s: Scripted) -> u64 { s.page.document.nodes.len() }
 
 pub fn Scripted.close(s: Scripted) needs { ScriptHost } { if s.engine.handle != 0 { ScriptHost.close(s.engine.handle) } }
 
@@ -168,14 +175,18 @@ pub fn Scripted.pass(mut s: Scripted, t: f64) needs { std.sys.Fs, std.sys.Proces
     s.now.time = t
 }
 
+fn frame_print(frame: u64) -> str needs { ScriptHost } {
+    let size = ScriptHost.frame_size(frame)
+    let bytes = Vec.filled<u8>((size >> 32) * (size & 0xffffffff) * 4, 0)
+    ScriptHost.copy_frame(frame, mut bytes)
+    std.enc.hex_32(std.hash.blake3(bytes.view_of()))
+}
+
 pub fn Scripted.print(mut s: Scripted, shot: Shot) -> str needs { std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } {
     let out = std.enc.hex_32(std.hash.blake3(std.bytes.of_str(s.run_frame("", "fingerprint")).view_of()))
     if !shot.frames.is_empty() { s.settle() }
     for frame in shot.frames {
-        let size = ScriptHost.frame_size(frame)
-        let bytes = Vec.filled<u8>((size >> 32) * (size & 0xffffffff) * 4, 0)
-        ScriptHost.copy_frame(frame, mut bytes)
-        out.push(std.enc.hex_32(std.hash.blake3(bytes.view_of())))
+        out.push(frame_print(frame))
     }
     out
 }

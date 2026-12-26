@@ -1,5 +1,6 @@
 namespace script
 
+const PAGE_COPIES: u64 = 4
 const FOREVER: f64 = 1.0e9
 const READ_AHEAD: u64 = 8
 
@@ -10,6 +11,7 @@ fn number_in(parts: [str], i: u64) -> f64 { if i < parts.len() { std.num.parse_f
 fn color_text(c: web.style.Rgba) -> str { "${c.r} ${c.g} ${c.b} ${c.a}" }
 
 fn Scripted.draw_reply(mut s: Scripted, kind: str, rest: str) -> Option<Vec<u8>> needs { std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } fails { media.Failure } {
+    if s.engine.stopped { fail refuse(s.too_much_memory()) }
     let parts = fields(rest, FIELD)
     let id = id_of(parts[0])
     match kind {
@@ -44,16 +46,38 @@ fn Scripted.draw_reply(mut s: Scripted, kind: str, rest: str) -> Option<Vec<u8>>
         }
         _ => return .None
     }
+    if kind == "pen-filter" || kind == "pen-font" { s.count_memory() }
     .Some(std.bytes.of_str(text))
 }
 
+fn Scripted.too_much_memory(s: Scripted) -> str { "The scripts, the page text, and the saved canvas states and paths need more than ${s.engine.limits.memory >> 20} MB of memory" }
+
+fn Scripted.count_memory(mut s: Scripted) needs { ScriptHost } {
+    let held = s.text.held * PAGE_COPIES + s.boards.held
+    if held >= s.engine.limits.memory { s.stop_full() } else { ScriptHost.hold_memory(s.engine.handle, held) }
+}
+
+fn Scripted.stop_full(mut s: Scripted) {
+    s.engine.stopped = true
+    s.boards = canvas2d.Boards.new()
+    s.note(.Error, "script-memory", s.too_much_memory(), s.page.file.clone(), 1)
+}
+
 fn Scripted.draw(mut s: Scripted) needs { text.Shaper, ScriptHost } fails { media.Failure } {
+    if s.engine.stopped { fail refuse(s.too_much_memory()) }
     let handle = s.engine.handle
     s.boards.ops = Vec.filled<u8>(ScriptHost.drawing_size(handle, 0), 0)
     s.boards.bytes = Vec.filled<u8>(ScriptHost.drawing_size(handle, 1), 0)
     ScriptHost.copy_drawing(handle, 0, mut s.boards.ops)
     ScriptHost.copy_drawing(handle, 1, mut s.boards.bytes)
-    if !s.boards.play(s.assets.fonts, if s.loading { s.engine.limits.setup_ms } else { s.engine.limits.frame_ms }) { fail refuse("the canvas drawing took too long and was stopped") }
+    match s.boards.play(s.assets.fonts, if s.loading { s.engine.limits.setup_ms } else { s.engine.limits.frame_ms }, s.engine.limits.memory) {
+        .Done => s.count_memory()
+        .Late => fail refuse("the canvas drawing took too long and was stopped")
+        .Full => {
+            s.stop_full()
+            fail refuse(s.too_much_memory())
+        }
+    }
 }
 
 fn Scripted.show_picture(mut s: Scripted, id: u64, url: str) needs { std.sys.Fs, std.sys.Process } fails { media.Failure } {
@@ -95,7 +119,7 @@ fn Scripted.show_video(mut s: Scripted, node: u64, picture: u64) needs { std.sys
     if frame < screen.first || frame >= screen.first + screen.count {
         let clip = media.video.Clip { path: m.path.clone(), info: m.info.clone(), start, duration: FOREVER, media_start: m.offset, rate: m.rate, width: even_size(m.info.width), height: even_size(m.info.height) }
         let reel = media.video.Reel.new([move clip], fps)?
-        let count = if frame == screen.first + screen.count { READ_AHEAD } else { 1 }
+        let count = if frame == screen.first + screen.count { media.video.read_ahead(even_size(m.info.width), even_size(m.info.height), READ_AHEAD) } else { 1 }
         let loaded = try reel.load(frame, count)
         reel.close()
         screen = Screen { node, batch: loaded?, first: frame, count, shown: frame }

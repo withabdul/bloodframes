@@ -1,5 +1,5 @@
 namespace bloodframes
 
 pub fn main() -> u8 fails { std.sys.IoError } {
-    provide { std.sys.Host, ui.WindowHost, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } { command.run(std.os.args())? }
+    provide { std.sys.Host, ui.WindowHost, std.tasks.PoolTasks, text.Shaper, script.ScriptHost, command.Guard } { command.run(std.os.args())? }
 }

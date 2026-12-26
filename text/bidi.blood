@@ -84,19 +84,27 @@ fn side(way: Way) -> Option<Way> {
     }
 }
 
+const MOST_BRACKETS: u64 = 63
+
 fn settle_brackets(mut row: [Letter], base: Way) {
-    let opened: Vec<(u64, u32)> = []
+    let opened: Vec<(u64, u32, Way)> = []
+    let last = base
     for i in 0..row.len() {
-        if row[i].way != .Other { continue }
+        if row[i].way != .Other {
+            last = side(row[i].way) ?? last
+            continue
+        }
         let closing = closing_of(row[i].c)
         if closing != 0 {
-            opened.push((i, closing))
+            if opened.len() == MOST_BRACKETS { return }
+            opened.push((i, closing, last))
             continue
         }
         let found: Option<u64> = .None
         for k in 0..opened.len() { if opened[k].1 == row[i].c { found = .Some(k) } }
         let .Some(k) = found else { continue }
         let from = opened[k].0
+        let before = opened[k].2
         opened.truncate(k)
         let holds_base = false
         let holds_other = false
@@ -105,11 +113,10 @@ fn settle_brackets(mut row: [Letter], base: Way) {
             if way == base { holds_base = true } else { holds_other = true }
         }
         if !holds_base && !holds_other { continue }
-        let before = base
-        for at in 0..from { if side(row[at].way) is .Some(way) { before = way } }
         let chosen = if holds_base { base } else { before }
         row[from].way = chosen
         row[i].way = chosen
+        last = chosen
     }
 }
 

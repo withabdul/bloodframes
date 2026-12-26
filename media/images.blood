@@ -1,6 +1,7 @@
 namespace media.images
 
-const MAX_PIXELS: u64 = 67108864
+pub const MAX_PIXELS: u64 = 67108864
+const LONGEST_SIDE: u64 = 65536
 const DECODE_SECONDS: u64 = 60
 
 fn begins(bytes: [u8], at: u64, mark: [u8]) -> bool {
@@ -61,12 +62,14 @@ fn bgra(p: u32) -> u32 { (p & 0xff00ff00) | ((p >> 16) & 255) | ((p & 255) << 16
 
 struct Pixels { bytes: std.bytes.Bytes, start: u64, w: u64, h: u64 }
 
+pub fn is_sane_size(w: u64, h: u64) -> bool { w > 0 && h > 0 && w <= LONGEST_SIDE && h <= LONGEST_SIDE && w * h <= MAX_PIXELS }
+
 fn from_pam(move bytes: std.bytes.Bytes) -> Option<Pixels> {
     let start = header_length(bytes.view_of())
     let header = std.text.from_utf8_slice(bytes.view_of()[0..start]) ?? ""
     let w = header_value(header, "WIDTH ")
     let h = header_value(header, "HEIGHT ")
-    if w == 0 || h == 0 || bytes.view_of().len() < start + w * h * 4 { return .None }
+    if !is_sane_size(w, h) || bytes.view_of().len() < start + w * h * 4 { return .None }
     .Some(Pixels { bytes: move bytes, start, w, h })
 }
 
@@ -95,6 +98,10 @@ fn read_pixels(path: str) -> Pixels needs { std.sys.Fs, std.sys.Process } fails 
             fail broken
         } }
         if got == 0 { break }
+        if bytes.len() > MAX_PIXELS * 4 + 4096 {
+            child.abort()
+            fail broken
+        }
     }
     child.abort()
     from_pam(move bytes) ?? { fail broken }

@@ -40,3 +40,28 @@ test "items keep their order when the direction turns" {
         set.close()
     }
 }
+
+test "very many brackets stay fast" {
+    provide { Shaper } {
+        let set = FontSet.bundled()
+        let start = std.perf.now_ns()
+        let _ = seen(set, "א${std.text.repeat("(", 20000)}a${std.text.repeat(")", 20000)}", false)
+        assert std.perf.now_ns() - start < 3_000_000_000
+        assert seen(set, "אב (ג[ד]) ab", false) == "([ד]ג) בא ab"
+        set.close()
+    }
+}
+
+test "fonts have one memory limit together" {
+    provide { Shaper } {
+        let set = FontSet.empty()
+        set.held = MOST_FONT_BYTES
+        let refused = false
+        set.add(FaceSource { family: "a" }, [0u8, 1]) catch {
+            FontError.TooMuch => { refused = true }
+            _ => {}
+        }
+        assert refused
+        set.close()
+    }
+}

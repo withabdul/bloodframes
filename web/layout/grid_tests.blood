@@ -90,3 +90,24 @@ test "widths can follow the content" {
         expect("#o { width: 300px; display: flex } #a { width: max-content; height: 10px } #i { display: block; width: 50px } #f { width: 200px } #b { width: fit-content; height: 10px } #j { display: block; width: 40px }", "<div id=o><div id=a><b id=i></b></div></div><div id=f><div id=b><b id=j></b></div></div>", "a b", "a 0 0 50 10, b 0 10 40 10")
     }
 }
+
+test "dense grids fill the first holes" {
+    provide { text.Shaper } {
+        let css = "#g { display: grid; grid-template-columns: repeat(3, 10px); grid-auto-rows: 10px } #a { grid-column: span 2 } #b { grid-column: span 2 } "
+        expect("$css #g { grid-auto-flow: row }", "<div id=g>$FOUR</div>", "a b c d", "a 0 0 20 10, b 0 10 20 10, c 20 10 10 10, d 0 20 10 10")
+        expect("$css #g { grid-auto-flow: row dense }", "<div id=g>$FOUR</div>", "a b c d", "a 0 0 20 10, b 0 10 20 10, c 20 0 10 10, d 20 10 10 10")
+    }
+}
+
+test "large grids and too much text finish quickly" {
+    provide { text.Shaper } {
+        let start = std.perf.now_ns()
+        let _ = placed("#g { display: grid; grid-template-columns: repeat(50, 10px); grid-auto-flow: dense } #g b:nth-child(3n) { grid-column: span 7; grid-row: span 3 }", "<div id=g>${std.text.repeat("<b></b>", 5000)}</div>", "g")
+        let page = page_of(BASE, "<p>${std.text.repeat("word ", 50000)}</p>")
+        let fonts = text.FontSet.bundled()
+        let tree = arrange(page, page.at(0.0), fonts, sizes_for(page))
+        fonts.close()
+        assert tree.findings.any { f => f.code == "too-much-text" }
+        assert std.perf.now_ns() - start < 8_000_000_000
+    }
+}

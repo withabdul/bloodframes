@@ -1,0 +1,55 @@
+namespace web.cascade
+
+@derive(Copy)
+struct Spot { sheet: u64, rule: u64 }
+
+struct Rules { spots: Vec<Spot>, ids: Map<str, Vec<u64>>, classes: Map<str, Vec<u64>>, tags: Map<str, Vec<u64>>, always: Vec<u64> }
+
+fn Rules.none() -> Rules { Rules { spots: [], ids: Map.new<str, Vec<u64>>(), classes: Map.new<str, Vec<u64>>(), tags: Map.new<str, Vec<u64>>(), always: [] } }
+
+fn file_under(mut shelf: Map<str, Vec<u64>>, name: str, index: u64) {
+    let list = shelf.remove(name) ?? []
+    list.push(index)
+    shelf.insert(name.clone(), move list)
+}
+
+fn Rules.add(mut r: Rules, sheet: u64, rules: [web.css.Rule]) {
+    for at in 0..rules.len() {
+        let index = r.spots.len()
+        r.spots.push(Spot { sheet, rule: at })
+        if rules[at].off { continue }
+        for s in rules[at].selectors {
+            match s.key() {
+                .Id(name) => file_under(mut r.ids, name, index)
+                .Class(name) => file_under(mut r.classes, name, index)
+                .Tag(name) => file_under(mut r.tags, name, index)
+                .Any => r.always.push(index)
+            }
+        }
+    }
+}
+
+fn Page.sort_rules(mut page: Page) {
+    let rules = Rules.none()
+    rules.add(0, page.browser.rules)
+    for i in 0..page.sheets.len() { rules.add(i + 1, page.sheets[i].rules) }
+    page.rules = move rules
+}
+
+fn Rules.near(r: Rules, document: web.dom.Document, node: u64) -> Vec<u64> {
+    let out = r.always.clone()
+    if r.tags.get_view(document.tag(node)) is .Some(list) { out.append_copy(list) }
+    if document.attr(node, "id") is .Some(id) && r.ids.get_view(id) is .Some(list) { out.append_copy(list) }
+    if document.attr(node, "class") is .Some(names) {
+        for name in web.css.split_top(names, 32) { if r.classes.get_view(name) is .Some(list) { out.append_copy(list) } }
+    }
+    out.sort_by_key { index => index }
+    let from: u64 = 0
+    for i in 0..out.len() {
+        if i > 0 && out[i] == out[i - 1] { continue }
+        out[from] = out[i]
+        from += 1
+    }
+    out.truncate(from)
+    out
+}
