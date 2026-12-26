@@ -1,0 +1,362 @@
+namespace docs
+
+const CDN: str = "https://cdn.jsdelivr.net/npm/"
+const SKILL: str = "skills/bloodframes"
+
+const LIBRARIES: [(str, str); 9] = [
+    ("gsap@3.15.1/dist/gsap.min.js", "script/vendor/gsap/gsap.min.js")
+    ("gsap@3.15.1/dist/SplitText.min.js", "script/vendor/gsap/SplitText.min.js")
+    ("animejs@4.0.2/lib/anime.iife.min.js", "script/vendor/players/anime4.iife.min.js")
+    ("lottie-web@5.12.2/build/player/lottie_light.min.js", "script/vendor/players/lottie_light.min.js")
+    ("three@0.188.0/build/three.module.js", "gl/vendor/three/0.188.0/three.module.js")
+    ("three@0.188.0/build/three.core.js", "gl/vendor/three/0.188.0/three.core.js")
+    ("three@0.188.0/examples/jsm/loaders/GLTFLoader.js", "gl/vendor/three/0.188.0/jsm/loaders/GLTFLoader.js")
+    ("three@0.188.0/examples/jsm/utils/BufferGeometryUtils.js", "gl/vendor/three/0.188.0/jsm/utils/BufferGeometryUtils.js")
+    ("three@0.188.0/examples/jsm/utils/SkeletonUtils.js", "gl/vendor/three/0.188.0/jsm/utils/SkeletonUtils.js")
+]
+
+const LOGO: str = r#"{"v":"5.7.4","fr":30,"ip":0,"op":60,"w":100,"h":100,"nm":"logo","ddd":0,"assets":[],"layers":[]}"#
+
+struct Block { file: str, line: u64, kind: str, text: str }
+
+fn pages(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    for entry in std.sys.Fs.list(folder)? {
+        if entry.kind is .Dir { out.append_move(pages("$folder/${entry.name}")?) } else if entry.name.ends_with(".md") { out.push("$folder/${entry.name}") }
+    }
+    out
+}
+
+fn all_pages() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = ["README.md"]
+    out.append_move(pages("docs")?)
+    out.append_move(pages(SKILL)?)
+    out
+}
+
+fn blocks_of(file: str, text: str) -> Vec<Block> {
+    let out: Vec<Block> = []
+    let open = false
+    let line: u64 = 0
+    for row in text.lines() {
+        line += 1
+        if row.starts_with("```") {
+            open = !open
+            if open { out.push(Block { file: file.clone(), line, kind: row[3..row.len()].trim(), text: "" }) }
+        } else if open { out[out.len() - 1].text.push("$row\n") }
+    }
+    out
+}
+
+fn film_around(block: Block) -> str {
+    let mark = if block.text.contains("__timelines") { "" } else { " data-no-timeline" }
+    let body = if block.kind == "css" { "<style>${block.text}</style>" } else { block.text.clone() }
+    "<!doctype html><html><head><meta charset=\"utf-8\"></head><body><div data-composition-id=\"main\" data-start=\"0\" data-width=\"640\" data-height=\"360\" data-duration=\"10\"$mark>$body</div></body></html>"
+}
+
+fn is_page(block: Block) -> bool { block.text.starts_with("<!doctype html>") }
+fn is_part(block: Block) -> bool { block.text.starts_with("<template>") }
+
+fn stock(dir: std.r#test.TempDir) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, media.Failure } {
+    for (url, own) in LIBRARIES {
+        let target = dir.join("cdn/$url")?
+        std.sys.Fs.make_dir_all(std.path.parent(target) ?? "")?
+        std.sys.write_text(target, std.sys.Fs.read_text(own)?)?
+    }
+    std.sys.Fs.make_dir_all(dir.join("fonts")?)?
+    std.sys.Fs.make_dir_all(dir.join("parts")?)?
+    std.sys.Fs.write_atomic(dir.join("fonts/my-font.woff2")?, std.sys.Fs.read("text/testdata/tiny.woff2")?)?
+    std.sys.write_text(dir.join("logo.json")?, LOGO)?
+    let _ = media.run_tool("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=30:d=4", "-frames:v", "1", dir.join("photo.png")?], 60, "test media")?
+    let _ = media.run_tool("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=30:d=4", "-c:v", "libx264", "-pix_fmt", "yuv420p", dir.join("clip.mp4")?], 60, "test media")?
+    let _ = media.run_tool("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=d=9", dir.join("music.m4a")?], 60, "test media")?
+}
+
+fn problems(html: str, name: str, dir: std.r#test.TempDir) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper, script.ScriptHost } fails { std.sys.IoError } {
+    script.ScriptHost.prefer_gl(std.bytes.of_str(std.path.resolve("gl/vendor/win-x64") ?? "").view_of(), 0)
+    let store = media.assets.Store { folder: std.path.resolve(dir.join("logo.json")?)?.replace("logo.json", ""), cache: dir.join("cache")?, rules: media.assets.Rules { offline: true } }
+    let film = web.film.Film.from_text(html.replace(CDN, "cdn/"), "film.html", store, 30)
+    let found = if film.findings.is_empty() { "" } else { "$name\n${web.advice.as_text(film.findings)}\n" }
+    film.close()
+    found
+}
+
+test "every example film passes lint without a finding" {
+    provide { std.sys.Host, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfskill")?
+        defer dir.close_quiet()
+        stock(dir)?
+        let count: u64 = 0
+        let found = ""
+        for entry in std.sys.Fs.list("$SKILL/examples")? {
+            if !entry.name.ends_with(".html") { continue }
+            count += 1
+            found.push(problems(std.sys.Fs.read_text("$SKILL/examples/${entry.name}")?, entry.name, dir)?)
+            assert std.sys.Fs.read_text("$SKILL/SKILL.md")?.contains("(examples/${entry.name})")
+        }
+        assert count >= 4 && found == ""
+    }
+}
+
+test "the HTML and CSS in the documents pass lint without a finding" {
+    provide { std.sys.Host, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfdocs")?
+        defer dir.close_quiet()
+        stock(dir)?
+        let count: u64 = 0
+        let found = ""
+        for file in all_pages()? {
+            let blocks = blocks_of(file, std.sys.Fs.read_text(file)?)
+            for block in blocks { if block.kind == "html" && is_part(block) { std.sys.write_text(dir.join("parts/card.html")?, block.text)? } }
+            for block in blocks {
+                if (block.kind != "html" && block.kind != "css") || is_part(block) { continue }
+                count += 1
+                found.push(problems(if is_page(block) { block.text.clone() } else { film_around(block) }, "$file:${block.line}", dir)?)
+            }
+        }
+        assert count > 12 && found == ""
+    }
+}
+
+fn cells(row: str) -> Vec<str> {
+    if !row.starts_with("|") { return [] }
+    [cell.trim().replace("\u{1}", "|") for cell in row[1..row.len()].clone().replace("\\|", "\u{1}").split("|")]
+}
+
+fn quoted(cell: str) -> Vec<str> {
+    let parts = cell.split("`")
+    [parts[i].clone() for i in 0..parts.len() if i % 2 == 1]
+}
+
+fn section(page: str, title: str) -> str {
+    let out = ""
+    let inside = false
+    for row in page.lines() {
+        if row.starts_with("## ") { inside = row == "## $title" }
+        if inside { out.push("$row\n") }
+    }
+    out
+}
+
+fn first_code(css: str) -> str {
+    let sheet = web.css.Sheet.parse(css, "doc.css", 1)
+    if sheet.findings.is_empty() { "" } else { sheet.findings[0].code.clone() }
+}
+
+fn compare(mut wrong: Vec<str>, css: str, works: bool) { if first_code(css).is_empty() != works { wrong.push("$css should ${if works { "work" } else { "give a finding" }}") } }
+
+test "the tables of CSS properties, selectors and at-rules agree with the engine" {
+    provide { std.sys.Host } {
+        let page = std.sys.Fs.read_text("docs/css.md")?
+        let wrong: Vec<str> = []
+        let count: u64 = 0
+        for row in section(page, "Properties").lines() {
+            let parts = cells(row)
+            if parts.len() < 3 { continue }
+            for name in quoted(parts[0]) {
+                for value in quoted(parts[1]) { compare(mut wrong, ".a { $name: $value }", true) }
+                for value in quoted(parts[2]) { compare(mut wrong, ".a { $name: $value }", false) }
+                count += 1
+            }
+        }
+        for title in ["Selectors", "At-rules"] {
+            for row in section(page, title).lines() {
+                let parts = cells(row)
+                if parts.len() < 3 { continue }
+                let body = if title == "Selectors" { "{ color: red }" } else { "{ .a { color: red } }" }
+                for value in quoted(parts[1]) { compare(mut wrong, "$value $body", true) }
+                for value in quoted(parts[2]) { compare(mut wrong, "$value $body", false) }
+                count += 1
+            }
+        }
+        for row in std.sys.Fs.read_text("$SKILL/references/css.md")?.lines() {
+            let parts = cells(row)
+            if parts.len() < 2 { continue }
+            for value in quoted(parts[0]) { if value.contains(": ") { compare(mut wrong, ".a { $value }", false) } }
+        }
+        assert count > 150
+        std.r#test.assert_eq("wrong rows", std.text.join(wrong, "\n"), "")
+    }
+}
+
+fn is_word(b: u8) -> bool { std.text.is_ascii_lower(b) || std.text.is_ascii_digit(b) || b == 45 }
+
+fn words_in(source: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for row in source.lines() {
+        let parts = row.split("\"")
+        for i in 0..parts.len() {
+            if i % 2 == 0 || parts[i].is_empty() || parts[i].skip_bytes(0, { b => is_word(b) }) < parts[i].len() || out.contains(parts[i]) { continue }
+            out.push(parts[i].clone())
+        }
+    }
+    out
+}
+
+test "every CSS property and element of the engine is in the documents" {
+    provide { std.sys.Host } {
+        let page = std.sys.Fs.read_text("docs/css.md")?
+        let missing: Vec<str> = []
+        let known: u64 = 0
+        for entry in std.sys.Fs.list("web/css")? {
+            if !entry.name.ends_with(".blood") || entry.name.contains("_tests") { continue }
+            for name in words_in(std.sys.Fs.read_text("web/css/${entry.name}")?) {
+                if name.starts_with("--") || name.starts_with("-moz-") || first_code(".a { $name: zzz }") == "unsupported-property" { continue }
+                known += 1
+                if !page.contains("`$name`") { missing.push(name.clone()) }
+            }
+        }
+        assert known > 200
+        let elements = section(page, "HTML elements")
+        let listed: Vec<str> = []
+        for row in elements.lines() {
+            let parts = cells(row)
+            if parts.len() > 1 { for tag in quoted(parts[1]) { listed.push(tag.lower()) } }
+        }
+        for tag in listed { if !web.cascade.is_known_tag(tag) { missing.push("<$tag> is not drawn") } }
+        for tag in words_in(std.sys.Fs.read_text("web/cascade.blood")?) { if web.cascade.is_known_tag(tag) && !listed.contains(tag) { missing.push("<$tag>") } }
+        std.r#test.assert_eq("missing", std.text.join(missing, ", "), "")
+    }
+}
+
+const MARKS: [(str, str); 8] = [
+    (".Error, ", "error"), (".Warning, ", "warning"), ("report(\"error\", ", "error"), ("report(\"warning\", ", "warning")
+    ("host, \"warning\", ", "warning"), ("host, \"error\", ", "error"), ("bfCode = ", "error"), ("Notes { code: ", "warning")
+]
+
+const INDIRECT: [(str, str); 6] = [
+    ("pub struct Notes", "")
+    ("report(\"error\", error?.bfCode ?? \"script-error\"", "script-error error")
+    ("report(\"error\", /^WebGL needs/.test(error.message) ? \"webgl-missing\" : \"webgl-error\"", "webgl-missing error, webgl-error error")
+    ("serious ? \"error\" : \"warning\", \"webgl-error\"", "webgl-error error, webgl-error warning")
+    ("report(\"warning\", code, message)", "")
+    (".Warning, note.code, note.message", "")
+]
+
+fn note(mut found: Vec<str>, move code: str) { if !found.contains(code) { found.push(code) } }
+
+fn codes_in(row: str, place: str, mut found: Vec<str>, mut unclear: Vec<str>) {
+    for (text, codes) in INDIRECT {
+        if !row.contains(text) { continue }
+        for code in codes.split(", ") { if !code.is_empty() { note(mut found, code.clone()) } }
+        return
+    }
+    for (mark, level) in MARKS {
+        let from: u64 = 0
+        while (try row.find_from(mark, from)) is .Ok(at) {
+            from = at + mark.len()
+            let rest = row[from..row.len()].clone()
+            let end = if rest.starts_with("\"") { rest.find_from("\"", 1) ?? 0 } else { 0 }
+            if end > 1 { note(mut found, "${rest[1..end]} $level") } else { unclear.push("$place: ${row.trim()}") }
+        }
+    }
+}
+
+fn read_codes(folder: str, mut found: Vec<str>, mut unclear: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    for entry in std.sys.Fs.list(folder)? {
+        let path = "$folder/${entry.name}"
+        if entry.kind is .Dir {
+            if entry.name != "vendor" { read_codes(path, mut found, mut unclear)? }
+            continue
+        }
+        if entry.name.contains("_tests") || !(entry.name.ends_with(".blood") || entry.name.ends_with(".js") || entry.name.ends_with(".c")) { continue }
+        for row in std.sys.Fs.read_text(path)?.lines() { codes_in(row, path, mut found, mut unclear) }
+    }
+}
+
+test "the table of findings has exactly the codes of the source" {
+    provide { std.sys.Host } {
+        let found: Vec<str> = []
+        let unclear: Vec<str> = []
+        for folder in ["web", "script", "gl", "canvas2d", "text"] { read_codes(folder, mut found, mut unclear)? }
+        std.r#test.assert_eq("codes that this test cannot read", std.text.join(unclear, "\n"), "")
+        let listed: Vec<str> = []
+        for row in std.sys.Fs.read_text("docs/findings.md")?.lines() {
+            let parts = cells(row)
+            if parts.len() < 4 || !parts[0].starts_with("`") { continue }
+            for level in parts[1].split(" or ") { listed.push("${parts[0].replace("`", "")} $level") }
+        }
+        let wrong: Vec<str> = []
+        for each in found { if !listed.contains(each) { wrong.push("not in docs/findings.md: $each") } }
+        for each in listed { if !found.contains(each) { wrong.push("not in the source: $each") } }
+        for name in words_in(std.sys.Fs.read_text("web/advice.blood")?) { if !web.advice.hint(name).is_empty() && !listed.contains("$name error") && !listed.contains("$name warning") { wrong.push("has a hint but no row: $name") } }
+        for row in std.sys.Fs.read_text("$SKILL/references/fixes.md")?.lines() {
+            let parts = cells(row)
+            if parts.len() < 2 { continue }
+            for code in quoted(parts[0]) { if !listed.contains("$code error") && !listed.contains("$code warning") { wrong.push("fixes.md has $code") } }
+        }
+        wrong.sort()
+        std.r#test.assert_eq("wrong codes", std.text.join(wrong, "\n"), "")
+    }
+}
+
+test "the CLI reference has exactly the options and exit codes of the program" {
+    provide { std.sys.Host } {
+        let page = std.sys.Fs.read_text("docs/cli.md")?
+        let listed: Vec<str> = []
+        for row in section(page, "Options").lines() { for part in cells(row) { for name in quoted(part) { if name.starts_with("-") && !name.contains(" ") { listed.push(name.clone()) } } } }
+        for name in command.OPTIONS { assert listed.contains(name) && command.USAGE.contains(name.replace("--output", "-o")) }
+        let real = [name.clone() for name in command.OPTIONS]
+        for name in listed { assert real.contains(name) }
+        let codes = [cells(row)[0].clone() for row in section(page, "Exit codes").lines() if row.starts_with("| ") && !row.starts_with("| Code") && !row.starts_with("| -")]
+        std.r#test.assert_eq("exit codes", std.text.join(codes, " "), "0 ${command.FILM_ERRORS} 2 3 ${command.WRONG_COMMAND}")
+        assert std.sys.Fs.read_text("README.md")?.contains("Version ${command.VERSION}")
+    }
+}
+
+test "the table of bundled fonts is complete" {
+    provide { std.sys.Host } {
+        let listed: Vec<str> = []
+        for row in section(std.sys.Fs.read_text("docs/fonts.md")?, "Bundled fonts").lines() {
+            let parts = cells(row)
+            if parts.len() > 2 { for name in quoted(parts[0]) { listed.push(name.clone()) } }
+        }
+        let known: Vec<str> = [text.SANS.clone(), text.SERIF.clone(), text.MONO.clone()]
+        for font in text.packed_fonts() { known.push(font.family.clone()) }
+        known.sort()
+        listed.sort()
+        std.r#test.assert_eq("fonts", std.text.join(listed, ", "), std.text.join(known, ", "))
+    }
+}
+
+fn anchor(title: str) -> str {
+    let out = ""
+    let text = title.replace("`", "").lower()
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b == 32 { out.push("-") } else if b < 128 && (is_word(b) || b == 95) { out.push_byte(b) }
+    }
+    out
+}
+
+fn has_anchor(page: str, wanted: str) -> bool {
+    for row in page.lines() { if row.starts_with("#") && anchor(row.trim_bytes({ b => b == 35 }).trim()) == wanted { return true } }
+    false
+}
+
+fn target_of(file: str, folder: str, link: view str) -> str {
+    if link.is_empty() { return file.clone() }
+    if folder.is_empty() { "$link" } else { "$folder/$link" }
+}
+
+test "links between the documents lead to a file and a title" {
+    provide { std.sys.Host } {
+        let wrong: Vec<str> = []
+        for file in all_pages()? {
+            let parts = std.sys.Fs.read_text(file)?.split("](")
+            for i in 1..parts.len() {
+                let link = parts[i][0..parts[i].find(")") ?? 0].clone()
+                if link.starts_with("http") { continue }
+                let cut = link.find("#") ?? link.len()
+                let folder = std.path.parent(file) ?? ""
+                let target = target_of(file, folder, link[0..cut])
+                if !(std.sys.Fs.exists(target) ?? false) {
+                    wrong.push("$file: $link")
+                    continue
+                }
+                if cut < link.len() && !has_anchor(std.sys.Fs.read_text(target)?, link[cut + 1..link.len()].clone()) { wrong.push("$file: $link") }
+            }
+        }
+        std.r#test.assert_eq("wrong links", std.text.join(wrong, "\n"), "")
+    }
+}

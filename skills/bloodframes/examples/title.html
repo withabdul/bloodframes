@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Night market</title>
+  <style>
+    :root { --ink: #1c1a17; --paper: #f4ecdd; --lamp: #e2532f; }
+    body, h1, h2, p, ul { margin: 0; padding: 0; }
+    #film { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: var(--paper); color: var(--ink); font-family: Inter, sans-serif; }
+    .scene { position: absolute; inset: 0; padding: 120px; box-sizing: border-box; animation: leave 0.4s ease-in 2.6s both; }
+    .last { animation: none; }
+    .sun { position: absolute; right: 180px; top: 170px; width: 620px; height: 620px; border-radius: 50%; background: var(--lamp); animation: grow 1.2s cubic-bezier(0.16, 1, 0.3, 1) both; }
+    h1 { position: absolute; left: 120px; bottom: 210px; font-family: "Source Serif 4", serif; font-size: 230px; font-weight: 600; line-height: 0.9; letter-spacing: -0.04em; }
+    .line { display: block; overflow: hidden; padding-bottom: 0.3em; margin-bottom: -0.3em; }
+    .line span { display: block; animation: lift 0.9s cubic-bezier(0.16, 1, 0.3, 1) both; }
+    .line:nth-child(2) span { animation-delay: 0.15s; }
+    .place { position: absolute; left: 128px; bottom: 130px; font-size: 38px; animation: appear 0.6s ease-out 0.6s both; }
+    .facts { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 48px; align-content: end; background: var(--ink); color: var(--paper); list-style: none; }
+    .facts li { border-top: 4px solid var(--lamp); padding-top: 32px; font-size: 38px; line-height: 1.35; animation: lift 0.8s cubic-bezier(0.16, 1, 0.3, 1) both; }
+    .facts li:nth-child(2) { animation-delay: 0.15s; }
+    .facts li:nth-child(3) { animation-delay: 0.3s; }
+    .facts strong { display: block; font-family: "Source Serif 4", serif; font-size: 190px; font-weight: 600; line-height: 1.35; }
+    .last { display: flex; flex-direction: column; justify-content: center; align-items: center; background: var(--lamp); color: var(--paper); text-align: center; }
+    .last h2 { font-family: "Source Serif 4", serif; font-size: 170px; font-weight: 600; letter-spacing: -0.03em; animation: appear 0.7s ease-out both; }
+    .last p { margin-top: 32px; font-size: 44px; animation: appear 0.7s ease-out 0.3s both; }
+    @keyframes grow { from { transform: scale(0); } to { transform: scale(1); } }
+    @keyframes lift { from { opacity: 0; transform: translateY(110%); } to { opacity: 1; transform: translateY(0); } }
+    @keyframes appear { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes leave { from { opacity: 1; } to { opacity: 0; } }
+  </style>
+</head>
+<body>
+<div id="film" data-composition-id="main" data-start="0" data-width="1920" data-height="1080" data-duration="9">
+  <section id="opening" class="scene" data-start="0" data-duration="3">
+    <div class="sun"></div>
+    <h1><span class="line"><span>Night</span></span><span class="line"><span>market</span></span></h1>
+    <p class="place">Every Friday, by the old harbour</p>
+  </section>
+  <ul id="facts" class="scene facts" data-start="opening" data-duration="3">
+    <li><strong>64</strong>stalls, from noodles to old radios</li>
+    <li><strong>6 pm</strong>the lamps go on, the street closes to cars</li>
+    <li><strong>0</strong>tickets. Walk in and bring a bag</li>
+  </ul>
+  <section id="closing" class="scene last" data-start="facts" data-duration="3">
+    <h2>See you on Friday</h2>
+    <p>Harbour Street, until midnight</p>
+  </section>
+</div>
+</body>
+</html>
