@@ -1,18 +1,21 @@
 namespace canvas
 
-pub struct Path { pts: Vec<Pt>, starts: Vec<u64> }
+pub struct Path { pts: Vec<Pt>, starts: Vec<u64>, loops: Vec<u64> = [] }
 
 pub fn Path.new() -> Path { Path { pts: [], starts: [] } }
 
 fn Path.clear(mut p: Path) {
     p.pts.clear()
     p.starts.clear()
+    p.loops.clear()
 }
 
 pub fn Path.start(mut p: Path, at: Pt) {
     p.starts.push(p.pts.len())
     p.pts.push(at)
 }
+
+pub fn Path.join_ends(mut p: Path) { if !p.starts.is_empty() { p.loops.push(p.starts.len() - 1) } }
 
 fn curve_steps(deviation: f64) -> u64 {
     std.f64.clamp(std.f64.ceil(std.f64.sqrt(deviation * 12.0)), 1.0, 96.0).to_u64()

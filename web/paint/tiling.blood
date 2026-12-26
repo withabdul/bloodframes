@@ -1,0 +1,142 @@
+namespace web.paint
+
+struct Tiling { inner: Vec<Ink>, back: canvas.Affine, tile: web.picture.Rect, step_x: f64, step_y: f64, period: u64 }
+
+fn has_pixel_stop(stops: [web.style.Stop]) -> bool {
+    for stop in stops { if stop.px != 0.0 { return true } }
+    false
+}
+
+fn Ramp.is_special(ramp: Ramp) -> bool { !ramp.exact.is_empty() || ramp.spread != .Pad }
+
+fn Ramp.color(ramp: Ramp, given: f64) -> u32 {
+    let size = ramp.to - ramp.from
+    let t = given
+    if ramp.spread != .Pad && size > 0.0 {
+        let u = (t - ramp.from) / size
+        let part = u - std.f64.floor(u)
+        if ramp.spread == .Reflect && std.f64.rem_euclid(std.f64.floor(u), 2.0) >= 1.0 { part = 1.0 - part }
+        t = ramp.from + part * size
+    }
+    if ramp.exact.is_empty() { return std.bytes.load_u32_le(ramp.colors, std.f64.clamp((t - ramp.from) * ramp.rate + RAMP_START, 0.0, RAMP_LAST.to_f64()).to_u64() * 4) }
+    let last = ramp.exact[0]
+    if t < last.at { return pack_premultiplied(last.color) }
+    for stop in ramp.exact {
+        if t < stop.at {
+            let k = (t - last.at) / (stop.at - last.at)
+            return pack_premultiplied(web.style.Rgba {
+                r: ease.lerp(last.color.r, stop.color.r, k), g: ease.lerp(last.color.g, stop.color.g, k)
+                b: ease.lerp(last.color.b, stop.color.b, k), a: ease.lerp(last.color.a, stop.color.a, k)
+            })
+        }
+        last = stop
+    }
+    pack_premultiplied(last.color)
+}
+
+fn focal_place(p: canvas.Pt, fx: f64, fy: f64) -> f64 {
+    let dx = p.x - fx
+    let dy = p.y - fy
+    let a = 1.0 - fx * fx - fy * fy
+    let b = dx * fx + dy * fy
+    let square = dx * dx + dy * dy
+    (b + std.f64.sqrt(std.f64.max(b * b + a * square, 0.0))) / a
+}
+
+fn point_color(ink: Ink, x: f64, y: f64) -> u32 {
+    let at = canvas.pt(x, y)
+    match ink {
+        .Flat(color) => color
+        .Along { ramp, dx, dy, start } => ramp.color(start + dx * x + dy * y)
+        .Around { ramp, map } => {
+            let p = map.apply(at)
+            ramp.color(length(p.x, p.y))
+        }
+        .Focal { ramp, map, fx, fy } => ramp.color(focal_place(map.apply(at), fx, fy))
+        .Sweep { ramp, map, start } => {
+            let p = map.apply(at)
+            let turn = std.f64.atan2(p.x, -p.y) / (2.0 * std.f64.PI) - start
+            ramp.color(turn - std.f64.floor(turn))
+        }
+        .Picture { .. } | .Pattern { .. } | .Tiled(_) => 0
+    }
+}
+
+fn tiling_for(tile: web.picture.Rect, step_x: f64, step_y: f64, paint: web.picture.Paint, m: canvas.Affine) -> Option<Ink> {
+    if !(tile.w > 0.0 && tile.h > 0.0 && step_x > 0.0 && step_y > 0.0) || !can_invert(m) { return .None }
+    let .Some(inner) = ink_for(paint, canvas.Affine {}) else { return .None }
+    let device = std.f64.abs(step_x * m.a)
+    let whole_step = m.b == 0.0 && m.c == 0.0 && device >= 1.0 && device < 65536.0 && std.f64.abs(device - std.f64.round(device)) < 0.0001
+    let inks: Vec<Ink> = []
+    inks.push(move inner)
+    .Some(.Tiled(Tiling { inner: move inks, back: m.inverse(), tile, step_x, step_y, period: if whole_step { std.f64.round(device).to_u64() } else { 0 } }))
+}
+
+fn Tiling.color(t: Tiling, x: f64, y: f64) -> u32 {
+    let p = t.back.apply(canvas.pt(x, y))
+    let u = p.x - t.tile.x
+    let v = p.y - t.tile.y
+    let across = u - std.f64.floor(u / t.step_x) * t.step_x
+    let down = v - std.f64.floor(v / t.step_y) * t.step_y
+    if across >= t.tile.w || down >= t.tile.h { return 0 }
+    point_color(t.inner[0], t.tile.x + across, t.tile.y + down)
+}
+
+fn Tiling.row(t: Tiling, x: f64, y: f64, mut line: [u8]) {
+    let count = line.len() / 4
+    let own = if t.period == 0 { count } else { std.num.min(count, t.period) }
+    for i in 0..own { std.bytes.store_u32_le_slice(mut line, i * 4, t.color(x + i.to_f64() + 0.5, y + 0.5)) }
+    for i in own..count {
+        let same = std.bytes.load_u32_le(line, (i - t.period) * 4)
+        std.bytes.store_u32_le_slice(mut line, i * 4, same)
+    }
+}
+
+fn light_of(c: [f64; 3]) -> f64 { 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2] }
+
+fn spread_of(c: [f64; 3]) -> f64 { std.f64.max(std.f64.max(c[0], c[1]), c[2]) - std.f64.min(std.f64.min(c[0], c[1]), c[2]) }
+
+fn with_light(c: [f64; 3], light: f64) -> [f64; 3] {
+    let out = c
+    let shift = light - light_of(c)
+    for i in 0..3u64 { out[i] = c[i] + shift }
+    let l = light_of(out)
+    let low = std.f64.min(std.f64.min(out[0], out[1]), out[2])
+    let high = std.f64.max(std.f64.max(out[0], out[1]), out[2])
+    for i in 0..3u64 {
+        if low < 0.0 { out[i] = l + (out[i] - l) * l / (l - low) }
+        if high > 1.0 { out[i] = l + (out[i] - l) * (1.0 - l) / (high - l) }
+    }
+    out
+}
+
+fn with_spread(c: [f64; 3], spread: f64) -> [f64; 3] {
+    let low = std.f64.min(std.f64.min(c[0], c[1]), c[2])
+    let own = spread_of(c)
+    let out: [f64; 3] = [0.0, 0.0, 0.0]
+    if own <= 0.0 { return out }
+    for i in 0..3u64 { out[i] = (c[i] - low) * spread / own }
+    out
+}
+
+fn blend_whole(mode: web.style.Blend, src: u32, dst: u32, k: f64) -> u32 {
+    let sa = part(src, 24)
+    let da = part(dst, 24)
+    let top: [f64; 3] = [0.0, 0.0, 0.0]
+    let under: [f64; 3] = [0.0, 0.0, 0.0]
+    for i in 0..3u64 {
+        let shift = 16 - i.to_u32() * 8
+        top[i] = std.f64.min(part(src, shift) / sa, 1.0)
+        under[i] = std.f64.min(part(dst, shift) / da, 1.0)
+    }
+    let mixed = match mode {
+        .Hue => with_light(with_spread(top, spread_of(under)), light_of(under))
+        .Saturation => with_light(with_spread(under, spread_of(top)), light_of(under))
+        .Color => with_light(top, light_of(under))
+        _ => with_light(under, light_of(top))
+    }
+    let a = sa * k
+    let out = byte(a + da - a * da) << 24
+    for i in 0..3u64 { out = out | (byte(top[i] * a * (1.0 - da) + under[i] * da * (1.0 - a) + a * da * mixed[i]) << (16 - i.to_u32() * 8)) }
+    out
+}

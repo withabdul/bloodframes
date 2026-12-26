@@ -98,7 +98,7 @@ test "children inherit animated values and important wins" {
     let page = page_of("@keyframes glow { to { color: white; width: 100px } } #a { color: black; width: 10px !important; animation: glow 2s linear forwards } #b { background-color: currentcolor }", "<div id=a><i id=b>x</i></div>")
     let styles = page.at(1.0)
     assert near(styles[node_of(page, "b")].color.r, 0.5)
-    assert styles[node_of(page, "b")].background[0] is .Color(c) && near(c.r, 0.5)
+    assert styles[node_of(page, "b")].background[0].fill is .Color(c) && near(c.r, 0.5)
     assert styles[node_of(page, "a")].width is .Px(v) && v == 10.0
 }
 
@@ -119,12 +119,12 @@ test "inline styles can change after the page is built" {
     set_inline(mut page, a, "")
     assert page.at(0.0)[a].opacity == 0.2
     set_inline(mut page, a, "zoom: 2")
-    assert codes(page) == ["unsupported-property"]
+    assert codes(page) == ["unsupported-value"]
 }
 
 test "unsupported tags and animations are reported" {
     let page = page_of("#a { animation: nothing 1s }", "<table id=a></table><my-box></my-box><ul><li>x</li></ul><svg><use/></svg>")
-    assert codes(page) == ["unsupported-tag", "unknown-tag", "unsupported-tag", "unknown-animation", "unsupported-list-marker"]
+    assert codes(page) == ["unknown-reference", "unsupported-tag", "unknown-tag", "unknown-animation", "unsupported-list-marker"]
 }
 
 test "pages are shared by parallel workers" {

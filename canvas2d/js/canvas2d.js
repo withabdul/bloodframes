@@ -296,7 +296,7 @@
     v = String(v).trim();
     if (v === this._now.filter) return;
     const id = v === "none" ? 0 : filterOf(v);
-    if (id < 0) return void bf.report("error", "unsupported-canvas", `The canvas filter \`${v}\` is not supported. Use blur, brightness, contrast, saturate or grayscale`);
+    if (id < 0) return void bf.report("error", "unsupported-canvas", `The canvas filter \`${v}\` is not supported. Use blur, drop-shadow, brightness, contrast, saturate, grayscale, hue-rotate, sepia, invert or opacity`);
     this._now.filter = v;
     record(this, OP.filter, id);
   });

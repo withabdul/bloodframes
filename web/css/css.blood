@@ -2,11 +2,13 @@ namespace web.css
 
 pub struct Decl { name: str, value: str, important: bool, line: u64 }
 
-pub struct Rule { selectors: Vec<Selector>, decls: Vec<Decl> }
+pub struct Rule { selectors: Vec<Selector>, decls: Vec<Decl>, when: Vec<Query> = [], off: bool = false }
+
+pub struct Import { href: str, when: Query, line: u64 }
 
 pub struct Keyframe { at: f64, decls: Vec<Decl>, curve: Option<Curve> }
 
-pub struct Keyframes { name: str, frames: Vec<Keyframe>, properties: Vec<str> }
+pub struct Keyframes { name: str, frames: Vec<Keyframe>, properties: Vec<str>, when: Vec<Query> = [], off: bool = false }
 
 pub struct FontFace { family: str, urls: Vec<str>, weight_from: u64, weight_to: u64, italic: bool, line: u64 }
 
@@ -15,6 +17,7 @@ pub struct Sheet {
     rules: Vec<Rule> = []
     keyframes: Vec<Keyframes> = []
     fonts: Vec<FontFace> = []
+    imports: Vec<Import> = []
     findings: Vec<web.dom.Finding> = []
 }
 
@@ -129,8 +132,21 @@ fn blocks(mut s: Sheet, text: str, first_line: u64) -> Vec<Block> {
     out
 }
 
+enum Piece { Own(Decl), Nested(Block) }
+
 pub fn declarations(mut s: Sheet, text: str, first_line: u64) -> Vec<Decl> {
     let out: Vec<Decl> = []
+    for piece in body_pieces(mut s, text, first_line) {
+        match piece {
+            .Own(decl) => out.push(decl.clone())
+            .Nested(block) => s.note(.Error, "unsupported-nesting", "Nested rule `${block.prelude}` is not possible here", block.line)
+        }
+    }
+    out
+}
+
+fn body_pieces(mut s: Sheet, text: str, first_line: u64) -> Vec<Piece> {
+    let out: Vec<Piece> = []
     let i: u64 = 0
     let line = first_line
     while i < text.len() {
@@ -141,8 +157,9 @@ pub fn declarations(mut s: Sheet, text: str, first_line: u64) -> Vec<Decl> {
         let at = line + newlines(piece[0..lead])
         line += newlines(piece)
         if end < text.len() && text.byte(end) == 123 {
-            let close = std.num.min(block_end(text, end) + 1, text.len())
-            s.note(.Error, "unsupported-nesting", "Nested rule `${piece.trim()}` is not supported. Write it as its own rule", at)
+            let stop = block_end(text, end)
+            let close = std.num.min(stop + 1, text.len())
+            out.push(.Nested(Block { prelude: piece.trim(), body: text[end + 1..std.num.max(stop, end + 1)].clone(), line: at, body_line: line, has_body: true }))
             line += newlines(text[end..close])
             i = close
             continue
@@ -157,7 +174,7 @@ pub fn declarations(mut s: Sheet, text: str, first_line: u64) -> Vec<Decl> {
             }
         }
         let raw = clean[0..colon].trim()
-        let name = if raw.starts_with("--") { move raw } else { lower(raw) }
+        let name = if raw.starts_with("--") { move raw } else { plain_name(lower(raw)) }
         let value = clean[colon + 1..clean.len()].trim()
         let important = false
         if lower(value).ends_with("important") {
@@ -167,7 +184,7 @@ pub fn declarations(mut s: Sheet, text: str, first_line: u64) -> Vec<Decl> {
                 important = true
             }
         }
-        out.push(Decl { name, value, important, line: at })
+        out.push(.Own(Decl { name, value, important, line: at }))
     }
     out
 }
@@ -191,7 +208,7 @@ pub fn Sheet.report(mut s: Sheet, decl: Decl, value: str) {
     let name = decl.name
     match judge(name, value) {
         .Applied => {}
-        .Approximate => s.note(.Warning, "approximate-value", "`$name: $value` uses a fixed 45 degree angle. A browser fits the corner to the box", decl.line)
+        .NotTimed => s.note(.Warning, "no-transition", "`$name` does not run. A change from a script shows its end value at once", decl.line)
         .NoEffect => s.note(.Warning, "no-effect", "`$name` has no effect in a video", decl.line)
         .BadValue => s.note(.Error, "unsupported-value", "`$name: $value` is not supported", decl.line)
         .UnknownProperty => s.note(.Error, "unsupported-property", "Property `$name` is not supported", decl.line)
@@ -213,39 +230,109 @@ pub fn content_text(value: str, owner: Option<(web.dom.Document, u64)>) -> Optio
     .Some(out)
 }
 
+const MOST_NESTED: u64 = 20000
+
 pub fn Sheet.parse(text: str, file: str, line: u64) -> Sheet {
     let s = Sheet { file: file.clone() }
-    let clean = without_comments(text)
-    for block in blocks(mut s, clean, line) {
-        if block.prelude.starts_with("@") {
-            s.add_at_rule(block)
-            continue
-        }
-        if !block.has_body { continue }
-        let decls = declarations(mut s, block.body, block.body_line)
-        for decl in decls { s.check(decl) }
-        let .Some(found) = selectors(block.prelude) else {
-            s.note(.Error, "unsupported-selector", "Selector `${block.prelude}` is not supported", block.line)
-            continue
-        }
-        s.rules.push(Rule { selectors: found, decls })
-    }
+    s.add_blocks(without_comments(text), line, [])
     s
 }
 
-fn Sheet.add_at_rule(mut s: Sheet, block: Block) {
-    let words = split_top(block.prelude, SPACE)
-    let kind = lower(words[0])
-    if kind == "@charset" { return }
-    if (kind == "@keyframes" || kind == "@-webkit-keyframes") && words.len() == 2 && block.has_body {
-        s.add_keyframes(unquote(words[1]), block)
+fn Sheet.add_blocks(mut s: Sheet, text: str, line: u64, when: [Query]) {
+    for block in blocks(mut s, text, line) {
+        if block.prelude.starts_with("@") { s.add_at_rule(block, "", when) } else if block.has_body { s.add_rule(block, "", when) }
+    }
+}
+
+fn Sheet.add_decls(mut s: Sheet, decls: Vec<Decl>, found: Option<Vec<Selector>>, when: [Query]) {
+    if found is .Some(list) { s.rules.push(Rule { selectors: list.clone(), decls: decls.clone(), when: when.to_vec() }) }
+}
+
+fn Sheet.add_rule(mut s: Sheet, block: Block, parent: str, when: [Query]) {
+    let name = nested_selector(block.prelude, parent)
+    let found = if name.len() > MOST_NESTED { Option.None<Vec<Selector>> } else { selectors(name) }
+    if !parent.is_empty() && found.is_none() {
+        s.note(.Error, "unsupported-selector", "Selector `${block.prelude}` is not supported", block.line)
         return
     }
-    if kind == "@font-face" && block.has_body {
+    s.add_body(block, name, found, when)
+    if found.is_none() { s.note(.Error, "unsupported-selector", "Selector `${block.prelude}` is not supported", block.line) }
+}
+
+fn Sheet.add_body(mut s: Sheet, block: Block, name: str, found: Option<Vec<Selector>>, when: [Query]) {
+    let own: Vec<Decl> = []
+    let count: u64 = 0
+    for piece in body_pieces(mut s, block.body, block.body_line) {
+        match piece {
+            .Own(decl) => {
+                s.check(decl)
+                own.push(decl.clone())
+            }
+            .Nested(inner) => {
+                if !own.is_empty() || count == 0 { s.add_decls(own, found, when) }
+                own.clear()
+                count += 1
+                if found.is_none() { continue }
+                if inner.prelude.starts_with("@") { s.add_at_rule(inner, name, when) } else { s.add_rule(inner, name, when) }
+            }
+        }
+    }
+    if !own.is_empty() || count == 0 { s.add_decls(own, found, when) }
+}
+
+fn Sheet.add_import(mut s: Sheet, block: Block) {
+    let rest = block.prelude[7..block.prelude.len()].trim()
+    let words = split_top(rest, SPACE)
+    if words.is_empty() { return s.note(.Error, "css-syntax", "`@import` needs an address", block.line) }
+    let href = if call_of(words[0]) is .Some(call) && call.name == "url" { unquote(call.args) } else { unquote(words[0]) }
+    let condition = std.text.join(words[1..words.len()].to_vec(), " ")
+    let .Some(when) = media_query(condition) else { return s.note(.Error, "unsupported-at-rule", "`${block.prelude}` is not supported", block.line) }
+    if when.settled() is .Some(v) && !v { return }
+    if !s.rules.is_empty() { return s.note(.Warning, "no-effect", "`@import` after a rule has no effect", block.line) }
+    s.imports.push(Import { href, when, line: block.line })
+}
+
+fn Sheet.add_at_rule(mut s: Sheet, block: Block, parent: str, when: [Query]) {
+    let words = split_top(block.prelude, SPACE)
+    let kind = lower(words[0])
+    let paren = kind.find("(") ?? kind.len()
+    kind = kind[0..paren].clone()
+    if kind == "@charset" || kind == "@page" { return }
+    if kind == "@import" && !block.has_body && parent.is_empty() && when.is_empty() { return s.add_import(block) }
+    if (kind == "@media" || kind == "@supports") && block.has_body {
+        let text = block.prelude[kind.len()..block.prelude.len()].trim()
+        if (if kind == "@media" { media_query(text) } else { supports_query(text) }) is .Some(query) {
+            let inner = when.to_vec()
+            if query.settled() is .Some(v) { if !v { return } } else { inner.push(query) }
+            if parent.is_empty() { s.add_blocks(block.body, block.body_line, inner) } else { s.add_body(block, parent, selectors(parent), inner) }
+            return
+        }
+    }
+    if (kind == "@keyframes" || kind == "@-webkit-keyframes") && words.len() == 2 && block.has_body && parent.is_empty() {
+        s.add_keyframes(unquote(words[1]), block, when)
+        return
+    }
+    if kind == "@font-face" && block.has_body && parent.is_empty() {
         s.add_font(block)
         return
     }
     s.note(.Error, "unsupported-at-rule", "`${block.prelude}` is not supported", block.line)
+}
+
+pub fn Sheet.fit_screen(mut s: Sheet, screen: Screen) {
+    for i in 0..s.rules.len() { if !s.rules[i].when.is_empty() { s.rules[i].off = !all_hold(s.rules[i].when, screen) } }
+    for i in 0..s.keyframes.len() { if !s.keyframes[i].when.is_empty() { s.keyframes[i].off = !all_hold(s.keyframes[i].when, screen) } }
+}
+
+pub fn Sheet.limit_to(mut s: Sheet, when: Query) {
+    if when.settled().is_some() { return }
+    for i in 0..s.rules.len() { s.rules[i].when.push(when.clone()) }
+    for i in 0..s.keyframes.len() { s.keyframes[i].when.push(when.clone()) }
+}
+
+fn all_hold(when: [Query], screen: Screen) -> bool {
+    for each in when { if !each.holds(screen) { return false } }
+    true
 }
 
 fn frame_places(text: str) -> Option<Vec<f64>> {
@@ -263,7 +350,7 @@ fn frame_places(text: str) -> Option<Vec<f64>> {
     .Some(out)
 }
 
-fn Sheet.add_keyframes(mut s: Sheet, name: str, block: Block) {
+fn Sheet.add_keyframes(mut s: Sheet, name: str, block: Block, when: [Query]) {
     let frames: Vec<Keyframe> = []
     let properties: Vec<str> = []
     for inner in blocks(mut s, block.body, block.body_line) {
@@ -294,7 +381,7 @@ fn Sheet.add_keyframes(mut s: Sheet, name: str, block: Block) {
         for at in places { frames.push(Keyframe { at, decls: kept.clone(), curve: shape }) }
     }
     frames.sort_by_key { frame => (frame.at * 1_000_000_000.0).to_u64() }
-    s.keyframes.push(Keyframes { name: name.clone(), frames, properties })
+    s.keyframes.push(Keyframes { name: name.clone(), frames, properties, when: when.to_vec() })
 }
 
 fn font_weight(word: str) -> Option<u64> {

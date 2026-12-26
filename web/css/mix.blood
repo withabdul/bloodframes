@@ -15,7 +15,7 @@ fn mix_color(a: web.style.Rgba, b: web.style.Rgba, k: f64) -> web.style.Rgba {
 
 fn length_parts(v: web.style.Length) -> Option<(f64, f64)> {
     match v {
-        .Auto => .None
+        .Auto | .Content(_) => .None
         .Px(px) => .Some((px, 0.0))
         .Percent(percent) => .Some((0.0, percent))
         .Calc { px, percent } => .Some((px, percent))
@@ -36,6 +36,11 @@ fn mix_size(a: web.style.Length, b: web.style.Length, k: f64) -> web.style.Lengt
         .Percent(v) => .Percent(std.f64.max(v, 0.0))
         other => other
     }
+}
+
+fn mix_tall(a: web.style.Corners, b: web.style.Corners, i: u64, k: f64) -> web.style.Length {
+    if a.tall[i] is .Auto && b.tall[i] is .Auto { return .Auto }
+    mix_size(if a.tall[i] is .Auto { corner(a, i) } else { a.tall[i] }, if b.tall[i] is .Auto { corner(b, i) } else { b.tall[i] }, k)
 }
 
 fn leading(d: Draft) -> Option<f64> { if d.line_factor is .Some(factor) { .Some(factor * d.style.font_size) } else { d.style.line_height } }
@@ -78,6 +83,11 @@ fn mix_filter(a: web.style.Filter, b: web.style.Filter, k: f64) -> Option<web.st
         (.Contrast(x), .Contrast(y)) => .Some(.Contrast(std.f64.max(blend(x, y, k), 0.0)))
         (.Saturate(x), .Saturate(y)) => .Some(.Saturate(std.f64.max(blend(x, y, k), 0.0)))
         (.Grayscale(x), .Grayscale(y)) => .Some(.Grayscale(std.f64.clamp(blend(x, y, k), 0.0, 1.0)))
+        (.HueRotate(x), .HueRotate(y)) => .Some(.HueRotate(blend(x, y, k)))
+        (.Sepia(x), .Sepia(y)) => .Some(.Sepia(std.f64.clamp(blend(x, y, k), 0.0, 1.0)))
+        (.Invert(x), .Invert(y)) => .Some(.Invert(std.f64.clamp(blend(x, y, k), 0.0, 1.0)))
+        (.Opacity(x), .Opacity(y)) => .Some(.Opacity(std.f64.clamp(blend(x, y, k), 0.0, 1.0)))
+        (.Shadow(x), .Shadow(y)) => .Some(.Shadow(mix_shadows([x], [y], k)[0]))
         _ => .None
     }
 }
@@ -89,6 +99,11 @@ fn no_filter(like: web.style.Filter) -> web.style.Filter {
         .Contrast(_) => .Contrast(1.0)
         .Saturate(_) => .Saturate(1.0)
         .Grayscale(_) => .Grayscale(0.0)
+        .HueRotate(_) => .HueRotate(0.0)
+        .Sepia(_) => .Sepia(0.0)
+        .Invert(_) => .Invert(0.0)
+        .Opacity(_) => .Opacity(1.0)
+        .Shadow(_) => .Shadow(web.style.Shadow { x: 0.0, y: 0.0, blur: 0.0, spread: 0.0, color: web.style.Rgba {} })
     }
 }
 
@@ -115,6 +130,11 @@ fn no_transform(like: web.style.Transform) -> web.style.Transform {
         .Rotate { .. } => .Rotate { degrees: 0.0 }
         .Skew { .. } => .Skew { x: 0.0, y: 0.0 }
         .Matrix(_) => .Matrix(canvas.Affine {})
+        .Move3 { .. } => .Move3 { x: .Px(0.0), y: .Px(0.0), z: 0.0 }
+        .Scale3 { .. } => .Scale3 { x: 1.0, y: 1.0, z: 1.0 }
+        .Turn { x, y, z, .. } => .Turn { x, y, z, degrees: 0.0 }
+        .Perspective(_) => .Perspective(0.0)
+        .Space(_) => .Matrix(canvas.Affine {})
     }
 }
 
@@ -125,7 +145,7 @@ fn mix_transform(a: web.style.Transform, b: web.style.Transform, k: f64) -> Opti
         (.Rotate { degrees: x }, .Rotate { degrees: y }) => .Some(.Rotate { degrees: blend(x, y, k) })
         (.Skew { x: ax, y: ay }, .Skew { x: bx, y: by }) => .Some(.Skew { x: blend(ax, bx, k), y: blend(ay, by, k) })
         (.Matrix(x), .Matrix(y)) => .Some(.Matrix(mix_matrix(x, y, k)))
-        _ => .None
+        _ => mix_deep(a, b, k)
     }
 }
 
@@ -148,6 +168,7 @@ fn matrix_of(list: [web.style.Transform]) -> Option<canvas.Affine> {
             }
             .Skew { x, y } => canvas.Affine { b: tangent(y), c: tangent(x) }
             .Matrix(own) => own
+            _ => return .None
         }
         m = m.then(step)
     }
@@ -228,36 +249,69 @@ fn mix_transforms(a: [web.style.Transform], b: [web.style.Transform], k: f64) ->
 }
 
 fn mix_stops(a: [web.style.Stop], b: [web.style.Stop], k: f64) -> Vec<web.style.Stop> {
-    [web.style.Stop { at: blend(a[i].at, b[i].at, k), color: mix_color(a[i].color, b[i].color, k) } for i in 0..a.len()]
+    [web.style.Stop { at: blend(a[i].at, b[i].at, k), color: mix_color(a[i].color, b[i].color, k), px: blend(a[i].px, b[i].px, k) } for i in 0..a.len()]
 }
 
-fn mix_fill(a: web.style.Fill, b: web.style.Fill, k: f64) -> Option<web.style.Fill> {
-    if a is .Linear { degrees: x, stops: from } && b is .Linear { degrees: y, stops: to } {
-        if from.len() != to.len() { return .None }
-        return .Some(.Linear { degrees: blend(x, y, k), stops: mix_stops(from, to, k) })
-    }
-    if a is .Radial { x: ax, y: ay, rx: arx, ry: ary, stops: from } && b is .Radial { x: bx, y: by, rx: brx, ry: bry, stops: to } {
-        if from.len() != to.len() { return .None }
-        return .Some(.Radial {
-            x: mix_length(ax, bx, k), y: mix_length(ay, by, k), rx: mix_length(arx, brx, k), ry: mix_length(ary, bry, k)
-            stops: mix_stops(from, to, k)
-        })
-    }
-    if a is .Image { url: x, .. } && b is .Image { url: y, .. } { if x == y { return .Some(a.clone()) } }
+fn mix_extent(a: web.style.Extent, b: web.style.Extent, k: f64) -> Option<web.style.Extent> {
+    if a is .Given { rx: arx, ry: ary } && b is .Given { rx: brx, ry: bry } { return .Some(.Given { rx: mix_length(arx, brx, k), ry: mix_length(ary, bry, k) }) }
+    if a is .Fitted { circle: ca, far: fa, corner: na } && b is .Fitted { circle: cb, far: fb, corner: nb } { if ca == cb && fa == fb && na == nb { return .Some(a) } }
     .None
 }
 
-pub fn images_match(a: [web.style.Fill], b: [web.style.Fill]) -> bool {
-    if a.len() != b.len() { return false }
-    for i in 0..a.len() { if mix_fill(a[i], b[i], 0.0).is_none() { return false } }
+fn mix_fill(a: web.style.Fill, b: web.style.Fill, k: f64) -> Option<web.style.Fill> {
+    if a is .Linear { degrees: x, corner: ca, stops: from, repeats: ra } && b is .Linear { degrees: y, corner: cb, stops: to, repeats: rb } {
+        if from.len() != to.len() || ra != rb { return .None }
+        let same_corner = if ca is .Some(p) && cb is .Some(q) { p.x == q.x && p.y == q.y } else { ca.is_none() && cb.is_none() }
+        if !same_corner { return .None }
+        return .Some(.Linear { degrees: blend(x, y, k), corner: ca, stops: mix_stops(from, to, k), repeats: ra })
+    }
+    if a is .Radial { x: ax, y: ay, extent: ea, stops: from, repeats: ra } && b is .Radial { x: bx, y: by, extent: eb, stops: to, repeats: rb } {
+        if from.len() != to.len() || ra != rb { return .None }
+        let .Some(extent) = mix_extent(ea, eb, k) else { return .None }
+        return .Some(.Radial { x: mix_length(ax, bx, k), y: mix_length(ay, by, k), extent, stops: mix_stops(from, to, k), repeats: ra })
+    }
+    if a is .Conic { degrees: p, x: ax, y: ay, stops: from, repeats: ra } && b is .Conic { degrees: q, x: bx, y: by, stops: to, repeats: rb } {
+        if from.len() != to.len() || ra != rb { return .None }
+        return .Some(.Conic { degrees: blend(p, q, k), x: mix_length(ax, bx, k), y: mix_length(ay, by, k), stops: mix_stops(from, to, k), repeats: ra })
+    }
+    if a is .Image { url: x } && b is .Image { url: y } { if x == y { return .Some(a.clone()) } }
+    .None
+}
+
+pub fn images_match(a: Layers, b: Layers) -> bool {
+    if a.images.len() != b.images.len() { return false }
+    for i in 0..a.images.len() {
+        if a.images[i] is .Some(x) && b.images[i] is .Some(y) { if mix_fill(x, y, 0.0).is_none() { return false } } else if a.images[i].is_some() || b.images[i].is_some() { return false }
+    }
     true
 }
 
-fn mix_images(a: [web.style.Fill], b: [web.style.Fill], k: f64) -> Vec<web.style.Fill> {
-    if !images_match(a, b) { return if k < 0.5 { a.to_vec() } else { b.to_vec() } }
-    let out: Vec<web.style.Fill> = []
-    for i in 0..a.len() { if mix_fill(a[i], b[i], k) is .Some(f) { out.push(f) } }
+fn mix_images(a: Layers, b: Layers, k: f64) -> Vec<Option<web.style.Fill>> {
+    if !images_match(a, b) { return if k < 0.5 { a.images.clone() } else { b.images.clone() } }
+    let out: Vec<Option<web.style.Fill>> = []
+    for i in 0..a.images.len() { out.push(if a.images[i] is .Some(x) && b.images[i] is .Some(y) { mix_fill(x, y, k) } else { Option.None<web.style.Fill> }) }
     out
+}
+
+fn mix_sizing(a: web.style.Sizing, b: web.style.Sizing, k: f64) -> web.style.Sizing {
+    if a is .Exact { w: aw, h: ah } && b is .Exact { w: bw, h: bh } { return .Exact { w: mix_size(aw, bw, k), h: mix_size(ah, bh, k) } }
+    if k < 0.5 { a } else { b }
+}
+
+fn Layers.mix(mut own: Layers, a: Layers, b: Layers, part: str, k: f64) -> bool {
+    match part {
+        "image" => { own.images = mix_images(a, b, k) }
+        "position" => {
+            if a.places.len() != b.places.len() { return false }
+            own.places = mix_transforms(a.places, b.places, k)
+        }
+        "size" => {
+            if a.sizes.len() != b.sizes.len() { return false }
+            own.sizes = [mix_sizing(a.sizes[i], b.sizes[i], k) for i in 0..a.sizes.len()]
+        }
+        _ => return false
+    }
+    true
 }
 
 pub fn Draft.mix(mut d: Draft, a: Draft, b: Draft, name: str, k: f64) {
@@ -291,6 +345,7 @@ fn Draft.mix_box(mut d: Draft, a: Draft, b: Draft, name: str, k: f64) -> bool {
     }
     if corner_of(name) is .Some(i) {
         put_corner(mut d.style.radius, i, mix_size(corner(a.style.radius, i), corner(b.style.radius, i), k))
+        d.style.radius.tall[i] = mix_tall(a.style.radius, b.style.radius, i, k)
         return true
     }
     let x = a.style
@@ -308,6 +363,15 @@ fn Draft.mix_box(mut d: Draft, a: Draft, b: Draft, name: str, k: f64) -> bool {
         "transform-origin" => {
             d.style.origin_x = mix_length(x.origin_x, y.origin_x, k)
             d.style.origin_y = mix_length(x.origin_y, y.origin_y, k)
+            d.style.origin_z = blend(x.origin_z, y.origin_z, k)
+        }
+        "perspective-origin" => {
+            d.style.eye_x = mix_length(x.eye_x, y.eye_x, k)
+            d.style.eye_y = mix_length(x.eye_y, y.eye_y, k)
+        }
+        "object-position" => {
+            d.style.object_x = mix_length(x.object_x, y.object_x, k)
+            d.style.object_y = mix_length(x.object_y, y.object_y, k)
         }
         _ => return false
     }
@@ -327,10 +391,40 @@ fn Draft.mix_number(mut d: Draft, a: Draft, b: Draft, name: str, k: f64) -> bool
         "line-height" => d.mix_leading(a, b, k)
         "flex-grow" => { d.style.grow = std.f64.max(blend(x.grow, y.grow, k), 0.0) }
         "flex-shrink" => { d.style.shrink = std.f64.max(blend(x.shrink, y.shrink, k), 0.0) }
-        "fill" => { d.style.svg_fill = mix_paint(x.svg_fill, y.svg_fill, k) }
-        "stroke" => { d.style.svg_stroke = mix_paint(x.svg_stroke, y.svg_stroke, k) }
+        "fill" => {
+            d.style.svg_fill = mix_paint(x.svg_fill, y.svg_fill, k)
+            d.style.svg_fill_from = if k < 0.5 { x.svg_fill_from.clone() } else { y.svg_fill_from.clone() }
+        }
+        "stroke" => {
+            d.style.svg_stroke = mix_paint(x.svg_stroke, y.svg_stroke, k)
+            d.style.svg_stroke_from = if k < 0.5 { x.svg_stroke_from.clone() } else { y.svg_stroke_from.clone() }
+        }
         "stroke-width" => { d.style.svg_stroke_width = std.f64.max(blend(x.svg_stroke_width, y.svg_stroke_width, k), 0.0) }
         "stroke-dashoffset" => { d.style.svg_dash_offset = blend(x.svg_dash_offset, y.svg_dash_offset, k) }
+        "stroke-miterlimit" => { d.style.svg_miter = std.f64.max(blend(x.svg_miter, y.svg_miter, k), 1.0) }
+        "fill-opacity" => { d.style.svg_fill_alpha = blend(x.svg_fill_alpha, y.svg_fill_alpha, k) }
+        "stroke-opacity" => { d.style.svg_stroke_alpha = blend(x.svg_stroke_alpha, y.svg_stroke_alpha, k) }
+        "stop-opacity" => { d.style.stop_alpha = blend(x.stop_alpha, y.stop_alpha, k) }
+        "stop-color" => { d.style.stop_color = mix_color(x.stop_color, y.stop_color, k) }
+        "outline-width" => { d.style.outline_width = std.f64.max(blend(x.outline_width, y.outline_width, k), 0.0) }
+        "outline-offset" => { d.style.outline_offset = blend(x.outline_offset, y.outline_offset, k) }
+        "outline-color" => {
+            d.style.outline_color = mix_color(if a.outline_colored { x.outline_color } else { x.color }, if b.outline_colored { y.outline_color } else { y.color }, k)
+            d.outline_colored = true
+        }
+        "-webkit-text-stroke-width" => { d.style.ink_width = std.f64.max(blend(x.ink_width, y.ink_width, k), 0.0) }
+        "-webkit-text-stroke-color" | "text-decoration-color" => {
+            let lines = name == "text-decoration-color"
+            let mixed = mix_color((if lines { x.line_color } else { x.ink_color }) ?? x.color, (if lines { y.line_color } else { y.ink_color }) ?? y.color, k)
+            if lines { d.style.line_color = .Some(mixed) } else { d.style.ink_color = .Some(mixed) }
+        }
+        "perspective" => {
+            if x.perspective <= 0.0 || y.perspective <= 0.0 { return false }
+            d.style.perspective = blend(x.perspective, y.perspective, k)
+        }
+        "aspect-ratio" => {
+            if x.ratio is .Some(from) && y.ratio is .Some(to) && x.ratio_or_auto == y.ratio_or_auto { d.style.ratio = .Some(std.f64.exp(blend(std.f64.ln(from), std.f64.ln(to), k))) } else { return false }
+        }
         "z-index" => {
             if x.z_index is .Some(from) && y.z_index is .Some(to) { d.style.z_index = .Some(std.f64.round(blend(from.to_f64(), to.to_f64(), k)).to_i64()) } else { return false }
         }
@@ -351,10 +445,23 @@ fn Draft.mix_list(mut d: Draft, a: Draft, b: Draft, name: str, k: f64) -> bool {
         "filter" => { d.style.filter = mix_filters(x.filter, y.filter, k) }
         "box-shadow" => { d.style.box_shadow = mix_shadows(x.box_shadow, y.box_shadow, k) }
         "text-shadow" => { d.style.text_shadow = mix_shadows(x.text_shadow, y.text_shadow, k) }
-        "background-image" => { d.images = mix_images(a.images, b.images, k) }
-        "background-position" => {
-            if a.places.len() != b.places.len() { return false }
-            d.places = mix_transforms(a.places, b.places, k)
+        "background-image" | "background-position" | "background-size" => return d.ground.mix(a.ground, b.ground, name[11..name.len()], k)
+        "mask-image" | "mask-position" | "mask-size" => {
+            if name == "mask-image" { d.style.svg_mask = if k < 0.5 { x.svg_mask.clone() } else { y.svg_mask.clone() } }
+            return d.veil.mix(a.veil, b.veil, name[5..name.len()], k)
+        }
+        "backdrop-filter" => { d.style.backdrop = mix_filters(x.backdrop, y.backdrop, k) }
+        "clip-path" => { d.style.cut = mix_cuts(x.cut, y.cut, k) }
+        "grid-template-columns" | "grid-template-rows" => {
+            let columns = name == "grid-template-columns"
+            let .Some(found) = mix_tracks(if columns { x.grid.columns } else { x.grid.rows }, if columns { y.grid.columns } else { y.grid.rows }, k) else { return false }
+            if columns { d.style.grid.columns = move found } else { d.style.grid.rows = move found }
+        }
+        "cx" | "cy" | "r" | "rx" | "ry" | "x" | "y" => {
+            let from = shape_size(x, name)
+            let to = shape_size(y, name)
+            if from is .Auto || to is .Auto { return false }
+            d.put_shape(name, mix_length(from, to, k))
         }
         "stroke-dasharray" => {
             if x.svg_dashes.len() != y.svg_dashes.len() { return false }
@@ -365,21 +472,46 @@ fn Draft.mix_list(mut d: Draft, a: Draft, b: Draft, name: str, k: f64) -> bool {
     true
 }
 
+fn shape_size(s: web.style.Style, name: str) -> web.style.Length {
+    for pair in s.svg_shape { if pair.0 == name { return pair.1 } }
+    .Auto
+}
+
+fn Draft.put_shape(mut d: Draft, name: str, v: web.style.Length) {
+    let kept = [pair.clone() for pair in d.style.svg_shape if pair.0 != name]
+    if !(v is .Auto) { kept.push((name.clone(), v)) }
+    d.style.svg_shape = move kept
+}
+
 fn Draft.copy_choice(mut d: Draft, from: Draft, name: str) {
     if side_of(name, "border-", "-style") is .Some(i) {
-        d.border_solid[i] = from.border_solid[i]
+        d.border_lines[i] = from.border_lines[i]
+        return
+    }
+    if name.starts_with("background-") && name != "background-clip" {
+        d.ground.take_part(from.ground, name[11..name.len()])
         return
     }
     let s = from.style
     match name {
-        "display" => { d.style.display = s.display }
-        "position" => { d.style.position = s.position }
+        "display" => {
+            d.style.display = s.display
+            d.style.flows_inline = s.flows_inline
+        }
+        "position" => {
+            d.style.position = s.position
+            d.style.fixed = s.fixed
+        }
         "z-index" => { d.style.z_index = s.z_index }
         "isolation" => { d.style.isolate = s.isolate }
         "box-sizing" => { d.style.border_box = s.border_box }
-        "overflow" => { d.style.clip = s.clip }
+        "overflow-x" => { d.hides[0] = from.hides[0] }
+        "overflow-y" => { d.hides[1] = from.hides[1] }
         "flex-direction" => { d.style.direction = s.direction }
-        "flex-wrap" => { d.style.wrap = s.wrap }
+        "flex-wrap" => {
+            d.style.wrap = s.wrap
+            d.style.wrap_back = s.wrap_back
+        }
         "justify-content" => { d.style.justify = s.justify }
         "align-items" => { d.style.align_items = s.align_items }
         "align-content" => { d.style.align_content = s.align_content }
@@ -392,17 +524,68 @@ fn Draft.copy_choice(mut d: Draft, from: Draft, name: str) {
         "text-align" => { d.style.text_align = s.text_align }
         "white-space" => { d.style.white_space = s.white_space }
         "text-transform" => { d.style.text_case = s.text_case }
-        "text-decoration" => { d.style.underline = s.underline }
+        "text-decoration-line" => {
+            d.style.underline = s.underline
+            d.style.strike = s.strike
+            d.style.overline = s.overline
+        }
+        "text-decoration-color" => { d.style.line_color = s.line_color }
+        "text-decoration-thickness" => { d.style.line_size = s.line_size }
+        "text-underline-offset" => { d.style.line_offset = s.line_offset }
         "list-style" => { d.list_markers = from.list_markers }
-        "background-size" => { d.fits = from.fits.clone() }
-        "background-position" => { d.places = from.places.clone() }
-        "background-repeat" => { d.repeats = from.repeats.clone() }
-        "background-clip" => { d.style.clip_background_to_text = s.clip_background_to_text }
+        "background-clip" => {
+            d.style.clip_background_to_text = s.clip_background_to_text
+            d.ground.take_part(from.ground, "clip")
+        }
+        "mask-composite" => { d.style.mask_joins = s.mask_joins.clone() }
+        "mask-mode" => { d.style.mask_light = s.mask_light }
+        "mask-image" | "mask-size" | "mask-position" | "mask-repeat" | "mask-origin" | "mask-clip" => {
+            if name == "mask-image" { d.style.svg_mask = s.svg_mask.clone() }
+            d.veil.take_part(from.veil, name[5..name.len()])
+        }
+        "aspect-ratio" => {
+            d.style.ratio = s.ratio
+            d.style.ratio_or_auto = s.ratio_or_auto
+        }
+        "perspective" => { d.style.perspective = s.perspective }
+        "transform-style" => { d.style.keeps_depth = s.keeps_depth }
+        "backface-visibility" => { d.style.hides_back = s.hides_back }
+        "container-type" => { d.style.containment = s.containment }
+        "outline-style" => { d.style.outline_line = s.outline_line }
+        "text-overflow" => { d.style.ellipsis = s.ellipsis }
+        "line-clamp" => { d.style.most_lines = s.most_lines }
+        "vertical-align" => { d.style.lift = s.lift }
+        "overflow-wrap" | "word-break" => { d.style.wrapping = s.wrapping }
+        "tab-size" => { d.style.tab = s.tab }
+        "text-wrap" | "text-wrap-style" => { d.style.balanced = s.balanced }
+        "font-variant-ligatures" => { d.style.split_letters = s.split_letters }
+        "font-variant-numeric" | "font-feature-settings" => { d.style.even_digits = s.even_digits }
+        "grid-template-columns" => { d.style.grid.columns = s.grid.columns.clone() }
+        "grid-template-rows" => { d.style.grid.rows = s.grid.rows.clone() }
+        "grid-template-areas" => { d.style.grid.areas = s.grid.areas.clone() }
+        "grid-auto-columns" => { d.style.grid.auto_columns = s.grid.auto_columns.clone() }
+        "grid-auto-rows" => { d.style.grid.auto_rows = s.grid.auto_rows.clone() }
+        "grid-auto-flow" => {
+            d.style.grid.by_column = s.grid.by_column
+            d.style.grid.dense = s.grid.dense
+        }
+        "grid-row-start" => { d.style.spot.row_start = s.spot.row_start.clone() }
+        "grid-row-end" => { d.style.spot.row_end = s.spot.row_end.clone() }
+        "grid-column-start" => { d.style.spot.column_start = s.spot.column_start.clone() }
+        "grid-column-end" => { d.style.spot.column_end = s.spot.column_end.clone() }
         "mix-blend-mode" => { d.style.blend = s.blend }
         "object-fit" => { d.style.object_fit = s.object_fit }
         "stroke-dasharray" => { d.style.svg_dashes = s.svg_dashes.clone() }
         "fill-rule" => { d.style.svg_even_odd = s.svg_even_odd }
-        "stroke-linecap" => { d.style.svg_round_cap = s.svg_round_cap }
+        "stroke-linecap" => { d.style.svg_cap = s.svg_cap }
+        "stroke-linejoin" => { d.style.svg_join = s.svg_join }
+        "clip-rule" => { d.style.svg_cut_even_odd = s.svg_cut_even_odd }
+        "paint-order" => { d.style.svg_stroke_first = s.svg_stroke_first }
+        "transform-box" => { d.style.svg_own_box = s.svg_own_box }
+        "vector-effect" => { d.style.svg_steady = s.svg_steady }
+        "text-anchor" => { d.style.svg_anchor = s.svg_anchor }
+        "dominant-baseline" => { d.style.svg_line = s.svg_line }
+        "cx" | "cy" | "r" | "rx" | "ry" | "x" | "y" => d.put_shape(name, shape_size(s, name))
         _ => {}
     }
 }

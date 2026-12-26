@@ -47,7 +47,7 @@ test "selectors find their elements and rank by specificity" {
     assert hits == ["2"]
     let cases = [
         ("div.x.y p", 2u64), (".x > p + p", 1), ("p ~ span", 1), ("p:first-child", 1), ("p:last-child", 1), ("p[data-k]", 1)
-        ("p[data-k=\"one\"]", 1), ("p:not([data-k])", 2), (":root p", 3), ("body > p", 1), ("*", 7), (".x p:not(:first-child)", 1), ("div:has(p)", 99)
+        ("p[data-k=\"one\"]", 1), ("p:not([data-k])", 2), (":root p", 3), ("body > p", 1), ("*", 7), (".x p:not(:first-child)", 1), ("div:has(p)", 1), ("div:has(> b)", 0), ("p:has(+ span)", 1), ("p:hover", 0), ("p:not(:hover)", 3), ("p:first-of-type", 2), ("span:empty", 0), ("div:foo", 99)
     ]
     for case in cases {
         let count: u64 = 0
@@ -60,10 +60,10 @@ test "selectors find their elements and rank by specificity" {
 }
 
 test "a sheet reports what it cannot do, with lines" {
-    let sheet = Sheet.parse("/* note\n */\n.a { colr: red;\n  color: red; width: 10quux }\n@media print { p { color: red } }\ndiv:hover { color: red }\n.b { cursor: pointer; mask: url(x) }\n.c { p { color: red } }", "s.css", 10)
-    assert codes(sheet) == ["unsupported-property", "unsupported-value", "unsupported-at-rule", "unsupported-selector", "no-effect", "unsupported-value", "unsupported-nesting"]
-    assert [f.line for f in sheet.findings] == [12, 13, 14, 15, 16, 16, 17]
-    assert sheet.rules.len() == 3
+    let sheet = Sheet.parse("/* note\n */\n.a { colr: red;\n  color: red; width: 10quux }\n@container (width > 9px) { p { color: red } }\ndiv:nope { color: red }\n.b { cursor: pointer; mask: 4furlongs }\n.c { p { color: red } }", "s.css", 10)
+    assert codes(sheet) == ["unsupported-property", "unsupported-value", "unsupported-at-rule", "unsupported-selector", "no-effect", "unsupported-value"]
+    assert [f.line for f in sheet.findings] == [12, 13, 14, 15, 16, 16]
+    assert sheet.rules.len() == 4
 }
 
 test "data urls and quoted braces survive" {
@@ -72,7 +72,8 @@ test "data urls and quoted braces survive" {
     assert sheet.rules.len() == 2
     let d = Draft.new()
     assert d.set(sheet.rules[0].decls[0].name, sheet.rules[0].decls[0].value, Units {}) == .Applied
-    assert d.finish().background[0] is .Image { url, fit, repeat, .. } && url == "data:image/png;base64,AA==" && fit == .Cover && !repeat
+    assert d.finish().background[0].fill is .Image { url } && url == "data:image/png;base64,AA=="
+    assert d.finish().background[0].tile.size is .Cover && d.finish().background[0].tile.across == .Once
 }
 
 test "shorthands fill the style" {
@@ -92,7 +93,7 @@ test "shorthands fill the style" {
     assert s.border_colors.top.g == 0.0 && s.border_colors.left.g == 1.0
     assert s.grow == 2.0 && s.basis is .Percent(_)
     assert s.background.len() == 2
-    assert s.background[0] is .Linear { degrees, stops } && degrees == 90.0 && stops[1].at == 0.5 && stops[2].at == 1.0
+    assert s.background[0].fill is .Linear { degrees, stops, .. } && degrees == 90.0 && stops[1].at == 0.5 && stops[2].at == 1.0
     assert s.font_size == 40.0 && s.line_height == .Some(60.0) && s.italic && s.font_weight == 700
     assert s.font_family == ["Inter", "sans-serif"]
     assert s.box_shadow.len() == 2 && s.box_shadow[1].inset

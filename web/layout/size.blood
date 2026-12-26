@@ -12,7 +12,7 @@ fn Limits.fit(l: Limits, v: f64) -> f64 { more(l.low, less(l.high, v)) }
 
 fn px(length: web.style.Length, base: Option<f64>) -> Option<f64> {
     match length {
-        .Auto => .None
+        .Auto | .Content(_) => .None
         .Px(v) => .Some(v)
         .Percent(p) => if base is .Some(b) { .Some(b * p / 100.0) } else { .None }
         .Calc { px: v, percent } => if percent == 0.0 { .Some(v) } else if base is .Some(b) { .Some(v + b * percent / 100.0) } else { .None }
@@ -25,6 +25,14 @@ fn is_relative(length: web.style.Length) -> bool {
         .Calc { percent, .. } => percent != 0.0
         _ => false
     }
+}
+
+fn Widths.by(own: Widths, length: web.style.Length, room: f64) -> Option<f64> {
+    if length is .Content(fit) { .Some(match fit {
+        .Min => own.min
+        .Max => own.max
+        .Room => more(own.min, less(own.max, room))
+    }) } else { .None }
 }
 
 fn is_auto(length: web.style.Length) -> bool { length is .Auto }
@@ -54,13 +62,18 @@ fn Scene.is_picture(scene: Scene, node: u64) -> bool {
 fn Scene.is_text(scene: Scene, node: u64) -> bool { scene.page.document.nodes[node].kind is .Text { .. } }
 
 fn Scene.holds_absolute(scene: Scene, node: u64) -> bool {
-    let s = scene.styles[node]
-    s.position != .Static || !s.transform.is_empty() || !s.filter.is_empty()
+    holds_absolute(scene.style(node))
 }
+
+pub fn holds_fixed(s: web.style.Style) -> bool {
+    !s.transform.is_empty() || !s.filter.is_empty() || !s.backdrop.is_empty() || s.perspective > 0.0 || s.keeps_depth
+}
+
+pub fn holds_absolute(s: web.style.Style) -> bool { s.position != .Static || holds_fixed(s) }
 
 fn Scene.is_blank_text(scene: Scene, node: u64) -> bool {
     if scene.page.document.nodes[node].kind is .Text { value } {
-        if scene.styles[node].white_space is .Pre | .PreWrap { return value.is_empty() }
+        if scene.style(node).white_space is .Pre | .PreWrap { return value.is_empty() }
         for b in std.bytes.of_str(value) { if !(b == 32 || (b >= 9 && b <= 13)) { return false } }
         return true
     }
@@ -68,6 +81,14 @@ fn Scene.is_blank_text(scene: Scene, node: u64) -> bool {
 }
 
 fn Work.natural(mut w: Work, scene: Scene, node: u64) -> web.box.Natural {
+    let s = scene.style(node)
+    let found = w.own_natural(scene, node)
+    let .Some(ratio) = s.ratio else { return found }
+    if s.ratio_or_auto && found.width > 0.0 && found.height > 0.0 { return found }
+    web.box.Natural { width: found.width, height: found.width / ratio }
+}
+
+fn Work.own_natural(mut w: Work, scene: Scene, node: u64) -> web.box.Natural {
     if scene.page.document.tag(node) == "canvas" { return web.box.canvas_size(scene.page.document, node) }
     if scene.naturals.get_view(node) is .Some(found) { return web.box.Natural { width: found.width, height: found.height } }
     let tag = scene.page.document.tag(node)
@@ -80,6 +101,16 @@ fn Work.natural(mut w: Work, scene: Scene, node: u64) -> web.box.Natural {
 
 @derive(Copy)
 struct Known { width: Option<f64>, height: Option<f64>, wide: Limits, tall: Limits }
+
+fn from_height(s: web.style.Style, height: f64, ew: f64, eh: f64) -> Option<f64> {
+    let .Some(ratio) = s.ratio else { return .None }
+    .Some(if s.border_box && !s.ratio_or_auto { height * ratio } else { more(height - eh, 0.0) * ratio + ew })
+}
+
+fn from_width(s: web.style.Style, width: f64, ew: f64, eh: f64) -> Option<f64> {
+    let .Some(ratio) = s.ratio else { return .None }
+    .Some(if s.border_box && !s.ratio_or_auto { width / ratio } else { more(width - ew, 0.0) / ratio + eh })
+}
 
 fn content_limits(l: Limits, edges: f64) -> Limits { Limits { low: more(l.low - edges, 0.0), high: more(l.high - edges, 0.0) } }
 
@@ -105,8 +136,9 @@ fn picture_size(n: web.box.Natural, k: Known) -> (f64, f64) {
     }
 }
 
+@inline(never)
 fn Work.picture_box(mut w: Work, scene: Scene, node: u64, sp: Space) -> (f64, f64) {
-    let s = scene.styles[node]
+    let s = scene.style(node)
     let border = sides(s.border, sp.cb_w)
     let padding = sides(s.padding, sp.cb_w)
     let ew = across(border) + across(padding)
@@ -133,7 +165,7 @@ fn Work.widths(mut w: Work, scene: Scene, node: u64) -> Widths needs { text.Shap
 
 fn Work.find_widths(mut w: Work, scene: Scene, node: u64) -> Widths needs { text.Shaper } {
     if scene.is_text(node) { return w.run_widths(scene, [node]) }
-    let s = scene.styles[node]
+    let s = scene.style(node)
     let edges = across(sides(s.border, 0.0)) + across(sides(s.padding, 0.0))
     let bounds = limits(s, s.min_width, s.max_width, .None, edges)
     if scene.is_picture(node) {
@@ -146,12 +178,25 @@ fn Work.find_widths(mut w: Work, scene: Scene, node: u64) -> Widths needs { text
         let width = bounds.fit(outer(s, v, edges))
         return Widths { min: width, max: width }
     }
+    if s.ratio.is_some() && px(s.height, .None) is .Some(v) {
+        let eh = along(sides(s.border, 0.0)) + along(sides(s.padding, 0.0))
+        let width = bounds.fit(from_height(s, limits(s, s.min_height, s.max_height, .None, eh).fit(outer(s, v, eh)), edges, eh) ?? 0.0)
+        return Widths { min: width, max: width }
+    }
     let inner = w.content_widths(scene, node)
+    if s.width is .Content(fit) {
+        match fit {
+            .Min => { inner.max = inner.min }
+            .Max => { inner.min = inner.max }
+            .Room => {}
+        }
+    }
     Widths { min: bounds.fit(inner.min + edges), max: bounds.fit(inner.max + edges) }
 }
 
+@inline(never)
 fn Work.free_picture(mut w: Work, scene: Scene, node: u64, sp: Space, edges: f64) -> f64 {
-    let s = scene.styles[node]
+    let s = scene.style(node)
     let eh = along(sides(s.border, 0.0)) + along(sides(s.padding, 0.0))
     let known = Known {
         width: if px(s.width, .None) is .Some(v) { .Some(outer(s, v, edges) - edges) } else { .None }
@@ -164,11 +209,13 @@ fn Work.free_picture(mut w: Work, scene: Scene, node: u64, sp: Space, edges: f64
 }
 
 fn Work.content_widths(mut w: Work, scene: Scene, node: u64) -> Widths needs { text.Shaper } {
-    let s = scene.styles[node]
+    let s = scene.style(node)
     let children = scene.page.document.nodes[node].children
     let out = Widths { min: 0.0, max: 0.0 }
-    if s.display == .Flex || s.display == .Grid {
-        let sums = s.display == .Flex && (s.direction is .Row | .RowReverse)
+    if s.containment != .None { return out }
+    if s.display == .Grid { return w.grid_widths(scene, node) }
+    if s.display == .Flex {
+        let sums = s.direction is .Row | .RowReverse
         let count: u64 = 0
         let total = Widths { min: 0.0, max: 0.0 }
         for child in children {
@@ -193,7 +240,7 @@ fn Work.content_widths(mut w: Work, scene: Scene, node: u64) -> Widths needs { t
                 out = wider(out, w.run_widths(scene, run))
                 run.clear()
                 let one = w.widths(scene, child)
-                let margin = across(sides(scene.styles[child].margin, 0.0))
+                let margin = across(sides(scene.style(child).margin, 0.0))
                 out = wider(out, Widths { min: one.min + margin, max: one.max + margin })
             }
         }
@@ -206,7 +253,7 @@ fn wider(a: Widths, b: Widths) -> Widths { Widths { min: more(a.min, b.min), max
 fn Work.item_widths(mut w: Work, scene: Scene, child: u64, along_row: bool) -> Widths needs { text.Shaper } {
     let one = w.widths(scene, child)
     if scene.is_text(child) { return one }
-    let s = scene.styles[child]
+    let s = scene.style(child)
     let edges = across(sides(s.border, 0.0)) + across(sides(s.padding, 0.0))
     if along_row && px(s.basis, .None) is .Some(v) {
         let base = limits(s, s.min_width, s.max_width, .None, edges).fit(outer(s, v, edges))

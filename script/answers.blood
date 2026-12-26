@@ -2,7 +2,8 @@ namespace script
 
 fn Scripted.outline(s: Scripted, node: u64) -> Outline fails { media.Failure } {
     let d = s.page.source
-    let steps = web.compose.shape_steps(d, node, web.compose.shape_frame(d, node)) catch {
+    let style = if node < s.page.styles.len() { s.page.styles[node].clone() } else { web.style.Style {} }
+    let steps = web.compose.shape_steps(d, node, style, web.compose.shape_frame(d, node)) catch {
         web.svg_path.PathError.Syntax { at } => fail refuse("the path data has a mistake at character $at")
     }
     outline_of(steps)
@@ -51,7 +52,7 @@ fn Scripted.query(s: Scripted, scope: str, text: str) -> str fails { media.Failu
     std.text.join(found, ",")
 }
 
-fn Scripted.live_styles(mut s: Scripted) {
+fn Scripted.live_styles(mut s: Scripted) needs { text.Shaper } {
     s.settle_styles()
     if s.now.styles.is_none() { s.now.styles = .Some(s.page.motion_at(s.now.time)) }
 }
@@ -71,6 +72,7 @@ fn place_of(tree: web.box.Tree, node: u64) -> Option<u64> {
 fn Scripted.computed(mut s: Scripted, node: u64, name: str) -> str needs { text.Shaper } {
     if name.starts_with("--") { return s.page.vars[node].lookup(name) ?? "" }
     let draft = s.page.drafts[node]
+    if name.starts_with("-webkit-") && web.css.plain_name(name) != name { return s.computed(node, web.css.plain_name(name)) }
     match name {
         "translate" => return if draft.moved.is_empty() { "none" } else { moved_text(draft.moved[0]) }
         "rotate" => return if draft.turned.is_empty() { "none" } else if draft.turned[0] is .Rotate { degrees } { "${short(degrees)}deg" } else { "none" }

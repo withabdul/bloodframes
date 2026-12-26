@@ -1,0 +1,609 @@
+namespace web.layout
+
+const MOST_SPAN: i64 = 1000
+
+struct Axis { sizes: Vec<web.style.TrackSize>, names: Map<str, Vec<i64>>, explicit: i64, before: i64, emptied: Vec<bool>, stretched: (u64, u64) }
+
+@derive(Copy)
+struct Spot { x: i64, y: i64, w: i64, h: i64 }
+
+@derive(Copy)
+struct Lane { start: Option<i64>, span: i64 }
+
+@derive(Copy)
+struct Load { from: u64, to: u64, floor: f64, min: f64, max: f64 }
+
+struct Tracks { base: Vec<f64>, gaps: Vec<f64> }
+
+const AUTO_TRACK: web.style.TrackSize = web.style.TrackSize { low: .Auto, high: .Auto }
+
+fn fixed_size(track: web.style.Track, room: Option<f64>) -> Option<f64> { if track is .Length(v) { px(v, room) } else { .None } }
+
+fn is_intrinsic(track: web.style.Track, room: Option<f64>) -> bool { !(track is .Share(_)) && fixed_size(track, room).is_none() }
+
+fn add_name(mut names: Map<str, Vec<i64>>, name: str, at: i64) {
+    let known = names.lookup(name) ?? []
+    if !known.contains(at) { known.push(at) }
+    known.sort_by_key { v => v }
+    names.insert(name.clone(), move known)
+}
+
+fn fill_count(parts: [web.style.TrackPart], others: [web.style.TrackPart], room: Option<f64>, gap: f64) -> u64 {
+    let .Some(space) = room else { return 1 }
+    let one = 0.0
+    for part in parts { if part is .Size(size) { one += more(fixed_size(size.high, room) ?? fixed_size(size.low, room) ?? 0.0, 1.0) + gap } }
+    let used = -gap
+    for part in others { if part is .Size(size) { used += (fixed_size(size.high, room) ?? fixed_size(size.low, room) ?? 0.0) + gap } }
+    if one <= 0.0 { return 1 }
+    std.f64.clamp(std.f64.floor((space - used + 0.001) / one), 1.0, MOST_SPAN.to_f64()).to_u64()
+}
+
+fn axis_of(parts: [web.style.TrackPart], areas: [Vec<str>], columns: bool, room: Option<f64>, gap: f64, autos: [web.style.TrackSize]) -> Axis {
+    let axis = Axis { sizes: [], names: Map.new<str, Vec<i64>>(), explicit: 0, before: 0, emptied: [], stretched: (0, 0) }
+    for part in parts {
+        match part {
+            .Size(size) => axis.sizes.push(size)
+            .Name(name) => add_name(mut axis.names, name, axis.sizes.len().to_i64())
+            .Fill { stretch, parts: inner } => {
+                let from = axis.sizes.len()
+                for _ in 0..fill_count(inner, parts, room, gap) {
+                    for piece in inner {
+                        match piece {
+                            .Size(size) => axis.sizes.push(size)
+                            .Name(name) => add_name(mut axis.names, name, axis.sizes.len().to_i64())
+                            _ => {}
+                        }
+                    }
+                }
+                if stretch { axis.stretched = (from, axis.sizes.len()) }
+            }
+        }
+    }
+    for y in 0..areas.len() {
+        for x in 0..areas[y].len() {
+            let name = areas[y][x].clone()
+            if name.starts_with(".") { continue }
+            let at = if columns { x } else { y }
+            let starts = if columns { x == 0 || areas[y][x - 1] != name } else { y == 0 || areas[y - 1][x] != name }
+            let ends = if columns { x + 1 == areas[y].len() || areas[y][x + 1] != name } else { y + 1 == areas.len() || areas[y + 1][x] != name }
+            if starts { add_name(mut axis.names, "$name-start", at.to_i64()) }
+            if ends { add_name(mut axis.names, "$name-end", at.to_i64() + 1) }
+        }
+    }
+    let wanted = if areas.is_empty() { 0 } else if columns { areas[0].len() } else { areas.len() }
+    let extra: u64 = 0
+    while axis.sizes.len() < wanted {
+        axis.sizes.push(if autos.is_empty() { AUTO_TRACK } else { autos[extra % autos.len()] })
+        extra += 1
+    }
+    axis.explicit = axis.sizes.len().to_i64()
+    axis
+}
+
+fn Axis.named(axis: Axis, name: str, at: i64) -> i64 {
+    let known = axis.names.lookup(name) ?? []
+    let count = known.len().to_i64()
+    if at > 0 { return if at <= count { known[(at - 1).to_u64()] } else { axis.explicit + at - count } }
+    if -at <= count { known[(count + at).to_u64()] } else { count + at }
+}
+
+fn Axis.line(axis: Axis, line: web.style.GridLine, side: str) -> Option<i64> {
+    match line {
+        .At(v) => .Some(if v > 0 { v - 1 } else { axis.explicit + 1 + v })
+        .Named { name, at } => {
+            if at == 0 {
+                if axis.names.lookup("$name-$side") is .Some(own) { return .Some(own[0]) }
+                return .Some(axis.named(name, 1))
+            }
+            .Some(axis.named(name, at))
+        }
+        _ => .None
+    }
+}
+
+fn Axis.span(axis: Axis, line: web.style.GridLine, from: Option<i64>, forward: bool) -> i64 {
+    match line {
+        .Span(n) => std.num.min(n.to_i64(), MOST_SPAN)
+        .SpanNamed { name, count } => {
+            let .Some(start) = from else { return 1 }
+            let known = axis.names.lookup(name) ?? []
+            let left = count.to_i64()
+            for i in 0..known.len() {
+                let at = if forward { known[i] } else { known[known.len() - 1 - i] }
+                if (forward && at <= start) || (!forward && at >= start) { continue }
+                left -= 1
+                if left == 0 { return if forward { at - start } else { start - at } }
+            }
+            std.num.min(if forward { std.num.max(axis.explicit - start, 0) + left } else { std.num.max(start, 0) + left }, MOST_SPAN)
+        }
+        _ => 1
+    }
+}
+
+fn Axis.lane(axis: Axis, start: web.style.GridLine, end: web.style.GridLine) -> Lane {
+    let a = axis.line(start, "start")
+    let b = axis.line(end, "end")
+    if a is .Some(x) && b is .Some(y) {
+        if x == y { return Lane { start: .Some(x), span: 1 } }
+        return Lane { start: .Some(std.num.min(x, y)), span: std.num.min(std.num.max(x, y) - std.num.min(x, y), MOST_SPAN) }
+    }
+    if a is .Some(x) { return Lane { start: .Some(x), span: axis.span(end, a, true) } }
+    if b is .Some(y) {
+        let span = axis.span(start, b, false)
+        return Lane { start: .Some(y - span), span }
+    }
+    let span = if start is .Span(_) { axis.span(start, .None, true) } else { axis.span(end, .None, true) }
+    Lane { start: .None, span }
+}
+
+fn meets(taken: [Spot], spot: Spot) -> bool {
+    for t in taken { if spot.x < t.x + t.w && t.x < spot.x + spot.w && spot.y < t.y + t.h && t.y < spot.y + spot.h { return true } }
+    false
+}
+
+fn settle_spots(lanes: [(Lane, Lane)], columns: i64, dense: bool) -> (Vec<Spot>, i64) {
+    let taken: Vec<Spot> = []
+    let out = Vec.filled<Spot>(lanes.len(), Spot { x: 0, y: 0, w: 1, h: 1 })
+    let wide = std.num.max(columns, 1)
+    let low: i64 = 0
+    for pair in lanes {
+        let (across, down) = pair
+        if across.start is .Some(x) {
+            low = std.num.min(low, x)
+            wide = std.num.max(wide, x + across.span)
+        } else { wide = std.num.max(wide, across.span) }
+    }
+    for i in 0..lanes.len() {
+        let (across, down) = lanes[i]
+        if across.start is .Some(x) && down.start is .Some(y) {
+            out[i] = Spot { x, y, w: across.span, h: down.span }
+            taken.push(out[i])
+        }
+    }
+    for i in 0..lanes.len() {
+        let (across, down) = lanes[i]
+        if across.start.is_some() || down.start.is_none() { continue }
+        let spot = Spot { x: low, y: down.start ?? 0, w: across.span, h: down.span }
+        while meets(taken, spot) { spot.x += 1 }
+        wide = std.num.max(wide, spot.x + spot.w)
+        out[i] = spot
+        taken.push(spot)
+    }
+    let top: i64 = 0
+    for pair in lanes { if pair.1.start is .Some(y) { top = std.num.min(top, y) } }
+    let x = low
+    let y = top
+    for i in 0..lanes.len() {
+        let (across, down) = lanes[i]
+        if down.start.is_some() { continue }
+        if dense {
+            x = low
+            y = top
+        }
+        let spot = Spot { x, y, w: across.span, h: down.span }
+        if across.start is .Some(own) {
+            if own < x && !dense { spot.y += 1 }
+            spot.x = own
+            while meets(taken, spot) { spot.y += 1 }
+        } else {
+            while spot.x + spot.w > wide || meets(taken, spot) {
+                spot.x += 1
+                if spot.x + spot.w > wide {
+                    spot.x = low
+                    spot.y += 1
+                }
+            }
+        }
+        x = spot.x
+        y = spot.y
+        out[i] = spot
+        taken.push(spot)
+    }
+    (out, low)
+}
+
+fn Axis.grow(mut axis: Axis, low: i64, high: i64, autos: [web.style.TrackSize]) {
+    let count = autos.len().to_i64()
+    let front: Vec<web.style.TrackSize> = []
+    for i in 0..(if low < 0 { -low } else { 0 }) {
+        let at = low + i
+        front.push(if count == 0 { AUTO_TRACK } else { autos[((at % count + count) % count).to_u64()] })
+    }
+    axis.before = front.len().to_i64()
+    front.append_copy(axis.sizes)
+    axis.sizes = move front
+    let extra: i64 = 0
+    while axis.sizes.len().to_i64() < high + axis.before {
+        axis.sizes.push(if count == 0 { AUTO_TRACK } else { autos[(extra % count).to_u64()] })
+        extra += 1
+    }
+    axis.emptied = Vec.filled<bool>(axis.sizes.len(), false)
+}
+
+fn Axis.drop_empty(mut axis: Axis, ranges: [(u64, u64)]) {
+    let shift = axis.before.to_u64()
+    for i in axis.stretched.0 + shift..axis.stretched.1 + shift {
+        let used = false
+        for r in ranges { if i >= r.0 && i < r.1 { used = true } }
+        axis.emptied[i] = !used
+    }
+}
+
+fn hand_out(mut sizes: [f64], limits: [f64], chosen: [u64], amount: f64, past_limits: bool) {
+    let left = amount
+    for _ in 0..chosen.len() + 1 {
+        let open = [i for i in chosen if sizes[i] < limits[i]]
+        if open.is_empty() || left <= 0.0001 { break }
+        let each = left / open.len().to_f64()
+        for i in open { each = less(each, limits[i] - sizes[i]) }
+        for i in open { sizes[i] += each }
+        left -= each * open.len().to_f64()
+    }
+    if past_limits && left > 0.0001 && !chosen.is_empty() { for i in chosen { sizes[i] += left / chosen.len().to_f64() } }
+}
+
+fn range_sum(v: [f64], gaps: [f64], from: u64, to: u64) -> f64 {
+    let sum = 0.0
+    for i in from..to { sum += v[i] + (if i > from { gaps[i] } else { 0.0 }) }
+    sum
+}
+
+fn share(track: web.style.TrackSize) -> f64 { if track.high is .Share(v) { v } else { 0.0 } }
+
+fn flex_unit(sizes: [web.style.TrackSize], base: [f64], gaps: [f64], from: u64, to: u64, room: f64) -> f64 {
+    let fixed = Vec.filled<bool>(sizes.len(), false)
+    for _ in from..to + 1 {
+        let left = room
+        let sum = 0.0
+        for i in from..to {
+            if i > from { left -= gaps[i] }
+            if share(sizes[i]) > 0.0 && !fixed[i] { sum += share(sizes[i]) } else { left -= base[i] }
+        }
+        if sum <= 0.0 { return 0.0 }
+        let unit = more(left, 0.0) / more(sum, 1.0)
+        let again = false
+        for i in from..to {
+            if share(sizes[i]) > 0.0 && !fixed[i] && unit * share(sizes[i]) < base[i] - 0.0001 {
+                fixed[i] = true
+                again = true
+            }
+        }
+        if !again { return unit }
+    }
+    0.0
+}
+
+@inline(never)
+fn Axis.solve(axis: Axis, loads: [Load], room: Option<f64>, gap: f64, stretches: bool, floor: f64) -> Tracks {
+    let n = axis.sizes.len()
+    let base = Vec.filled<f64>(n, 0.0)
+    let limit = Vec.filled<f64>(n, std.f64.INFINITY)
+    let gaps = Vec.filled<f64>(n, 0.0)
+    let sizes = axis.sizes.clone()
+    let seen = false
+    for i in 0..n {
+        if axis.emptied[i] {
+            sizes[i] = web.style.TrackSize { low: .Length(.Px(0.0)), high: .Length(.Px(0.0)) }
+        } else {
+            if seen { gaps[i] = gap }
+            seen = true
+        }
+        if fixed_size(sizes[i].low, room) is .Some(v) { base[i] = more(v, 0.0) }
+        limit[i] = if sizes[i].high is .Share(_) { base[i] } else if fixed_size(sizes[i].high, room) is .Some(v) { more(v, base[i]) } else { std.f64.INFINITY }
+    }
+    let order = loads.to_vec()
+    order.sort_by_key { l => l.to - l.from }
+    for load in order {
+        let flexes = [i for i in load.from..load.to if share(sizes[i]) > 0.0]
+        if !flexes.is_empty() { continue }
+        let bounded = true
+        for i in load.from..load.to { if is_intrinsic(sizes[i].high, room) { bounded = false } }
+        let least = if bounded { less(load.floor, range_sum(limit, gaps, load.from, load.to)) } else { load.floor }
+        let lows = [i for i in load.from..load.to if is_intrinsic(sizes[i].low, room)]
+        let lows_gap = least - range_sum(base, gaps, load.from, load.to)
+        hand_out(mut base, limit, lows, lows_gap, true)
+        let mins = [i for i in lows if sizes[i].low is .MinContent | .MaxContent]
+        let mins_gap = load.min - range_sum(base, gaps, load.from, load.to)
+        hand_out(mut base, limit, mins, mins_gap, true)
+        let maxes = [i for i in lows if sizes[i].low is .MaxContent]
+        let maxes_gap = load.max - range_sum(base, gaps, load.from, load.to)
+        hand_out(mut base, limit, maxes, maxes_gap, true)
+        for i in load.from..load.to { limit[i] = more(limit[i], base[i]) }
+        for wanted in [load.min, load.max] {
+            let open = [i for i in load.from..load.to if is_intrinsic(sizes[i].high, room) && (wanted == load.min || !(sizes[i].high is .MinContent))]
+            if open.is_empty() { continue }
+            let now = Vec.filled<f64>(n, 0.0)
+            for i in load.from..load.to { now[i] = if std.f64.is_finite(limit[i]) { limit[i] } else { base[i] } }
+            let lacking = wanted - range_sum(now, gaps, load.from, load.to)
+            hand_out(mut now, Vec.filled<f64>(n, std.f64.INFINITY), open, lacking, false)
+            for i in open {
+                limit[i] = more(now[i], base[i])
+                if sizes[i].high is .FitContent(most) && px(most, room) is .Some(v) { limit[i] = more(less(limit[i], v), base[i]) }
+            }
+        }
+    }
+    for load in order {
+        let flexes = [i for i in load.from..load.to if share(sizes[i]) > 0.0 && is_intrinsic(sizes[i].low, room)]
+        if flexes.is_empty() { continue }
+        let wanted = load.floor
+        for i in flexes { if sizes[i].low is .MinContent { wanted = more(wanted, load.min) } else if sizes[i].low is .MaxContent { wanted = more(wanted, load.max) } }
+        let extra = wanted - range_sum(base, gaps, load.from, load.to)
+        if extra <= 0.0 { continue }
+        let sum = 0.0
+        for i in flexes { sum += share(sizes[i]) }
+        for i in flexes { base[i] += extra * share(sizes[i]) / sum }
+    }
+    for i in 0..n { limit[i] = if std.f64.is_finite(limit[i]) { more(limit[i], base[i]) } else { base[i] } }
+    let every = [i for i in 0..n]
+    if room is .Some(v) {
+        let missing = v - range_sum(base, gaps, 0, n)
+        hand_out(mut base, limit, every, missing, false)
+    } else { for i in every { base[i] = more(base[i], limit[i]) } }
+    let flexible = false
+    for size in sizes { if share(size) > 0.0 { flexible = true } }
+    if flexible {
+        let unit = 0.0
+        if room is .Some(v) { unit = flex_unit(sizes, base, gaps, 0, n, v) } else {
+            for i in every { if share(sizes[i]) > 0.0 { unit = more(unit, base[i] / more(share(sizes[i]), 1.0)) } }
+            for load in loads { unit = more(unit, flex_unit(sizes, base, gaps, load.from, load.to, load.max)) }
+            if floor > 0.0 { unit = more(unit, flex_unit(sizes, base, gaps, 0, n, floor)) }
+        }
+        for i in every { base[i] = more(base[i], unit * share(sizes[i])) }
+    }
+    if stretches {
+        let spare = more(room ?? 0.0, floor) - range_sum(base, gaps, 0, n)
+        let autos = [i for i in every if sizes[i].high is .Auto && !axis.emptied[i]]
+        if spare > 0.0 && !autos.is_empty() { for i in autos { base[i] += spare / autos.len().to_f64() } }
+    }
+    Tracks { base, gaps }
+}
+
+fn Tracks.total(t: Tracks) -> f64 { range_sum(t.base, t.gaps, 0, t.base.len()) }
+
+@inline(never)
+fn Tracks.starts(t: Tracks, mode: web.style.Align, room: f64) -> Vec<f64> {
+    let shown: u64 = 0
+    for i in 0..t.base.len() { if t.base[i] > 0.0 || t.gaps[i] > 0.0 || i == 0 { shown += 1 } }
+    let (lead, between) = if t.base.is_empty() { (0.0f64, 0.0f64) } else { spacing(mode, room - t.total(), shown) }
+    let out: Vec<f64> = []
+    let pen = lead
+    for i in 0..t.base.len() {
+        if i > 0 && (t.base[i] > 0.0 || t.gaps[i] > 0.0) { pen += between }
+        pen += t.gaps[i]
+        out.push(pen)
+        pen += t.base[i]
+    }
+    out
+}
+
+struct Plot { columns: Axis, rows: Axis, spots: Vec<Spot> }
+
+@inline(never)
+fn plot(scene: Scene, s: web.style.Style, items: [Item], cw: Option<f64>, ch: Option<f64>) -> Plot {
+    let grid = s.grid
+    let columns = axis_of(grid.columns, grid.areas, true, cw, px(s.column_gap, cw) ?? 0.0, grid.auto_columns)
+    let rows = axis_of(grid.rows, grid.areas, false, ch, px(s.row_gap, ch) ?? 0.0, grid.auto_rows)
+    let lanes: Vec<(Lane, Lane)> = []
+    for item in items {
+        let pair = (Lane { start: .None, span: 1 }, Lane { start: .None, span: 1 })
+        if !scene.is_text(item.node) {
+            let spot = scene.style(item.node).spot
+            pair = (columns.lane(spot.column_start, spot.column_end), rows.lane(spot.row_start, spot.row_end))
+        }
+        lanes.push(if grid.by_column { (pair.1, pair.0) } else { pair })
+    }
+    let (found, _) = settle_spots(lanes, if grid.by_column { rows.explicit } else { columns.explicit }, grid.dense)
+    let spots: Vec<Spot> = []
+    let low = Spot { x: 0, y: 0, w: columns.explicit, h: rows.explicit }
+    for spot in found {
+        let one = if grid.by_column { Spot { x: spot.y, y: spot.x, w: spot.h, h: spot.w } } else { spot }
+        low.x = std.num.min(low.x, one.x)
+        low.y = std.num.min(low.y, one.y)
+        low.w = std.num.max(low.w, one.x + one.w)
+        low.h = std.num.max(low.h, one.y + one.h)
+        spots.push(one)
+    }
+    columns.grow(low.x, low.w, grid.auto_columns)
+    rows.grow(low.y, low.h, grid.auto_rows)
+    for i in 0..spots.len() {
+        spots[i].x += columns.before
+        spots[i].y += rows.before
+    }
+    columns.drop_empty([(spot.x.to_u64(), (spot.x + spot.w).to_u64()) for spot in spots])
+    rows.drop_empty([(spot.y.to_u64(), (spot.y + spot.h).to_u64()) for spot in spots])
+    Plot { columns, rows, spots }
+}
+
+@inline(never)
+fn Work.column_loads(mut w: Work, scene: Scene, items: [Item], spots: [Spot]) -> Vec<Load> needs { text.Shaper } {
+    let out: Vec<Load> = []
+    for i in 0..items.len() {
+        let one = w.item_widths(scene, items[i].node, false)
+        let least = one.min
+        if !scene.is_text(items[i].node) {
+            let s = scene.style(items[i].node)
+            let margin = across(items[i].margin)
+            if !is_auto(s.min_width) || s.clip { if is_auto(s.width) { least = limits(s, s.min_width, s.max_width, .None, items[i].edges_w).low + margin } }
+        }
+        out.push(Load { from: spots[i].x.to_u64(), to: (spots[i].x + spots[i].w).to_u64(), floor: least, min: one.min, max: one.max })
+    }
+    out
+}
+
+@inline(never)
+fn sum_columns(columns: Axis, loads: [Load], gap: f64) -> Widths {
+    let tight = [Load { from: l.from, to: l.to, floor: l.floor, min: l.min, max: l.min } for l in loads]
+    Widths { min: columns.solve(tight, .None, gap, false, 0.0).total(), max: columns.solve(loads, .None, gap, false, 0.0).total() }
+}
+
+@inline(never)
+fn Scene.grid_plan(scene: Scene, node: u64) -> (Vec<Item>, Plot) {
+    let Gathered { items, .. } = scene.gather_items(node, scene.style(node), 0.0)
+    let plan = plot(scene, scene.style(node), items, .None, .None)
+    (items, plan)
+}
+
+@inline(never)
+fn Work.grid_widths(mut w: Work, scene: Scene, node: u64) -> Widths needs { text.Shaper } {
+    let (items, plan) = scene.grid_plan(node)
+    sum_columns(plan.columns, w.column_loads(scene, items, plan.spots), px(scene.style(node).column_gap, .None) ?? 0.0)
+}
+
+struct Sheet {
+    items: Vec<Item>
+    slots: Vec<Option<Frag>>
+    outs: Vec<(u64, u64)>
+    spots: Vec<Spot>
+    rows: Axis
+    wide: Tracks
+    sides_of: Vec<web.style.Align>
+    high: Tracks = Tracks { base: [], gaps: [] }
+    lefts: Vec<f64> = []
+    tops: Vec<f64> = []
+    rises: Vec<f64> = []
+    total: f64 = 0.0
+    last_row: i64 = -1
+}
+
+@inline(never)
+fn Work.grid(mut w: Work, scene: Scene, node: u64, cw: f64, ch: Option<f64>, tall: Limits) -> Flow needs { text.Shaper } {
+    let sheet = w.grid_sheet(scene, scene.style(node), node, cw, ch)
+    for i in 0..sheet.items.len() { w.grid_cell(scene, mut sheet, i) }
+    sheet.set_rows(scene, scene.style(node), cw, ch, tall)
+    let out = Flow { empty: false, height: sheet.total }
+    for i in 0..sheet.items.len() {
+        let f = w.lay_spot(scene, sheet, i)
+        sheet.place_spot(scene, i, mut f, mut out)
+        store(mut sheet.slots[sheet.items[i].slot], move f)
+    }
+    sheet.close(scene, scene.style(node), cw, mut out)
+    out
+}
+
+fn Scene.fills_width(scene: Scene, node: u64, side: web.style.Align) -> bool {
+    if side != .Stretch || scene.is_picture(node) { return false }
+    if scene.is_text(node) { return true }
+    let (a, b) = scene.auto_margins(node, true)
+    !a && !b && is_auto(scene.style(node).width)
+}
+
+@inline(never)
+fn Work.grid_sheet(mut w: Work, scene: Scene, s: web.style.Style, node: u64, cw: f64, ch: Option<f64>) -> Sheet needs { text.Shaper } {
+    let Gathered { items, slots, outs } = scene.gather_items(node, s, cw)
+    let plan = plot(scene, s, items, .Some(cw), ch)
+    let loads = w.column_loads(scene, items, plan.spots)
+    let wide = plan.columns.solve(loads, .Some(cw), px(s.column_gap, .Some(cw)) ?? 0.0, s.justify is .Auto | .Stretch, 0.0)
+    let sides_of = [if scene.is_text(item.node) || scene.style(item.node).justify_self == .Auto { s.justify_items } else { scene.style(item.node).justify_self } for item in items]
+    let Plot { rows, spots, .. } = move plan
+    Sheet { items, slots, outs, spots, rows, wide, sides_of }
+}
+
+fn Sheet.area(g: Sheet, i: u64) -> f64 {
+    let spot = g.spots[i]
+    range_sum(g.wide.base, g.wide.gaps, spot.x.to_u64(), (spot.x + spot.w).to_u64())
+}
+
+@inline(never)
+fn Work.grid_cell(mut w: Work, scene: Scene, mut g: Sheet, i: u64) needs { text.Shaper } {
+    let area = g.area(i)
+    let node = g.items[i].node
+    let width = w.fit_width(scene, g.items[i], area, .None, scene.fills_width(node, g.sides_of[i]))
+    let (size, _) = w.measure(scene, node, Space { cb_w: area, w: .Some(width) })
+    g.items[i].main = width
+    g.items[i].cross = size.h
+    g.items[i].first = size.first
+}
+
+@inline(never)
+fn Sheet.set_rows(mut g: Sheet, scene: Scene, s: web.style.Style, cw: f64, ch: Option<f64>, tall: Limits) {
+    g.rises = Vec.filled<f64>(g.rows.sizes.len(), 0.0)
+    for i in 0..g.items.len() {
+        let y = g.spots[i].y.to_u64()
+        if g.items[i].align == .Baseline { g.rises[y] = more(g.rises[y], (g.items[i].first ?? g.items[i].cross) + g.items[i].margin.top) }
+    }
+    let loads: Vec<Load> = []
+    for i in 0..g.items.len() {
+        let spot = g.spots[i]
+        let item = g.items[i]
+        let extra = if item.align == .Baseline { g.rises[spot.y.to_u64()] - (item.first ?? item.cross) - item.margin.top } else { 0.0 }
+        let size = item.cross + along(item.margin) + extra
+        let least = size
+        if !scene.is_text(item.node) {
+            let own = scene.style(item.node)
+            if is_auto(own.height) && (own.clip || !is_auto(own.min_height)) { least = limits(own, own.min_height, own.max_height, .None, item.edges_h).low + along(item.margin) }
+        }
+        loads.push(Load { from: spot.y.to_u64(), to: (spot.y + spot.h).to_u64(), floor: least, min: size, max: size })
+    }
+    let row_gap = px(s.row_gap, ch) ?? 0.0
+    g.high = g.rows.solve(loads, ch, row_gap, s.align_content == .Stretch, if ch.is_none() { tall.low } else { 0.0 })
+    g.total = if ch is .Some(v) { v } else { tall.fit(g.high.total()) }
+    if ch.is_none() && g.total < g.high.total() { g.high = g.rows.solve(loads, .Some(g.total), row_gap, s.align_content == .Stretch, 0.0) }
+    g.lefts = g.wide.starts(s.justify, cw)
+    g.tops = g.high.starts(s.align_content, g.total)
+}
+
+fn Sheet.place(g: Sheet, i: u64) -> web.picture.Rect {
+    let spot = g.spots[i]
+    let to_x = (spot.x + spot.w - 1).to_u64()
+    let to_y = (spot.y + spot.h - 1).to_u64()
+    let x = g.lefts[spot.x.to_u64()]
+    let y = g.tops[spot.y.to_u64()]
+    web.picture.Rect { x, y, w: g.lefts[to_x] + g.wide.base[to_x] - x, h: g.tops[to_y] + g.high.base[to_y] - y }
+}
+
+@inline(never)
+fn Work.spot_space(mut w: Work, scene: Scene, g: Sheet, i: u64) -> Space needs { text.Shaper } {
+    let n = g.items[i].node
+    let r = g.place(i)
+    let stretch = scene.is_stretched(g.items[i], true) && !scene.is_picture(n) && (scene.is_text(n) || scene.style(n).ratio.is_none())
+    let forced: Option<f64> = .None
+    if stretch {
+        let size = more(r.h - along(g.items[i].margin), 0.0)
+        forced = .Some(if scene.is_text(n) { size } else {
+            let own = scene.style(n)
+            limits(own, own.min_height, own.max_height, .Some(r.h), g.items[i].edges_h).fit(size)
+        })
+    }
+    let fills = scene.fills_width(n, g.sides_of[i])
+    let width = if fills || scene.is_picture(n) { w.fit_width(scene, g.items[i], r.w, .Some(r.h), fills) } else { g.items[i].main }
+    Space { cb_w: r.w, cb_h: .Some(r.h), w: .Some(width), h: forced }
+}
+
+fn Work.lay_spot(mut w: Work, scene: Scene, g: Sheet, i: u64) -> Frag needs { text.Shaper } {
+    let sp = w.spot_space(scene, g, i)
+    w.lay(scene, g.items[i].node, sp)
+}
+
+@inline(never)
+fn Sheet.place_spot(mut g: Sheet, scene: Scene, i: u64, mut f: Frag, mut out: Flow) {
+    let n = g.items[i].node
+    let m = g.items[i].margin
+    let spot = g.spots[i]
+    let r = g.place(i)
+    let (a, b) = scene.auto_margins(n, true)
+    let (over, under) = scene.auto_margins(n, false)
+    let spare_w = r.w - f.w - across(m)
+    let spare_h = r.h - f.h - along(m)
+    let (dx, dy) = scene.nudge(n, r.w, .Some(r.h))
+    f.x = r.x + m.left + dx + (if a || b { more(free_margins(spare_w, a, b, true), 0.0) } else { spare_w * share_of(g.sides_of[i]) })
+    let y = r.y + m.top + (if over || under { more(free_margins(spare_h, over, under, true), 0.0) } else if g.items[i].align == .Baseline {
+        g.rises[spot.y.to_u64()] - m.top - (f.first ?? f.h)
+    } else { spare_h * share_of(g.items[i].align) })
+    f.y = y + dy
+    if spot.y == 0 && out.first.is_none() { out.first = .Some(y + (f.first ?? f.h)) }
+    if spot.y > g.last_row {
+        g.last_row = spot.y
+        out.last = .Some(y + (f.last ?? f.h))
+    }
+}
+
+@inline(never)
+fn Sheet.close(mut g: Sheet, scene: Scene, s: web.style.Style, cw: f64, mut out: Flow) {
+    for pair in g.outs {
+        let own = scene.style(pair.0)
+        let fx = share_of(if own.justify_self == .Auto { s.justify_items } else { own.justify_self })
+        let fy = share_of(if own.align_self == .Auto { s.align_items } else { own.align_self })
+        hold(mut g.slots[pair.1], pair.0, cw * fx, g.total * fy, fx, fy)
+    }
+    out.children = filled(std.mem.take(mut g.slots))
+}

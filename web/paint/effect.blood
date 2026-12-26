@@ -1,0 +1,232 @@
+namespace web.paint
+
+const NEAREST: f64 = 0.0001
+const MOST_WARP_SIDE: f64 = 8192.0
+const MOST_WARP_AREA: f64 = 33000000.0
+
+fn warp_of(layer: web.picture.Layer) -> Option<canvas.Plane> {
+    for effect in layer.effects { if effect is .Warp(plane) { return .Some(plane) } }
+    .None
+}
+
+fn backdrop_edge(layer: web.picture.Layer) -> Vec<web.picture.Step> {
+    for effect in layer.effects { if effect is .Backdrop { edge, .. } { return edge.clone() } }
+    []
+}
+
+fn corners_of(b: Box) -> [canvas.Pt; 4] { [canvas.pt(b.x0, b.y0), canvas.pt(b.x1, b.y0), canvas.pt(b.x1, b.y1), canvas.pt(b.x0, b.y1)] }
+
+fn seen_corners(plane: canvas.Plane, b: Box) -> Vec<canvas.Pt> {
+    let all = corners_of(b)
+    let out: Vec<canvas.Pt> = []
+    for i in 0..4u64 {
+        let p = all[i]
+        let q = all[(i + 1) % 4]
+        let near = plane.weight(p) - NEAREST
+        let far = plane.weight(q) - NEAREST
+        if near >= 0.0 { out.push(p) }
+        if (near >= 0.0) != (far >= 0.0) {
+            let k = near / (near - far)
+            out.push(canvas.pt(p.x + (q.x - p.x) * k, p.y + (q.y - p.y) * k))
+        }
+    }
+    out
+}
+
+fn cast_box(plane: canvas.Plane, b: Box) -> Box {
+    let out = Box {}
+    if b.is_empty() { return out }
+    for p in seen_corners(plane, b) { out.add(plane.apply(p)) }
+    out.grown(1.0)
+}
+
+fn local_scale(plane: canvas.Plane, p: canvas.Pt) -> f64 {
+    let w = plane.weight(p)
+    if !(w > 0.0) { return 0.0 }
+    let at = plane.apply(p)
+    let m = plane.m
+    let ax = (m[0] - m[2] * at.x) / w
+    let ay = (m[1] - m[2] * at.y) / w
+    let bx = (m[3] - m[5] * at.x) / w
+    let by = (m[4] - m[5] * at.y) / w
+    std.f64.max(length(ax, ay), length(bx, by))
+}
+
+fn warp_scale(plane: canvas.Plane, content: Box, area: canvas.Region) -> f64 {
+    let best: f64 = 0.0
+    let back = plane.inverse()
+    for p in corners_of(box_of(area)) {
+        if back.weight(p) > 0.0 {
+            let q = back.apply(p)
+            if q.x >= content.x0 && q.x <= content.x1 && q.y >= content.y0 && q.y <= content.y1 { best = std.f64.max(best, local_scale(plane, q)) }
+        }
+    }
+    for p in seen_corners(plane, content) {
+        let at = plane.apply(p)
+        let inside = at.x >= area.x0.to_f64() - 1.0 && at.y >= area.y0.to_f64() - 1.0 && at.x <= area.x1.to_f64() + 1.0 && at.y <= area.y1.to_f64() + 1.0
+        if inside { best = std.f64.max(best, local_scale(plane, p)) }
+    }
+    if best <= 0.0 { best = local_scale(plane, canvas.pt((content.x0 + content.x1) * 0.5, (content.y0 + content.y1) * 0.5)) }
+    let wide = content.x1 - content.x0
+    let high = content.y1 - content.y0
+    let most = std.f64.min(std.f64.min(MOST_WARP_SIDE / wide, MOST_WARP_SIDE / high), std.f64.sqrt(MOST_WARP_AREA / (wide * high)))
+    std.f64.min(std.f64.max(best, 0.01), most)
+}
+
+fn pick(img: canvas.Image, x: i64, y: i64) -> u32 {
+    if x < 0 || y < 0 || x >= img.w.to_i64() || y >= img.h.to_i64() { 0 } else { std.bytes.load_u32_le(img.px, (y.to_u64() * img.w + x.to_u64()) * 4) }
+}
+
+fn warp_pixel(img: canvas.Image, x: f64, y: f64) -> u32 {
+    let u = x - 0.5
+    let v = y - 0.5
+    let w = img.w.to_i64()
+    let h = img.h.to_i64()
+    if !(u > -1.0 && v > -1.0 && u < w.to_f64() && v < h.to_f64()) { return 0 }
+    let left = std.f64.floor(u).to_i64()
+    let top = std.f64.floor(v).to_i64()
+    let kx = ((u - left.to_f64()) * 256.0).to_u64()
+    let ky = ((v - top.to_f64()) * 256.0).to_u64()
+    if left >= 0 && top >= 0 && left + 1 < w && top + 1 < h {
+        let at = (top.to_u64() * img.w + left.to_u64()) * 4
+        let next = at + img.w * 4
+        return canvas.blend_pixel(std.bytes.load_u32_le(img.px, at), std.bytes.load_u32_le(img.px, at + 4), std.bytes.load_u32_le(img.px, next), std.bytes.load_u32_le(img.px, next + 4), kx, ky)
+    }
+    canvas.blend_pixel(pick(img, left, top), pick(img, left + 1, top), pick(img, left, top + 1), pick(img, left + 1, top + 1), kx, ky)
+}
+
+fn warp_row(source: Source, back: canvas.Plane, x: u64, y: u64, mut line: [u8]) {
+    let m = back.m
+    let last = source.levels.len() - 1
+    let fy = y.to_f64() + 0.5
+    for i in 0..(line.len() / 4) {
+        let fx = (x + i).to_f64() + 0.5
+        let q = m[2] * fx + m[5] * fy + m[8]
+        let color: u32 = 0
+        if q > 0.0 && q < 1.0 / NEAREST {
+            let u = (m[0] * fx + m[3] * fy + m[6]) / q
+            let v = (m[1] * fx + m[4] * fy + m[7]) / q
+            let ax = m[0] - m[2] * u
+            let ay = m[1] - m[2] * v
+            let bx = m[3] - m[5] * u
+            let by = m[4] - m[5] * v
+            let square = std.f64.min(std.f64.max(ax * ax + ay * ay, bx * bx + by * by), 1.0e12) / (q * q)
+            if square <= 1.45 || last == 0 { color = warp_pixel(source.levels[0], u, v) } else {
+                let shrink = std.f64.sqrt(square)
+                let level: u64 = 0
+                while level < last && shrink >= 2.0 {
+                    shrink = shrink * 0.5
+                    level += 1
+                }
+                let k = 1.0 / (1u64 << level).to_f64()
+                color = warp_pixel(source.levels[level], u * k, v * k)
+                if level < last && shrink > 1.2 {
+                    let next = warp_pixel(source.levels[level + 1], u * k * 0.5, v * k * 0.5)
+                    color = canvas.blend_pixel(color, next, color, next, ((shrink - 1.2) / 0.8 * 256.0).to_u64(), 0)
+                }
+            }
+        }
+        std.bytes.store_u32_le_slice(mut line, i * 4, color)
+    }
+}
+
+fn paint_warp(mut img: canvas.Image, marks: [web.picture.Mark], content: Box, layer: web.picture.Layer, plane: canvas.Plane, sources: [view Source], clip: Clip, mut s: Scratch) {
+    if content.is_empty() || std.f64.abs(plane.det()) < 0.000000000001 { return }
+    let r = region_in(cast_box(plane, content), clip.area)
+    if no_area(r) { return }
+    let held = content.grown(1.0)
+    let k = warp_scale(plane, held, r)
+    let x = std.f64.floor(held.x0 * k) - 1.0
+    let y = std.f64.floor(held.y0 * k) - 1.0
+    let flat = canvas.Image.blank((std.f64.ceil(held.x1 * k) - x).to_u64() + 1, (std.f64.ceil(held.y1 * k) - y).to_u64() + 1)
+    let base = canvas.Affine { a: k, d: k }
+    let plan = plan_layers(marks, base)
+    let whole_flat = Clip { area: whole(flat), cov: [] }
+    paint_range(mut flat, marks, 0, marks.len(), plan, sources, canvas.Affine { a: k, d: k, e: -x, f: -y }, canvas.pt(x, y), whole_flat, mut s)
+    let back = plane.inverse().after(canvas.Affine { a: k, d: k, e: -x, f: -y })
+    let source = Source.new(move flat)
+    let wide = r.x1 - r.x0
+    let top = canvas.Image.blank(wide, r.y1 - r.y0)
+    for row in r.y0..r.y1 {
+        let at = (row - r.y0) * wide * 4
+        warp_row(source, back, r.x0, row, mut top.px[at..at + wide * 4])
+    }
+    lay_layer(mut img, top, r.x0.to_i64(), r.y0.to_i64(), layer, clip, mut s)
+}
+
+fn mirrored(v: i64, size: i64) -> u64 {
+    let off = v % (size * 2)
+    let held = if off < 0 { off + size * 2 } else { off }
+    (if held < size { held } else { size * 2 - 1 - held }).to_u64()
+}
+
+fn lay_under(mut top: canvas.Image, img: canvas.Image, filters: [web.style.Filter], edge: [web.picture.Step], m: canvas.Affine, x: i64, y: i64, mut s: Scratch) {
+    let area = region_in(steps_box(edge, m), whole(img))
+    if no_area(area) { return }
+    let wide = area.x1 - area.x0
+    let high = area.y1 - area.y0
+    let reach = soft_reach(filters, m.size()).to_u64()
+    let back = canvas.Image.blank(wide + reach * 2, high + reach * 2)
+    for row in 0..back.h {
+        let from = (area.y0 + mirrored(row.to_i64() - reach.to_i64(), high.to_i64())) * img.w + area.x0
+        for column in 0..back.w {
+            let at = from + mirrored(column.to_i64() - reach.to_i64(), wide.to_i64())
+            back.px.put_u32_le((row * back.w + column) * 4, std.bytes.load_u32_le(img.px, at * 4))
+        }
+    }
+    for filter in filters { apply_filter(mut back, filter, m) }
+    let cov = coverage(edge, m, area, mut s)
+    for row in 0..high {
+        let line = row.to_i64() + area.y0.to_i64() - y
+        if line < 0 || line >= top.h.to_i64() { continue }
+        for column in 0..wide {
+            let spot = column.to_i64() + area.x0.to_i64() - x
+            let k = cov[row * wide + column]
+            if spot < 0 || spot >= top.w.to_i64() || k == 0 { continue }
+            let at = (line.to_u64() * top.w + spot.to_u64()) * 4
+            let under = fade_pixel(std.bytes.load_u32_le(back.px, ((row + reach) * back.w + column + reach) * 4), k.to_u32())
+            top.px.put_u32_le(at, canvas.over(std.bytes.load_u32_le(top.px, at), under, 256))
+        }
+    }
+}
+
+fn joined(join: web.style.Composite, over: u32, under: u32) -> u32 {
+    let back = 255 - under
+    let hidden = 255 - over
+    match join {
+        .Add => over + (under * hidden + 127) / 255
+        .Subtract => (over * back + 127) / 255
+        .Intersect => (over * under + 127) / 255
+        .Exclude => (over * back + under * hidden + 127) / 255
+    }
+}
+
+fn veil_levels(marks: [web.picture.Mark], by_light: bool, w: u64, h: u64, sources: [view Source], m: canvas.Affine, mut s: Scratch) -> Vec<u8> {
+    let sheet = canvas.Image.blank(w, h)
+    let plan = plan_layers(marks, m)
+    let clip = Clip { area: whole(sheet), cov: [] }
+    paint_range(mut sheet, marks, 0, marks.len(), plan, sources, m, canvas.pt(0.0, 0.0), clip, mut s)
+    let out = Vec.filled<u8>(w * h, 0)
+    for i in 0..(w * h) {
+        let p = std.bytes.load_u32_le(sheet.px, i * 4)
+        if p == 0 { continue }
+        out[i] = if by_light { (((p >> 16) & 255) * 13933 + ((p >> 8) & 255) * 46871 + (p & 255) * 4732 + 32768 >> 16).to_u8() } else { (p >> 24).to_u8() }
+    }
+    out
+}
+
+fn veil_image(mut img: canvas.Image, veils: [web.picture.Veil], by_light: bool, sources: [view Source], m: canvas.Affine, mut s: Scratch) {
+    if veils.is_empty() { return }
+    let last = veils.len() - 1
+    let level = veil_levels(veils[last].marks, by_light, img.w, img.h, sources, m, mut s)
+    for back in 0..last {
+        let index = last - 1 - back
+        let over = veil_levels(veils[index].marks, by_light, img.w, img.h, sources, m, mut s)
+        for i in 0..level.len() { level[i] = std.num.min(joined(veils[index].join, over[i].to_u32(), level[i].to_u32()), 255).to_u8() }
+    }
+    for i in 0..level.len() {
+        if level[i] == 255 { continue }
+        let p = std.bytes.load_u32_le(img.px, i * 4)
+        if p != 0 { img.px.put_u32_le(i * 4, fade_pixel(p, level[i].to_u32())) }
+    }
+}

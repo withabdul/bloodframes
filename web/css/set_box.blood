@@ -6,10 +6,19 @@ fn put_length(mut target: web.style.Length, value: str, units: Units, can_auto: 
     match v {
         .Auto => { if !can_auto { return false } }
         .Px(n) | .Percent(n) => { if n < 0.0 && !can_shrink { return false } }
-        .Calc { .. } => {}
+        .Calc { .. } | .Content(_) => {}
     }
     target = v
     true
+}
+
+fn content_fit(value: str) -> Option<web.style.Fit> {
+    match lower(value) {
+        "min-content" => .Some(.Min)
+        "max-content" | "-webkit-max-content" => .Some(.Max)
+        "fit-content" | "-webkit-fit-content" => .Some(.Room)
+        _ => .None
+    }
 }
 
 fn Draft.set_box(mut d: Draft, name: str, value: str, units: Units) -> Option<bool> {
@@ -32,10 +41,15 @@ fn Draft.set_box(mut d: Draft, name: str, value: str, units: Units) -> Option<bo
         return .Some(ok)
     }
     if corner_of(name) is .Some(i) {
-        let v = web.style.Length.Auto
-        let ok = put_length(mut v, value, units, false, false)
-        if ok { put_corner(mut d.style.radius, i, v) }
-        return .Some(ok)
+        let words = split_top(value, SPACE)
+        if words.is_empty() || words.len() > 2 { return .Some(false) }
+        let wide = web.style.Length.Auto
+        if !put_length(mut wide, words[0], units, false, false) { return .Some(false) }
+        let tall = web.style.Length.Auto
+        if words.len() == 2 && !put_length(mut tall, words[1], units, false, false) { return .Some(false) }
+        put_corner(mut d.style.radius, i, wide)
+        d.style.radius.tall[i] = tall
+        return .Some(true)
     }
     if side_of(name, "border-", "-width") is .Some(i) {
         let .Some(v) = border_width(lower(value), units) else { return .Some(false) }
@@ -44,8 +58,8 @@ fn Draft.set_box(mut d: Draft, name: str, value: str, units: Units) -> Option<bo
         return .Some(true)
     }
     if side_of(name, "border-", "-style") is .Some(i) {
-        let .Some(solid) = border_line(lower(value)) else { return .Some(false) }
-        d.border_solid[i] = solid
+        let .Some(line) = border_line(lower(value)) else { return .Some(false) }
+        d.border_lines[i] = line
         return .Some(true)
     }
     if side_of(name, "border-", "-color") is .Some(i) {
@@ -56,6 +70,10 @@ fn Draft.set_box(mut d: Draft, name: str, value: str, units: Units) -> Option<bo
         let .Some(tint) = color(value, d.style.color) else { return .Some(false) }
         put_edge_color(mut d.style.border_colors, i, tint)
         d.border_colored[i] = true
+        return .Some(true)
+    }
+    if (name == "width" || name == "height") && content_fit(value) is .Some(fit) {
+        if name == "width" { d.style.width = .Content(fit) } else { d.style.height = .Auto }
         return .Some(true)
     }
     match name {
@@ -87,7 +105,8 @@ fn alignment(value: str) -> Option<web.style.Align> {
     })
 }
 
-fn put_align(mut target: web.style.Align, value: str, normal: web.style.Align) -> bool {
+fn put_align(mut target: web.style.Align, given: str, normal: web.style.Align) -> bool {
+    let value = if given.starts_with("safe ") { given[5..given.len()].trim() } else if given.starts_with("unsafe ") { given[7..given.len()].trim() } else if given == "first baseline" { "baseline" } else if given == "self-start" { "start" } else if given == "self-end" { "end" } else { given.clone() }
     if value == "normal" {
         target = normal
         return true
@@ -110,21 +129,23 @@ fn whole(value: str) -> Option<i64> {
 fn Draft.set_arrangement(mut d: Draft, name: str, value: str, units: Units) -> Option<bool> {
     match name {
         "display" => {
+            d.style.flows_inline = value == "inline-flex" || value == "inline-grid"
             d.style.display = match value {
                 "none" => .None
-                "block" | "list-item" | "flow-root" => .Block
+                "block" | "list-item" | "flow-root" | "-webkit-box" => .Block
                 "inline" => .Inline
                 "inline-block" => .InlineBlock
-                "flex" => .Flex
-                "grid" => .Grid
+                "flex" | "inline-flex" => .Flex
+                "grid" | "inline-grid" => .Grid
                 _ => return .Some(false)
             }
         }
         "position" => {
+            d.style.fixed = value == "fixed"
             d.style.position = match value {
                 "static" => .Static
                 "relative" => .Relative
-                "absolute" => .Absolute
+                "absolute" | "fixed" => .Absolute
                 _ => return .Some(false)
             }
         }
@@ -148,10 +169,6 @@ fn Draft.set_arrangement(mut d: Draft, name: str, value: str, units: Units) -> O
             if value != "border-box" && value != "content-box" { return .Some(false) }
             d.style.border_box = value == "border-box"
         }
-        "overflow" => {
-            if value != "hidden" && value != "clip" && value != "visible" { return .Some(false) }
-            d.style.clip = value != "visible"
-        }
         "flex-direction" => {
             d.style.direction = match value {
                 "row" => .Row
@@ -162,9 +179,11 @@ fn Draft.set_arrangement(mut d: Draft, name: str, value: str, units: Units) -> O
             }
         }
         "flex-wrap" => {
-            if value != "wrap" && value != "nowrap" { return .Some(false) }
-            d.style.wrap = value == "wrap"
+            if value != "wrap" && value != "nowrap" && value != "wrap-reverse" { return .Some(false) }
+            d.style.wrap = value != "nowrap"
+            d.style.wrap_back = value == "wrap-reverse"
         }
+        "justify-content" if value == "normal" => { d.style.justify = .Auto }
         "justify-content" => return .Some(put_align(mut d.style.justify, value, .Start))
         "align-content" => {
             if value == "normal" || value == "stretch" { d.style.align_content = .Stretch } else { return .Some(put_align(mut d.style.align_content, value, .Start)) }

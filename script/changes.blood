@@ -13,20 +13,26 @@ fn Scripted.reuse_sheets(mut s: Scripted) {
     let sheets: Vec<web.css.Sheet> = []
     for source in web.cascade.sheet_sources(s.page.source) {
         match source {
-            .Embedded { text: css, line } => sheets.push(web.css.Sheet.parse(css, s.page.file, line))
-            .Linked { href, line } => {
-                let found = false
-                for old in s.page.sheets {
-                    if old.file != href || found { continue }
-                    sheets.push(old.clone())
-                    found = true
-                }
-                if !found { s.note(.Error, "late-asset", "`$href` is added after the first frame", s.page.file.clone(), line) }
+            .Embedded { text: css, line } => {
+                let sheet = web.css.Sheet.parse(css, s.page.file, line)
+                for wanted in sheet.imports { s.reuse_import(wanted.href, wanted.line, mut sheets) }
+                sheets.push(move sheet)
             }
+            .Linked { href, line } => s.reuse_import(href, line, mut sheets)
         }
     }
     if count_faces(sheets) != count_faces(s.page.sheets) { s.note(.Error, "late-asset", "A script adds an `@font-face` after the first frame", s.page.file.clone(), 1) }
     s.page.sheets = move sheets
+}
+
+fn Scripted.reuse_import(mut s: Scripted, href: str, line: u64, mut sheets: Vec<web.css.Sheet>) {
+    for old in s.page.sheets {
+        if old.file != href { continue }
+        for deeper in old.imports { s.reuse_import(deeper.href, deeper.line, mut sheets) }
+        sheets.push(old.clone())
+        return
+    }
+    s.note(.Error, "late-asset", "`$href` is added after the first frame", s.page.file.clone(), line)
 }
 
 fn Scripted.load_sheets(mut s: Scripted) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper } {
@@ -58,19 +64,26 @@ fn Due.restyle(mut due: Due, node: u64) {
     }
 }
 
-fn Scripted.settle_styles(mut s: Scripted) {
+fn Scripted.settle_styles(mut s: Scripted) needs { text.Shaper } {
+    let measures = false
     match std.mem.replace(mut s.due.styles, .Nothing) {
         .Nothing => return
         .Nodes(nodes) => {
             let before = [s.page.styles[node].transform.is_empty() for node in nodes]
             s.page.restyle(nodes)
+            measures = s.page.has_containers() && s.page.minds_containers(nodes)
             for i in 0..before.len() { if before[i] != s.page.styles[nodes[i]].transform.is_empty() && !s.is_leaf(nodes[i]) { s.now.tree = .None } }
         }
         .Everything => {
             s.watched = Map.new<str, bool>()
             s.page.refresh()
             s.now.tree = .None
+            measures = s.page.has_containers()
         }
+    }
+    if measures {
+        web.layout.settle_containers(mut s.page, s.assets.fonts, s.assets.shelves.shelf.naturals)
+        s.now.tree = .None
     }
     s.now.styles = .None
     if !s.loading { s.take_page_findings() }

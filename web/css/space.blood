@@ -1,0 +1,77 @@
+namespace web.css
+
+fn is_flat_space(v: [f64]) -> bool {
+    for i in [2u64, 3, 6, 7, 8, 9, 11, 14] { if v[i] != 0.0 { return false } }
+    v[10] == 1.0 && v[15] == 1.0
+}
+
+fn turned(x: f64, y: f64, z: f64, degrees: f64) -> web.style.Transform {
+    if x == 0.0 && y == 0.0 { return .Rotate { degrees: if z > 0.0 { degrees } else if z < 0.0 { -degrees } else { 0.0 } } }
+    .Turn { x, y, z, degrees }
+}
+
+fn moved_in_space(x: web.style.Length, y: web.style.Length, z: f64) -> web.style.Transform { if z == 0.0 { .Translate { x, y } } else { .Move3 { x, y, z } } }
+
+fn space_transform(call: Call, parts: [str], units: Units) -> Option<web.style.Transform> {
+    match call.name {
+        "rotatex" | "rotatey" if parts.len() == 1 => {
+            let .Some(v) = degrees(parts[0]) else { return .None }
+            .Some(if call.name == "rotatex" { turned(1.0, 0.0, 0.0, v) } else { turned(0.0, 1.0, 0.0, v) })
+        }
+        "rotate3d" if parts.len() == 4 => {
+            let .Some(v) = numbers(parts[0..3], units) else { return .None }
+            let .Some(turn) = degrees(parts[3]) else { return .None }
+            .Some(turned(v[0], v[1], v[2], turn))
+        }
+        "scalez" if parts.len() == 1 => scale_by(["1", "1", parts[0].clone()], units)
+        "perspective" if parts.len() == 1 => {
+            if parts[0] == "none" { return .Some(.Translate { x: .Px(0.0), y: .Px(0.0) }) }
+            let .Some(v) = pixels(parts[0], units) else { return .None }
+            if v < 0.0 { .None } else { .Some(.Perspective(v)) }
+        }
+        "matrix3d" if parts.len() == 16 => {
+            let .Some(v) = numbers(parts, units) else { return .None }
+            if is_flat_space(v) { return .Some(.Matrix(canvas.Affine { a: v[0], b: v[1], c: v[4], d: v[5], e: v[12], f: v[13] })) }
+            let out = canvas.Space.flat()
+            for i in 0..16u64 { out.m[i] = v[i] }
+            .Some(.Space(out))
+        }
+        _ => .None
+    }
+}
+
+pub fn is_deep(list: [web.style.Transform]) -> bool {
+    for t in list { if t is .Move3 { .. } | .Scale3 { .. } | .Turn { .. } | .Perspective(_) | .Space(_) { return true } }
+    false
+}
+
+fn mix_deep(a: web.style.Transform, b: web.style.Transform, k: f64) -> Option<web.style.Transform> {
+    let from = widened(a)
+    let to = widened(b)
+    match (from, to) {
+        (.Move3 { x: ax, y: ay, z: az }, .Move3 { x: bx, y: by, z: bz }) => .Some(.Move3 { x: mix_length(ax, bx, k), y: mix_length(ay, by, k), z: blend(az, bz, k) })
+        (.Scale3 { x: ax, y: ay, z: az }, .Scale3 { x: bx, y: by, z: bz }) => .Some(.Scale3 { x: blend(ax, bx, k), y: blend(ay, by, k), z: blend(az, bz, k) })
+        (.Turn { x: ax, y: ay, z: az, degrees: p }, .Turn { x: bx, y: by, z: bz, degrees: q }) => {
+            if p == 0.0 { return .Some(turned(bx, by, bz, q * k)) }
+            if q == 0.0 { return .Some(turned(ax, ay, az, p * (1.0 - k))) }
+            let one = std.f64.sqrt(ax * ax + ay * ay + az * az)
+            let two = std.f64.sqrt(bx * bx + by * by + bz * bz)
+            let same = std.f64.abs((ax * bx + ay * by + az * bz) - one * two) < 0.000001 * one * two
+            if same { .Some(turned(ax, ay, az, blend(p, q, k))) } else { .None }
+        }
+        (.Perspective(x), .Perspective(y)) => {
+            let near = blend(if x > 0.0 { 1.0 / std.f64.max(x, 1.0) } else { 0.0 }, 1.0 / std.f64.max(y, 1.0), k)
+            .Some(if near > 0.0 { .Perspective(1.0 / near) } else { .Translate { x: .Px(0.0), y: .Px(0.0) } })
+        }
+        _ => .None
+    }
+}
+
+fn widened(t: web.style.Transform) -> web.style.Transform {
+    match t {
+        .Translate { x, y } => .Move3 { x, y, z: 0.0 }
+        .Scale { x, y } => .Scale3 { x, y, z: 1.0 }
+        .Rotate { degrees } => .Turn { x: 0.0, y: 0.0, z: 1.0, degrees }
+        other => other
+    }
+}

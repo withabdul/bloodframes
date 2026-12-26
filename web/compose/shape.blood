@@ -1,13 +1,14 @@
 namespace web.compose
 
 const BEND: f64 = 0.5522847498
+const ROOT_TWO: f64 = 1.4142135623730951
 
 @derive(Copy)
 struct Radii { tl: canvas.Pt, tr: canvas.Pt, br: canvas.Pt, bl: canvas.Pt }
 
 pub fn resolve(length: web.style.Length, whole: f64) -> f64 {
     match length {
-        .Auto => 0.0
+        .Auto | .Content(_) => 0.0
         .Px(v) => v
         .Percent(p) => whole * p / 100.0
         .Calc { px, percent } => px + whole * percent / 100.0
@@ -31,10 +32,13 @@ fn is_empty(r: web.picture.Rect) -> bool { !(r.w > 0.0 && r.h > 0.0) }
 
 fn fit_pair(room: f64, a: f64, b: f64) -> f64 { if a + b > room && a + b > 0.0 { room / (a + b) } else { 1.0 } }
 
-fn bend(l: web.style.Length, r: web.picture.Rect) -> canvas.Pt { canvas.pt(std.f64.max(resolve(l, r.w), 0.0), std.f64.max(resolve(l, r.h), 0.0)) }
+fn bend(c: web.style.Corners, i: u64, r: web.picture.Rect) -> canvas.Pt {
+    let wide = web.css.corner(c, i)
+    canvas.pt(std.f64.max(resolve(wide, r.w), 0.0), std.f64.max(resolve(if c.tall[i] is .Auto { wide } else { c.tall[i] }, r.h), 0.0))
+}
 
 fn corner_radii(c: web.style.Corners, r: web.picture.Rect) -> Radii {
-    let raw = Radii { tl: bend(c.top_left, r), tr: bend(c.top_right, r), br: bend(c.bottom_right, r), bl: bend(c.bottom_left, r) }
+    let raw = Radii { tl: bend(c, 0, r), tr: bend(c, 1, r), br: bend(c, 2, r), bl: bend(c, 3, r) }
     let wide = std.f64.min(fit_pair(r.w, raw.tl.x, raw.tr.x), fit_pair(r.w, raw.bl.x, raw.br.x))
     let tall = std.f64.min(fit_pair(r.h, raw.tl.y, raw.bl.y), fit_pair(r.h, raw.tr.y, raw.br.y))
     raw.scaled(std.f64.min(wide, tall))
@@ -79,34 +83,54 @@ fn rounded(r: web.picture.Rect, c: Radii) -> Vec<web.picture.Step> {
 
 fn faded(c: web.style.Rgba, k: f64) -> web.style.Rgba { web.style.Rgba { r: c.r, g: c.g, b: c.b, a: c.a * k } }
 
-fn linear(degrees: f64, area: web.picture.Rect, stops: [web.style.Stop]) -> web.picture.Paint {
+fn settled(stops: [web.style.Stop], length: f64) -> Vec<web.style.Stop> {
+    [web.style.Stop { at: if stop.px == 0.0 { stop.at } else if length > 0.0 { stop.at + stop.px / length } else { stop.at }, color: stop.color, px: stop.px } for stop in stops]
+}
+
+fn linear(degrees: f64, corner: Option<canvas.Pt>, area: web.picture.Rect, stops: [web.style.Stop], repeats: bool) -> web.picture.Paint {
     let turn = degrees * std.f64.PI / 180.0
     let dx = std.f64.sin(turn)
     let dy = -std.f64.cos(turn)
+    if corner is .Some(side) {
+        let size = std.f64.sqrt(area.w * area.w + area.h * area.h)
+        dx = side.x * area.h / size
+        dy = side.y * area.w / size
+    }
     let half = (std.f64.abs(area.w * dx) + std.f64.abs(area.h * dy)) * 0.5
     let cx = area.x + area.w * 0.5
     let cy = area.y + area.h * 0.5
-    .Linear { x0: cx - dx * half, y0: cy - dy * half, x1: cx + dx * half, y1: cy + dy * half, stops: stops.to_vec() }
+    .Linear { x0: cx - dx * half, y0: cy - dy * half, x1: cx + dx * half, y1: cy + dy * half, stops: settled(stops, half * 2.0), spread: if repeats { .Repeat } else { .Pad } }
 }
 
-fn far_corner(area: web.picture.Rect, x: f64, y: f64) -> f64 {
-    let w = std.f64.max(x - area.x, area.x + area.w - x)
-    let h = std.f64.max(y - area.y, area.y + area.h - y)
-    std.f64.sqrt(w * w + h * h)
+fn fitted_extent(area: web.picture.Rect, x: f64, y: f64, circle: bool, far: bool, corner: bool) -> canvas.Pt {
+    let left = std.f64.abs(x - area.x)
+    let right = std.f64.abs(area.x + area.w - x)
+    let top = std.f64.abs(y - area.y)
+    let low = std.f64.abs(area.y + area.h - y)
+    let w = if far { std.f64.max(left, right) } else { std.f64.min(left, right) }
+    let h = if far { std.f64.max(top, low) } else { std.f64.min(top, low) }
+    if circle {
+        let r = if corner { std.f64.sqrt(w * w + h * h) } else if far { std.f64.max(w, h) } else { std.f64.min(w, h) }
+        return canvas.pt(r, r)
+    }
+    if corner { canvas.pt(w * ROOT_TWO, h * ROOT_TWO) } else { canvas.pt(w, h) }
 }
 
 fn gradient(fill: web.style.Fill, area: web.picture.Rect) -> Option<web.picture.Paint> {
     match fill {
         .Color(color) => if color.a > 0.0 { .Some(.Color(color)) } else { .None }
-        .Linear { degrees, stops } => .Some(linear(degrees, area, stops))
-        .Radial { x, y, rx, ry, stops } => {
+        .Linear { degrees, corner, stops, repeats } => .Some(linear(degrees, corner, area, stops, repeats))
+        .Radial { x, y, extent, stops, repeats } => {
             let cx = area.x + resolve(x, area.w)
             let cy = area.y + resolve(y, area.h)
-            let far = far_corner(area, cx, cy)
-            let wide = if rx is .Auto { far } else { resolve(rx, area.w) }
-            let tall = if ry is .Auto { far } else { resolve(ry, area.h) }
-            .Some(.Radial { x: cx, y: cy, rx: std.f64.max(wide, 0.01), ry: std.f64.max(tall, 0.01), stops: stops.clone() })
+            let size = match extent {
+                .Given { rx, ry } => canvas.pt(resolve(rx, area.w), resolve(ry, area.h))
+                .Fitted { circle, far, corner } => fitted_extent(area, cx, cy, circle, far, corner)
+            }
+            let rx = std.f64.max(size.x, 0.01)
+            .Some(.Radial { x: cx, y: cy, rx, ry: std.f64.max(size.y, 0.01), stops: settled(stops, rx), spread: if repeats { .Repeat } else { .Pad } })
         }
+        .Conic { degrees, x, y, stops, repeats } => .Some(.Conic { x: area.x + resolve(x, area.w), y: area.y + resolve(y, area.h), degrees, stops: stops.clone(), spread: if repeats { .Repeat } else { .Pad } })
         .Image { .. } => .None
     }
 }

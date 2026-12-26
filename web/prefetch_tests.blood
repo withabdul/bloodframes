@@ -50,3 +50,17 @@ test "addresses in a moved stylesheet start from its final place" {
         assert found.contains("https://files.test/v2/css/a.png") && found.contains("https://files.test/v2/a.woff2")
     }
 }
+
+test "fonts of imported sheets are listed" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bflist")?
+        defer dir.close_quiet()
+        std.sys.write_text(dir.join("a.css")?, "@import url(b.css); .a { background: url(https://cdn.test/a.png) }")?
+        std.sys.write_text(dir.join("b.css")?, "@import 'a.css'; @import 'https://cdn.test/c.css'; @font-face { font-family: B; src: url(https://cdn.test/b.woff2) }")?
+        let folder = std.path.resolve(dir.join(".")?)?
+        let store = media.assets.Store { folder: folder.clone(), cache: folder, rules: media.assets.Rules { offline: true } }
+        let .Some(found) = listed(store, web.markup.parse("<style>@import 'a.css';</style>", "film.html").document).listed else { assert false; return }
+        for name in ["a.png", "b.woff2", "c.css"] { std.r#test.assert_eq(name, found.contains("https://cdn.test/$name"), true) }
+        assert found.len() == 3
+    }
+}

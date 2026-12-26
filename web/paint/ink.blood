@@ -6,7 +6,7 @@ const RAMP_START: f64 = 1.5
 
 pub struct Source { levels: Vec<canvas.Image> }
 
-struct Ramp { colors: Vec<u8>, from: f64, rate: f64, opaque: bool }
+struct Ramp { colors: Vec<u8>, from: f64, rate: f64, opaque: bool, spread: web.picture.Spread, exact: Vec<web.style.Stop>, to: f64 }
 
 @derive(Copy)
 struct Sampler { level: u64, blend: u64, map: canvas.Affine, x0: f64, y0: f64, x1: f64, y1: f64 }
@@ -17,6 +17,9 @@ enum Ink {
     Around { ramp: Ramp, map: canvas.Affine }
     Picture { source: u64, sampler: Sampler }
     Pattern { source: u64, sampler: Sampler }
+    Focal { ramp: Ramp, map: canvas.Affine, fx: f64, fy: f64 }
+    Sweep { ramp: Ramp, map: canvas.Affine, start: f64 }
+    Tiled(Tiling)
 }
 
 fn channel(v: f64) -> f64 { std.f64.clamp(v, 0.0, 1.0) }
@@ -56,13 +59,21 @@ fn color_at(stops: [web.style.Stop], t: f64) -> web.style.Rgba {
     last
 }
 
-fn ramp_of(stops: [web.style.Stop]) -> Ramp {
+fn ramp_of(stops: [web.style.Stop], spread: web.picture.Spread) -> Ramp {
     let from = stops[0].at
     let to = from
     let opaque = true
     for stop in stops {
         to = std.f64.max(to, stop.at)
         if stop.color.a < 1.0 { opaque = false }
+    }
+    let exact: Vec<web.style.Stop> = []
+    if has_pixel_stop(stops) {
+        let floor = from
+        for stop in stops {
+            floor = std.f64.max(floor, stop.at)
+            exact.push(web.style.Stop { at: floor, color: premultiply(stop.color) })
+        }
     }
     let span = std.f64.max(to - from, 0.000001)
     let colors = Vec.filled<u8>((RAMP_LAST + 1) * 4, 0)
@@ -72,13 +83,13 @@ fn ramp_of(stops: [web.style.Stop]) -> Ramp {
         }
         colors.put_u32_le(i * 4, pack_premultiplied(color))
     }
-    Ramp { colors: move colors, from, rate: RAMP_STEPS / span, opaque }
+    Ramp { colors: move colors, from, rate: RAMP_STEPS / span, opaque, spread, exact, to }
 }
 
 fn ink_for(paint: web.picture.Paint, m: canvas.Affine) -> Option<Ink> {
     match paint {
         .Color(c) => if c.a > 0.0 { .Some(.Flat(pack(c))) } else { .None }
-        .Linear { x0, y0, x1, y1, stops } => {
+        .Linear { x0, y0, x1, y1, stops, spread } => {
             if stops.is_empty() { return .None }
             let dx = x1 - x0
             let dy = y1 - y0
@@ -86,18 +97,35 @@ fn ink_for(paint: web.picture.Paint, m: canvas.Affine) -> Option<Ink> {
             if square == 0.0 || !can_invert(m) { return .Some(.Flat(pack(stops[stops.len() - 1].color))) }
             let back = m.inverse()
             .Some(.Along {
-                ramp: ramp_of(stops)
+                ramp: ramp_of(stops, spread)
                 dx: (back.a * dx + back.b * dy) / square
                 dy: (back.c * dx + back.d * dy) / square
                 start: ((back.e - x0) * dx + (back.f - y0) * dy) / square
             })
         }
-        .Radial { x, y, rx, ry, stops } => {
+        .Radial { x, y, rx, ry, stops, spread } => {
             if stops.is_empty() { return .None }
             if rx <= 0.0 || ry <= 0.0 || !can_invert(m) { return .Some(.Flat(pack(stops[stops.len() - 1].color))) }
             let unit = canvas.Affine { a: 1.0 / rx, d: 1.0 / ry, e: -x / rx, f: -y / ry }
-            .Some(.Around { ramp: ramp_of(stops), map: unit.then(m.inverse()) })
+            .Some(.Around { ramp: ramp_of(stops, spread), map: unit.then(m.inverse()) })
         }
+        .Focal { x, y, r, fx, fy, stops, spread } => {
+            if stops.is_empty() { return .None }
+            if r <= 0.0 || !can_invert(m) { return .Some(.Flat(pack(stops[stops.len() - 1].color))) }
+            let px = (fx - x) / r
+            let py = (fy - y) / r
+            let far = length(px, py)
+            let k = if far > 0.999 { 0.999 / far } else { 1.0 }
+            let unit = canvas.Affine { a: 1.0 / r, d: 1.0 / r, e: -x / r, f: -y / r }
+            .Some(.Focal { ramp: ramp_of(stops, spread), map: unit.then(m.inverse()), fx: px * k, fy: py * k })
+        }
+        .Conic { x, y, degrees, stops, spread } => {
+            if stops.is_empty() { return .None }
+            if !can_invert(m) { return .Some(.Flat(pack(stops[0].color))) }
+            .Some(.Sweep { ramp: ramp_of(stops, spread), map: canvas.Affine { e: -x, f: -y }.then(m.inverse()), start: degrees / 360.0 })
+        }
+        .Placed { map, paint: inner } => if can_invert(map) { ink_for(inner[0], m.then(map)) } else { .None }
+        .Tiled { tile, step_x, step_y, paint: inner } => tiling_for(tile, step_x, step_y, inner[0], m)
     }
 }
 
@@ -246,6 +274,10 @@ fn fixed(v: f64) -> i64 { (std.f64.clamp(v, -1.0e9, 1.0e9) * 1048576.0).to_i64()
 
 @overflow(wrap)
 fn along_row(ramp: Ramp, start: f64, step: f64, mut line: [u8]) {
+    if ramp.is_special() {
+        for i in 0..(line.len() / 4) { std.bytes.store_u32_le_slice(mut line, i * 4, ramp.color(start + step * i.to_f64())) }
+        return
+    }
     let colors = ramp.colors[0..(RAMP_LAST + 1) * 4]
     let t = fixed((start - ramp.from) * ramp.rate + RAMP_START)
     let dt = fixed(step * ramp.rate)
@@ -262,6 +294,7 @@ fn row_color(ink: Ink, y: u64) -> Option<u32> {
         .Flat(color) => .Some(color)
         .Along { ramp, dx, dy, start } => {
             if dx != 0.0 { return .None }
+            if ramp.is_special() { return .Some(ramp.color(start + dy * (y.to_f64() + 0.5))) }
             let t = (start + dy * (y.to_f64() + 0.5) - ramp.from) * ramp.rate + RAMP_START
             .Some(std.bytes.load_u32_le(ramp.colors, std.f64.clamp(t, 0.0, RAMP_LAST.to_f64()).to_u64() * 4))
         }
@@ -270,6 +303,13 @@ fn row_color(ink: Ink, y: u64) -> Option<u32> {
 }
 
 fn around_row(ramp: Ramp, map: canvas.Affine, x: f64, y: f64, mut line: [u8]) {
+    if ramp.is_special() {
+        for i in 0..(line.len() / 4) {
+            let p = map.apply(canvas.pt(x + i.to_f64() + 0.5, y + 0.5))
+            std.bytes.store_u32_le_slice(mut line, i * 4, ramp.color(length(p.x, p.y)))
+        }
+        return
+    }
     let colors = ramp.colors.view_of()
     let at = map.apply(canvas.pt(x + 0.5, y + 0.5))
     let px = at.x.to_f32()
@@ -296,6 +336,10 @@ fn ink_row(ink: Ink, sources: [view Source], x: u64, y: u64, mut line: [u8], mut
         .Flat(_) => {}
         .Along { ramp, dx, dy, start } => along_row(ramp, start + dx * (fx + 0.5) + dy * (fy + 0.5), dx, mut line)
         .Around { ramp, map } => around_row(ramp, map, fx, fy, mut line)
+        .Focal { .. } | .Sweep { .. } => {
+            for i in 0..(line.len() / 4) { std.bytes.store_u32_le_slice(mut line, i * 4, point_color(ink, fx + i.to_f64() + 0.5, fy + 0.5)) }
+        }
+        .Tiled(tiling) => tiling.row(fx, fy, mut line)
         .Pattern { source, sampler } => pattern_row(sources[source].levels[0], sampler, fx, fy, mut line)
         .Picture { source, sampler } => {
             sample_row(sources[source].levels[sampler.level], sampler, sampler.level, fx, fy, mut line)
@@ -385,6 +429,14 @@ fn blend_channel(mode: web.style.Blend, under: f64, top: f64) -> f64 {
         .Screen => under + top - under * top
         .Overlay => if under <= 0.5 { 2.0 * under * top } else { 1.0 - 2.0 * (1.0 - under) * (1.0 - top) }
         .SoftLight => canvas.soft_light(under, top)
+        .Darken => std.f64.min(under, top)
+        .Lighten => std.f64.max(under, top)
+        .ColorDodge => if under <= 0.0 { 0.0 } else if top >= 1.0 { 1.0 } else { std.f64.min(under / (1.0 - top), 1.0) }
+        .ColorBurn => if under >= 1.0 { 1.0 } else if top <= 0.0 { 0.0 } else { 1.0 - std.f64.min((1.0 - under) / top, 1.0) }
+        .HardLight => if top <= 0.5 { 2.0 * under * top } else { 1.0 - 2.0 * (1.0 - under) * (1.0 - top) }
+        .Difference => std.f64.abs(under - top)
+        .Exclusion => under + top - 2.0 * under * top
+        .Hue | .Saturation | .Color | .Luminosity => top
     }
 }
 
@@ -394,6 +446,7 @@ fn blend_colors(mode: web.style.Blend, src: u32, dst: u32, k: f64) -> u32 {
     let sa = part(src, 24) * k
     let da = part(dst, 24)
     let plus = mode == .PlusLighter
+    if (mode is .Hue | .Saturation | .Color | .Luminosity) && sa > 0.0 && da > 0.0 { return blend_whole(mode, src, dst, k) }
     let out = byte(if plus { sa + da } else { sa + da - sa * da }) << 24
     for shift in [16u32, 8, 0] {
         let s = part(src, shift) * k

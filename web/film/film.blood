@@ -96,6 +96,7 @@ pub fn Film.from_text(html: str, path: str, store: media.assets.Store, fps: u64)
     let fonts = web.sources.fonts(store, sheets, mut report)
     let shelves = web.sources.images(store, page, mut report)
     shelves.add_video_sizes(page, found)
+    web.layout.settle_containers(mut page, fonts, shelves.shelf.naturals)
     let shapes = web.layout.Shapes.new(page, page.at(0.0), fonts, shelves.shelf.naturals)
     let film = Film { page: move page, files: nested.files.clone(), findings: [], fonts: move fonts, shapes: move shapes, shelf: shelves.shelf.clone(), stills: shelves.stills.clone(), clips: [], tracks: [], scripted: [], pace: Pace {}, width: 0, height: 0, fps, frames: 0 }
     film.finish(found, mut report)

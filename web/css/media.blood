@@ -1,0 +1,212 @@
+namespace web.css
+
+pub enum Query {
+    Known(bool)
+    Compare { side: str, low: Option<f64>, high: Option<f64>, open_low: bool, open_high: bool }
+    Portrait(bool)
+    Not(Vec<Query>)
+    All(Vec<Query>)
+    One(Vec<Query>)
+}
+
+@derive(Copy)
+pub struct Screen { width: f64, height: f64 }
+
+pub fn Query.holds(q: Query, screen: Screen) -> bool {
+    match q {
+        .Known(v) => v
+        .Compare { side, low, high, open_low, open_high } => {
+            let v = match side {
+                "width" => screen.width
+                "height" => screen.height
+                _ => if screen.height > 0.0 { screen.width / screen.height } else { 0.0 }
+            }
+            let above = if low is .Some(l) { v > l || (!open_low && std.f64.abs(v - l) < 0.000001) } else { true }
+            let below = if high is .Some(h) { v < h || (!open_high && std.f64.abs(v - h) < 0.000001) } else { true }
+            above && below
+        }
+        .Portrait(v) => (screen.height >= screen.width) == v
+        .Not(inner) => !inner[0].holds(screen)
+        .All(inner) => {
+            for each in inner { if !each.holds(screen) { return false } }
+            true
+        }
+        .One(inner) => {
+            for each in inner { if each.holds(screen) { return true } }
+            false
+        }
+    }
+}
+
+fn Query.settled(q: Query) -> Option<bool> {
+    match q {
+        .Known(v) => .Some(v)
+        .Compare { .. } | .Portrait(_) => .None
+        .Not(inner) => if inner[0].settled() is .Some(v) { .Some(!v) } else { .None }
+        .All(inner) => {
+            let open = false
+            for each in inner { if each.settled() is .Some(v) { if !v { return .Some(false) } } else { open = true } }
+            if open { .None } else { .Some(true) }
+        }
+        .One(inner) => {
+            let open = false
+            for each in inner { if each.settled() is .Some(v) { if v { return .Some(true) } } else { open = true } }
+            if open { .None } else { .Some(false) }
+        }
+    }
+}
+
+fn query_size(text: str, side: str) -> Option<f64> {
+    if side != "ratio" { return pixels(text, Units {}) }
+    let parts = split_top(text, SLASH)
+    if parts.is_empty() || parts.len() > 2 { return .None }
+    let .Some(a) = plain_number(parts[0], Units {}) else { return .None }
+    let .Some(b) = (if parts.len() == 2 { plain_number(parts[1], Units {}) } else { Option.Some(1.0f64) }) else { return .None }
+    if b > 0.0 { .Some(a / b) } else { .None }
+}
+
+fn query_side(name: str) -> Option<str> {
+    match name {
+        "width" | "device-width" => .Some("width")
+        "height" | "device-height" => .Some("height")
+        "aspect-ratio" | "device-aspect-ratio" => .Some("ratio")
+        _ => .None
+    }
+}
+
+fn named_feature(name: str, value: str) -> Option<Query> {
+    if name == "orientation" { return if value == "portrait" || value == "landscape" { .Some(.Portrait(value == "portrait")) } else { .None } }
+    let ours = match name {
+        "prefers-reduced-motion" | "prefers-contrast" | "prefers-reduced-transparency" | "prefers-reduced-data" => "no-preference"
+        "prefers-color-scheme" => "light"
+        "hover" | "any-hover" => "hover"
+        "pointer" | "any-pointer" => "fine"
+        "forced-colors" | "inverted-colors" => "none"
+        "scripting" => "enabled"
+        "update" => "fast"
+        "display-mode" => "browser"
+        "color-gamut" => "srgb"
+        "dynamic-range" => "standard"
+        "grid" | "monochrome" => "0"
+        "color" => "8"
+        "resolution" => return if number_with(value, "dppx") is .Some(v) { .Some(.Known(v == 1.0)) } else { .None }
+        "min-resolution" | "-webkit-min-device-pixel-ratio" => {
+            for unit in [("dppx", 1.0f64), ("x", 1.0), ("dpi", 96.0), ("", 1.0)] { if number_with(value, unit.0) is .Some(v) { return .Some(.Known(v / unit.1 <= 1.0)) } }
+            return .None
+        }
+        _ => return .None
+    }
+    .Some(.Known(if value.is_empty() { ours != "none" && ours != "no-preference" && ours != "0" } else { value == ours }))
+}
+
+fn feature(text: str) -> Option<Query> {
+    if text.contains("<") || text.contains(">") || (text.contains("=") && !text.contains(":")) { return compared(text) }
+    let colon = text.find(":") ?? text.len()
+    let name = text[0..colon].trim()
+    let value = if colon < text.len() { text[colon + 1..text.len()].trim() } else { "" }
+    let starts_low = name.starts_with("min-")
+    let starts_high = name.starts_with("max-")
+    let bare = if starts_low || starts_high { name[4..name.len()].clone() } else { name.clone() }
+    let .Some(side) = query_side(bare) else { return named_feature(name, value) }
+    if value.is_empty() { return if starts_low || starts_high { .None } else { .Some(.Known(true)) } }
+    let .Some(v) = query_size(value, side) else { return .None }
+    .Some(.Compare { side, low: if starts_high { .None } else { .Some(v) }, high: if starts_low { .None } else { .Some(v) }, open_low: false, open_high: false })
+}
+
+fn compared(text: str) -> Option<Query> {
+    let words = split_top(text.replace("<=", " le ").replace(">=", " ge ").replace("<", " < ").replace(">", " > ").replace("=", " = "), SPACE)
+    if words.len() != 3 && words.len() != 5 { return .None }
+    let middle: u64 = if words.len() == 5 || query_side(words[2]).is_some() { 2 } else { 0 }
+    let .Some(side) = query_side(words[middle]) else { return .None }
+    let low: Option<f64> = .None
+    let high: Option<f64> = .None
+    let open_low = false
+    let open_high = false
+    let places: Vec<(u64, u64)> = if words.len() == 5 { [(0, 1), (4, 3)] } else if middle == 2 { [(0, 1)] } else { [(2, 1)] }
+    for (at, sign_at) in places {
+        let .Some(v) = query_size(words[at], side) else { return .None }
+        let sign = words[sign_at].clone()
+        let flipped = at < middle
+        let is_low = if flipped { sign == "<" || sign == "le" } else { sign == ">" || sign == "ge" }
+        if sign == "=" {
+            low = .Some(v)
+            high = .Some(v)
+        } else if is_low {
+            low = .Some(v)
+            open_low = sign == "<" || sign == ">"
+        } else {
+            high = .Some(v)
+            open_high = sign == "<" || sign == ">"
+        }
+    }
+    .Some(.Compare { side, low, high, open_low, open_high })
+}
+
+fn joined_queries(words: [str], supports: bool) -> Option<Query> {
+    if words.is_empty() { return .None }
+    if lower(words[0]) == "not" {
+        let .Some(inner) = joined_queries(words[1..words.len()], supports) else { return .None }
+        return .Some(.Not([inner]))
+    }
+    let parts: Vec<Query> = []
+    let link = ""
+    for i in 0..words.len() {
+        let word = lower(words[i])
+        if i % 2 == 1 {
+            if (word != "and" && word != "or") || (!link.is_empty() && link != word) { return .None }
+            link = move word
+            continue
+        }
+        let .Some(one) = one_query(words[i], supports) else { return .None }
+        parts.push(one)
+    }
+    if words.len() % 2 == 0 { return .None }
+    if link == "or" { .Some(.One(parts)) } else { .Some(.All(parts)) }
+}
+
+fn one_query(word: str, supports: bool) -> Option<Query> {
+    if !word.starts_with("(") {
+        if supports {
+            let .Some(call) = call_of(word) else { return .None }
+            return if call.name == "selector" { .Some(.Known(selectors(call.args).is_some())) } else { .None }
+        }
+        return match lower(word) {
+            "screen" | "all" => .Some(.Known(true))
+            "print" | "speech" | "tty" | "tv" | "projection" | "handheld" | "braille" | "embossed" | "aural" => .Some(.Known(false))
+            _ => .None
+        }
+    }
+    let close = closing_paren(word, 0)
+    if close + 1 != word.len() { return .None }
+    let inner = word[1..close].trim()
+    if inner.starts_with("(") || lower(inner).starts_with("not ") || (supports && lower(inner).starts_with("selector(")) { return joined_queries(split_top(inner, SPACE), supports) }
+    if !supports { return feature(lower(inner)) }
+    let colon = inner.find(":") catch { NotFound => return .None }
+    let name = inner[0..colon].trim()
+    if name.starts_with("--") { return .Some(.Known(true)) }
+    let result = judge(plain_name(lower(name)), inner[colon + 1..inner.len()].trim())
+    .Some(.Known(result != .BadValue && result != .UnknownProperty))
+}
+
+pub fn media_query(text: str) -> Option<Query> {
+    if text.trim().is_empty() { return .Some(.Known(true)) }
+    if is_too_deep(text) { return .None }
+    let any: Vec<Query> = []
+    for part in split_top(text, COMMA) {
+        let words = split_top(part.replace(")and", ") and").replace("and(", "and ("), SPACE)
+        if !words.is_empty() && lower(words[0]) == "only" { words = words[1..words.len()].to_vec() }
+        let .Some(one) = joined_queries(words, false) else { return .None }
+        any.push(one)
+    }
+    .Some(.One(any))
+}
+
+fn supports_query(text: str) -> Option<Query> { if is_too_deep(text) { .None } else { joined_queries(split_top(text, SPACE), true) } }
+
+fn nested_selector(prelude: str, parent: str) -> str {
+    if parent.is_empty() { return prelude.clone() }
+    let out: Vec<str> = []
+    let whole = ":is($parent)"
+    for part in split_top(prelude, COMMA) { out.push(if part.contains("&") { part.replace("&", whole) } else { "$whole $part" }) }
+    std.text.join(out, ", ")
+}

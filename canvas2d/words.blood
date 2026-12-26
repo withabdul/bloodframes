@@ -78,7 +78,7 @@ fn font_from(value: str) -> Option<text.TextStyle> {
     let draft = web.css.Draft.new()
     draft.style.font_size = 10.0
     let known = draft.set("font", value, web.css.Units { em: 10.0 })
-    if !(known is .Applied | .Approximate) || draft.style.font_family.is_empty() || !(draft.style.font_size >= 0.0) { return .None }
+    if !(known is .Applied) || draft.style.font_family.is_empty() || !(draft.style.font_size >= 0.0) { return .None }
     .Some(text.TextStyle { families: draft.style.font_family.clone(), size: draft.style.font_size, weight: draft.style.font_weight, italic: draft.style.italic })
 }
 

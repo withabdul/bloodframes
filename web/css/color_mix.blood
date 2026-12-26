@@ -1,0 +1,241 @@
+namespace web.css
+
+@derive(Copy, Eq, Show)
+enum Space { Srgb, Linear, Oklab, Oklch, Hsl, Hwb }
+
+@derive(Copy)
+struct Tones { x: f64, y: f64, z: f64 }
+
+fn space_named(name: str) -> Option<Space> {
+    .Some(match name {
+        "srgb" => .Srgb
+        "srgb-linear" => .Linear
+        "oklab" => .Oklab
+        "oklch" => .Oklch
+        "hsl" => .Hsl
+        "hwb" => .Hwb
+        _ => return .None
+    })
+}
+
+fn linear_light(v: f64) -> f64 {
+    let size = std.f64.abs(v)
+    let out = if size <= 0.04045 { size / 12.92 } else { std.f64.pow((size + 0.055) / 1.055, 2.4) }
+    if v < 0.0 { -out } else { out }
+}
+
+fn screen_light(v: f64) -> f64 {
+    let size = std.f64.abs(v)
+    let out = if size <= 0.0031308 { size * 12.92 } else { 1.055 * std.f64.pow(size, 1.0 / 2.4) - 0.055 }
+    if v < 0.0 { -out } else { out }
+}
+
+fn cube_root(v: f64) -> f64 { if v < 0.0 { -std.f64.pow(-v, 1.0 / 3.0) } else if v == 0.0 { 0.0 } else { std.f64.pow(v, 1.0 / 3.0) } }
+
+fn oklab_of(c: web.style.Rgba) -> Tones {
+    let r = linear_light(c.r)
+    let g = linear_light(c.g)
+    let b = linear_light(c.b)
+    let l = cube_root(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+    let m = cube_root(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+    let s = cube_root(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+    Tones {
+        x: 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s
+        y: 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
+        z: 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+    }
+}
+
+fn in_gamut(v: f64) -> f64 { std.f64.clamp(screen_light(v), 0.0, 1.0) }
+
+fn from_oklab(t: Tones, a: f64) -> web.style.Rgba {
+    let l = t.x + 0.3963377774 * t.y + 0.2158037573 * t.z
+    let m = t.x - 0.1055613458 * t.y - 0.0638541728 * t.z
+    let s = t.x - 0.0894841775 * t.y - 1.2914855480 * t.z
+    l = l * l * l
+    m = m * m * m
+    s = s * s * s
+    web.style.Rgba {
+        r: in_gamut(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s)
+        g: in_gamut(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s)
+        b: in_gamut(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s)
+        a
+    }
+}
+
+fn hue_of(c: web.style.Rgba) -> f64 {
+    let most = std.f64.max(c.r, std.f64.max(c.g, c.b))
+    let least = std.f64.min(c.r, std.f64.min(c.g, c.b))
+    let reach = most - least
+    if reach <= 0.0 { return 0.0 }
+    let sixth = if most == c.r { (c.g - c.b) / reach } else if most == c.g { (c.b - c.r) / reach + 2.0 } else { (c.r - c.g) / reach + 4.0 }
+    std.f64.rem_euclid(sixth * 60.0, 360.0)
+}
+
+fn tones_of(c: web.style.Rgba, space: Space) -> Tones {
+    let most = std.f64.max(c.r, std.f64.max(c.g, c.b))
+    let least = std.f64.min(c.r, std.f64.min(c.g, c.b))
+    match space {
+        .Srgb => Tones { x: c.r, y: c.g, z: c.b }
+        .Linear => Tones { x: linear_light(c.r), y: linear_light(c.g), z: linear_light(c.b) }
+        .Oklab => oklab_of(c)
+        .Oklch => {
+            let lab = oklab_of(c)
+            Tones { x: lab.x, y: std.f64.hypot(lab.y, lab.z), z: std.f64.rem_euclid(std.f64.atan2(lab.z, lab.y) * 180.0 / std.f64.PI, 360.0) }
+        }
+        .Hsl => {
+            let light = (most + least) * 0.5
+            let room = 1.0 - std.f64.abs(2.0 * light - 1.0)
+            Tones { x: light, y: if room > 0.0 { (most - least) / room } else { 0.0 }, z: hue_of(c) }
+        }
+        .Hwb => Tones { x: least, y: 1.0 - most, z: hue_of(c) }
+    }
+}
+
+fn from_hwb(hue: f64, white: f64, black: f64, a: f64) -> web.style.Rgba {
+    let w = std.f64.clamp(white, 0.0, 1.0)
+    let k = std.f64.clamp(black, 0.0, 1.0)
+    if w + k >= 1.0 {
+        let gray = w / (w + k)
+        return web.style.Rgba { r: gray, g: gray, b: gray, a }
+    }
+    let pure = from_hsl(hue / 360.0, 1.0, 0.5, a)
+    let room = 1.0 - w - k
+    web.style.Rgba { r: pure.r * room + w, g: pure.g * room + w, b: pure.b * room + w, a }
+}
+
+fn from_oklch(light: f64, chroma: f64, hue: f64, a: f64) -> web.style.Rgba {
+    let turn = hue * std.f64.PI / 180.0
+    from_oklab(Tones { x: light, y: chroma * std.f64.cos(turn), z: chroma * std.f64.sin(turn) }, a)
+}
+
+fn from_tones(t: Tones, space: Space, a: f64) -> web.style.Rgba {
+    match space {
+        .Srgb => web.style.Rgba { r: t.x, g: t.y, b: t.z, a }
+        .Linear => web.style.Rgba { r: in_gamut(t.x), g: in_gamut(t.y), b: in_gamut(t.z), a }
+        .Oklab => from_oklab(t, a)
+        .Oklch => from_oklch(t.x, t.y, t.z, a)
+        .Hsl => from_hsl(t.z / 360.0, t.y, t.x, a)
+        .Hwb => from_hwb(t.z, t.x, t.y, a)
+    }
+}
+
+fn is_round(space: Space) -> bool { space is .Oklch | .Hsl | .Hwb }
+
+fn has_no_hue(t: Tones, space: Space) -> bool {
+    match space {
+        .Oklch => t.y < 0.000004
+        .Hsl => t.y < 0.000001
+        .Hwb => t.x + t.y > 0.999999
+        _ => false
+    }
+}
+
+fn mix_hue(from: f64, to: f64, k: f64, way: str) -> f64 {
+    let gap = to - from
+    match way {
+        "longer" => { if gap > 0.0 && gap < 180.0 { gap -= 360.0 } else if gap > -180.0 && gap <= 0.0 { gap += 360.0 } }
+        "increasing" => { if gap < 0.0 { gap += 360.0 } }
+        "decreasing" => { if gap > 0.0 { gap -= 360.0 } }
+        _ => { if gap > 180.0 { gap -= 360.0 } else if gap < -180.0 { gap += 360.0 } }
+    }
+    std.f64.rem_euclid(from + gap * k, 360.0)
+}
+
+struct Share { color: web.style.Rgba, part: Option<f64> }
+
+fn share(text: str, current: web.style.Rgba) -> Option<Share> {
+    let part: Option<f64> = .None
+    let tint: Option<web.style.Rgba> = .None
+    for word in split_top(text, SPACE) {
+        let percent = if word.ends_with("%") || word.starts_with("calc(") { fraction(word) } else { Option.None<f64> }
+        if percent is .Some(v) && part.is_none() {
+            if word.ends_with("%") && (v < 0.0 || v > 1.0) { return .None }
+            part = .Some(std.f64.clamp(v, 0.0, 1.0))
+        } else if tint.is_none() { tint = color(word, current) } else { return .None }
+    }
+    let .Some(found) = tint else { return .None }
+    .Some(Share { color: found, part })
+}
+
+fn color_mix(args: str, current: web.style.Rgba) -> Option<web.style.Rgba> {
+    let parts = split_top(args, COMMA)
+    if parts.len() != 3 { return .None }
+    let how = split_top(lower(parts[0]), SPACE)
+    if (how.len() != 2 && how.len() != 4) || how[0] != "in" { return .None }
+    let .Some(space) = space_named(how[1]) else { return .None }
+    if how.len() == 4 && (!is_round(space) || how[3] != "hue") { return .None }
+    let .Some(a) = share(parts[1], current) else { return .None }
+    let .Some(b) = share(parts[2], current) else { return .None }
+    let first = a.part ?? (if b.part is .Some(v) { 1.0 - v } else { 0.5 })
+    let second = b.part ?? 1.0 - first
+    let sum = first + second
+    if sum <= 0.0 { return .None }
+    mixed_colors(a.color, b.color, second / sum, space, if how.len() == 4 { how[2].clone() } else { "shorter" }, std.f64.min(sum, 1.0))
+}
+
+fn mixed_colors(a: web.style.Rgba, b: web.style.Rgba, k: f64, space: Space, way: str, strength: f64) -> Option<web.style.Rgba> {
+    let from = tones_of(a, space)
+    let to = tones_of(b, space)
+    let alpha = blend(a.a, b.a, k)
+    if alpha <= 0.0 { return .Some(web.style.Rgba {}) }
+    let out = Tones { x: blend(from.x * a.a, to.x * b.a, k) / alpha, y: blend(from.y * a.a, to.y * b.a, k) / alpha, z: blend(from.z * a.a, to.z * b.a, k) / alpha }
+    if is_round(space) {
+        if has_no_hue(from, space) || a.a <= 0.0 { from.z = to.z }
+        if has_no_hue(to, space) || b.a <= 0.0 { to.z = from.z }
+        out.z = mix_hue(from.z, to.z, k, way)
+    }
+    .Some(from_tones(out, space, alpha * strength))
+}
+
+fn amount(text: str, whole: f64) -> Option<f64> {
+    if text == "none" { return .Some(0.0) }
+    if number_with(text, "%") is .Some(v) { return .Some(v / 100.0 * whole) }
+    number(text)
+}
+
+fn hue(text: str) -> Option<f64> {
+    if text == "none" { return .Some(0.0) }
+    let plain = number(text)
+    if plain.is_some() { plain } else { degrees(text) }
+}
+
+fn wide_color(name: str, args: str, a: f64) -> Option<web.style.Rgba> {
+    let parts = color_args(args)
+    if name == "color" {
+        if parts.len() < 4 { return .None }
+        let .Some(space) = space_named(lower(parts[0])) else { return .None }
+        if space != .Srgb && space != .Linear { return .None }
+        let .Some(x) = amount(parts[1], 1.0) else { return .None }
+        let .Some(y) = amount(parts[2], 1.0) else { return .None }
+        let .Some(z) = amount(parts[3], 1.0) else { return .None }
+        let held = from_tones(Tones { x, y, z }, space, a)
+        return .Some(web.style.Rgba { r: std.f64.clamp(held.r, 0.0, 1.0), g: std.f64.clamp(held.g, 0.0, 1.0), b: std.f64.clamp(held.b, 0.0, 1.0), a })
+    }
+    if parts.len() < 3 { return .None }
+    if name == "hwb" {
+        let .Some(h) = hue(parts[0]) else { return .None }
+        let .Some(w) = number_with(parts[1], "%") else { return .None }
+        let .Some(k) = number_with(parts[2], "%") else { return .None }
+        return .Some(from_hwb(h, w / 100.0, k / 100.0, a))
+    }
+    let .Some(light) = amount(parts[0], 1.0) else { return .None }
+    let .Some(second) = amount(parts[1], 0.4) else { return .None }
+    let l = std.f64.clamp(light, 0.0, 1.0)
+    if name == "oklch" {
+        let .Some(h) = hue(parts[2]) else { return .None }
+        return .Some(from_oklch(l, std.f64.max(second, 0.0), h, a))
+    }
+    if name != "oklab" { return .None }
+    let .Some(third) = amount(parts[2], 0.4) else { return .None }
+    .Some(from_oklab(Tones { x: l, y: second, z: third }, a))
+}
+
+fn system_color(name: str) -> Option<u32> {
+    match name {
+        "canvas" | "field" => .Some(0xffffff)
+        "canvastext" | "fieldtext" | "buttontext" => .Some(0x000000)
+        "linktext" => .Some(0x0000ee)
+        _ => .None
+    }
+}

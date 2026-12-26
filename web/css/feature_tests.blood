@@ -1,0 +1,66 @@
+namespace web.css
+
+fn rules_in(text: str, width: f64, height: f64) -> u64 {
+    let sheet = Sheet.parse(text, "s.css", 1)
+    assert codes(sheet).is_empty()
+    sheet.fit_screen(Screen { width, height })
+    let n: u64 = 0
+    for rule in sheet.rules { if !rule.off && !rule.decls.is_empty() { n += 1 } }
+    n
+}
+
+test "media queries look at the film" {
+    let cases = [
+        ("(max-aspect-ratio: 9/16)", false, true), ("(min-width: 1000px)", true, true), ("(width >= 1921px)", false, false), ("(1000px <= width < 1920px)", false, true)
+        ("(orientation: portrait)", false, true), ("not (orientation: portrait)", true, false), ("print", false, false), ("screen and (min-height: 1081px)", false, true), ("print, (width: 1920px)", true, false)
+        ("(prefers-reduced-motion: reduce)", false, false), ("(prefers-reduced-motion: no-preference)", true, true), ("(hover: hover) and (pointer: fine)", true, true), ("only screen", true, true)
+    ]
+    for case in cases {
+        let sheet = "@media ${case.0} { a { color: red } }"
+        std.r#test.assert_eq("${case.0} wide", rules_in(sheet, 1920.0, 1080.0) == 1, case.1)
+        std.r#test.assert_eq("${case.0} tall", rules_in(sheet, 1080.0, 1920.0) == 1, case.2)
+    }
+    assert codes(Sheet.parse("@media (min-moon: 3px) { a { color: red } }", "s.css", 1)) == ["unsupported-at-rule"]
+}
+
+test "supports, nesting and imports" {
+    assert rules_in("@supports (display: grid) { a { color: red } } @supports not (display: grid) { b { color: red } } @supports (nope: 1) or (color: red) { i { color: red } }", 10.0, 10.0) == 2
+    let sheet = Sheet.parse("@import url(\"a.css\"); @import 'b.css' screen; @import 'c.css' print; .a, #b { color: red; & .c { color: red } > p { color: red } &.d { color: red } @media (min-width: 5px) { color: blue } }", "s.css", 1)
+    assert codes(sheet).is_empty() && [i.href.clone() for i in sheet.imports] == ["a.css", "b.css"]
+    let d = web.markup.parse("<body><div class='a d'><p class=c></p></div></body>", "a.html").document
+    let hits: Vec<str> = []
+    for rule in sheet.rules { for n in d.in_order() { if d.is_element(n) && matches_any(d, n, rule.selectors) { hits.push(d.tag(n).clone()) } } }
+    assert hits == ["div", "p", "p", "div", "div"]
+    let deep = "${std.text.repeat("a, b { ", 60)}color: red${std.text.repeat("}", 60)}"
+    assert Sheet.parse(deep, "s.css", 1).rules.len() < 100
+}
+
+test "wide color forms" {
+    assert same(color("color-mix(in srgb, red 25%, blue)", WHITE), 63.75, 0.0, 191.25, 1.0)
+    assert same(color("color-mix(in srgb, red, transparent)", WHITE), 255.0, 0.0, 0.0, 0.5)
+    assert same(color("color-mix(in srgb, white 20%, black 20%)", WHITE), 127.5, 127.5, 127.5, 0.4)
+    assert same(color("oklch(1 0 0)", WHITE), 255.0, 255.0, 255.0, 1.0)
+    for bad in ["color-mix(in nowhere, red, blue)", "color-mix(in srgb, red)", "color-mix(in srgb, red 0%, blue 0%)", "oklch()"] { assert color(bad, WHITE).is_none() }
+}
+
+test "bad shapes, tracks and layers are refused" {
+    for pair in [
+        ("clip-path", "circle(-5px)"), ("clip-path", "polygon(1px)"), ("clip-path", "inset()"), ("clip-path", "path('M')"), ("grid-template-columns", "1fr -2fr"), ("grid-template-columns", "repeat(0, 1fr)")
+        ("grid-template-areas", "\"a b\" \"b a\""), ("aspect-ratio", "-1 / 2"), ("mask-image", "linear-gradient()"), ("perspective", "-5px"), ("background-size", "-1px"), ("grid-column", "0"), ("zoom", "2")
+    ] {
+        let d = Draft.new()
+        std.r#test.assert_eq("${pair.0}: ${pair.1}", d.set(pair.0, pair.1, Units {}) == .BadValue, true)
+    }
+}
+
+test "calc works for angles and shares, and never mixes units" {
+    assert degrees("calc(0.5 * 1turn + 10deg)") == .Some(190.0) && degrees("max(10deg, 20deg)") == .Some(20.0)
+    for bad in ["calc(10deg + 5px)", "calc(5)", "calc(10px)", "calc(1deg * 1deg)", "5"] { assert degrees(bad).is_none() }
+    assert length("calc(1deg * 3)", Units {}).is_none() && pixels("1turn", Units {}).is_none() && plain_number("calc(1deg)", Units {}).is_none()
+    assert same(color("color-mix(in srgb, red calc(110 * 1%), blue calc(-10 * 1%))", WHITE), 255.0, 0.0, 0.0, 1.0)
+    let d = Draft.new()
+    assert d.set("background", "conic-gradient(from calc(1 * 90deg), red 0 calc(25 * 1%), blue 0deg calc(2 * 180deg))", Units {}) == .Applied
+    assert d.set("border-radius", "10px 20px / 30px", Units {}) == .Applied && d.style.radius.tall[1] is .Px(v) && v == 30.0
+    assert d.set("border-radius", "10px / 1px / 2px", Units {}) == .BadValue && d.set("border-radius", "1px 2px 3px 4px 5px", Units {}) == .BadValue
+    assert d.set("-moz-appearance", "none", Units {}) == .NoEffect
+}

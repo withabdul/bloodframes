@@ -1,0 +1,168 @@
+namespace web.css
+
+fn reach_of(word: str, units: Units) -> Option<web.style.Reach> {
+    match word {
+        "closest-side" => .Some(.Near)
+        "farthest-side" => .Some(.Far)
+        _ => {
+            let .Some(size) = length(word, units) else { return .None }
+            if size is .Auto || is_below_zero(size) { .None } else { .Some(.Size(size)) }
+        }
+    }
+}
+
+fn round_cut(args: str, circle: bool, units: Units) -> Option<web.style.Cut> {
+    let words = split_top(lower(args), SPACE)
+    let x = web.style.Length.Percent(50.0)
+    let y = web.style.Length.Percent(50.0)
+    let at = words.index_of("at") ?? words.len()
+    if at < words.len() {
+        let .Some(spot) = place(std.text.join(words[at + 1..words.len()].to_vec(), " "), units) else { return .None }
+        x = spot.0
+        y = spot.1
+    }
+    let sizes: Vec<web.style.Reach> = []
+    for i in 0..at {
+        let .Some(size) = reach_of(words[i], units) else { return .None }
+        sizes.push(size)
+    }
+    if sizes.is_empty() { return .Some(.Round { circle, rx: .Near, ry: .Near, x, y }) }
+    if circle != (sizes.len() == 1) || sizes.len() > 2 { return .None }
+    .Some(.Round { circle, rx: sizes[0], ry: sizes[sizes.len() - 1], x, y })
+}
+
+fn corners_of(text: str, units: Units) -> Option<web.style.Corners> {
+    let d = Draft.new()
+    if d.set("border-radius", text, units) == .Applied { .Some(d.style.radius) } else { .None }
+}
+
+fn inset_cut(args: str, units: Units) -> Option<web.style.Cut> {
+    let words = split_top(lower(args), SPACE)
+    let at = words.index_of("round") ?? words.len()
+    let .Some(parts) = four(words[0..at]) else { return .None }
+    let edges = web.style.Edges {}
+    for i in 0..4u64 {
+        let .Some(v) = length(parts[i], units) else { return .None }
+        if v is .Auto { return .None }
+        put_edge(mut edges, i, v)
+    }
+    if at >= words.len() { return .Some(.Inset { edges, radius: web.style.Corners {} }) }
+    let .Some(radius) = corners_of(std.text.join(words[at + 1..words.len()].to_vec(), " "), units) else { return .None }
+    .Some(.Inset { edges, radius })
+}
+
+fn fill_rule(word: str) -> Option<bool> { if word == "evenodd" { .Some(true) } else if word == "nonzero" { .Some(false) } else { .None } }
+
+fn polygon_cut(args: str, units: Units) -> Option<web.style.Cut> {
+    let parts = split_top(lower(args), COMMA)
+    let rule = fill_rule(parts[0])
+    let from: u64 = if rule.is_some() { 1 } else { 0 }
+    let points: Vec<(web.style.Length, web.style.Length)> = []
+    for part in parts[from..parts.len()] {
+        let words = split_top(part, SPACE)
+        if words.len() != 2 { return .None }
+        let .Some(x) = length(words[0], units) else { return .None }
+        let .Some(y) = length(words[1], units) else { return .None }
+        if x is .Auto || y is .Auto { return .None }
+        points.push((x, y))
+    }
+    if points.is_empty() { return .None }
+    .Some(.Polygon { points, even_odd: rule ?? false })
+}
+
+fn path_cut(args: str) -> Option<web.style.Cut> {
+    let parts = split_top(args, COMMA)
+    let rule = fill_rule(lower(parts[0]))
+    if rule.is_some() != (parts.len() == 2) || parts.len() > 2 { return .None }
+    let text = parts[parts.len() - 1].clone()
+    if !text.starts_with("\"") && !text.starts_with("'") { return .None }
+    let inner = unquote(text)
+    let steps = web.svg_path.parse(inner) catch { web.svg_path.PathError.Syntax { .. } => return .None }
+    .Some(.Path { text: inner, steps, even_odd: rule ?? false })
+}
+
+fn cut_of(value: str, units: Units) -> Option<web.style.Cut> {
+    let words = split_top(value, SPACE)
+    let kept = [word.clone() for word in words if lower(word) != "border-box"]
+    if kept.len() != 1 { return .None }
+    let .Some(call) = call_of(kept[0]) else { return .None }
+    match call.name {
+        "inset" => inset_cut(call.args, units)
+        "circle" => round_cut(call.args, true, units)
+        "ellipse" => round_cut(call.args, false, units)
+        "polygon" => polygon_cut(call.args, units)
+        "path" => path_cut(call.args)
+        "url" => {
+            let name = unquote(call.args)
+            if name.starts_with("#") && name.len() > 1 { .Some(.Shape(name[1..name.len()].clone())) } else { .None }
+        }
+        _ => .None
+    }
+}
+
+fn mix_reach(a: web.style.Reach, b: web.style.Reach, k: f64) -> Option<web.style.Reach> {
+    if a is .Size(x) && b is .Size(y) { return .Some(.Size(mix_size(x, y, k))) }
+    if (a is .Near && b is .Near) || (a is .Far && b is .Far) { return .Some(a) }
+    .None
+}
+
+fn mix_corners(a: web.style.Corners, b: web.style.Corners, k: f64) -> web.style.Corners {
+    let out = web.style.Corners {}
+    for i in 0..4u64 {
+        put_corner(mut out, i, mix_size(corner(a, i), corner(b, i), k))
+        out.tall[i] = mix_tall(a, b, i, k)
+    }
+    out
+}
+
+fn mix_steps(a: [web.picture.Step], b: [web.picture.Step], k: f64) -> Option<Vec<web.picture.Step>> {
+    if a.len() != b.len() { return .None }
+    let out: Vec<web.picture.Step> = []
+    for i in 0..a.len() {
+        out.push(match (a[i], b[i]) {
+            (.Move { x: p, y: q }, .Move { x, y }) => .Move { x: blend(p, x, k), y: blend(q, y, k) }
+            (.Line { x: p, y: q }, .Line { x, y }) => .Line { x: blend(p, x, k), y: blend(q, y, k) }
+            (.Quad { cx: m, cy: n, x: p, y: q }, .Quad { cx, cy, x, y }) => .Quad { cx: blend(m, cx, k), cy: blend(n, cy, k), x: blend(p, x, k), y: blend(q, y, k) }
+            (.Cubic { ax: g, ay: h, bx: m, by: n, x: p, y: q }, .Cubic { ax, ay, bx, by, x, y }) => .Cubic {
+                ax: blend(g, ax, k), ay: blend(h, ay, k), bx: blend(m, bx, k), by: blend(n, by, k), x: blend(p, x, k), y: blend(q, y, k)
+            }
+            (.Close, .Close) => .Close
+            _ => return .None
+        })
+    }
+    .Some(out)
+}
+
+fn mix_cut(a: web.style.Cut, b: web.style.Cut, k: f64) -> Option<web.style.Cut> {
+    if a is .Inset { edges: x, radius: r } && b is .Inset { edges: y, radius: s } {
+        let edges = web.style.Edges {}
+        for i in 0..4u64 { put_edge(mut edges, i, mix_length(edge(x, i), edge(y, i), k)) }
+        return .Some(.Inset { edges, radius: mix_corners(r, s, k) })
+    }
+    if a is .Round { circle: ca, rx: arx, ry: ary, x: ax, y: ay } && b is .Round { circle: cb, rx: brx, ry: bry, x: bx, y: by } {
+        if ca != cb { return .None }
+        let .Some(rx) = mix_reach(arx, brx, k) else { return .None }
+        let .Some(ry) = mix_reach(ary, bry, k) else { return .None }
+        return .Some(.Round { circle: ca, rx, ry, x: mix_length(ax, bx, k), y: mix_length(ay, by, k) })
+    }
+    if a is .Polygon { points: p, even_odd: ea } && b is .Polygon { points: q, even_odd: eb } {
+        if p.len() != q.len() || ea != eb { return .None }
+        return .Some(.Polygon { points: [(mix_length(p[i].0, q[i].0, k), mix_length(p[i].1, q[i].1, k)) for i in 0..p.len()], even_odd: ea })
+    }
+    if a is .Path { text: _, steps: p, even_odd: ea } && b is .Path { text: _, steps: q, even_odd: eb } {
+        if ea != eb { return .None }
+        let .Some(steps) = mix_steps(p, q, k) else { return .None }
+        return .Some(.Path { text: "", steps, even_odd: ea })
+    }
+    .None
+}
+
+pub fn cuts_match(a: Option<web.style.Cut>, b: Option<web.style.Cut>) -> bool {
+    if a is .Some(x) && b is .Some(y) { return mix_cut(x, y, 0.0).is_some() }
+    a.is_none() && b.is_none()
+}
+
+fn mix_cuts(a: Option<web.style.Cut>, b: Option<web.style.Cut>, k: f64) -> Option<web.style.Cut> {
+    if a is .Some(x) && b is .Some(y) { if mix_cut(x, y, k) is .Some(found) { return .Some(found) } }
+    if k < 0.5 { a.clone() } else { b.clone() }
+}

@@ -1,0 +1,140 @@
+namespace web.compose
+
+const BOX: str = "position:absolute;background:#f00"
+
+fn one(style: str) -> canvas.Image needs { text.Shaper } { shown("<div id=a style=\"$BOX;$style\"></div>", [at("a", 0.0, 0.0, 40.0, 40.0)]) }
+
+fn is_red(img: canvas.Image, x: u64, y: u64) -> bool { is_near(pixel(img, x, y), 255, 0, 0) }
+fn is_bare(img: canvas.Image, x: u64, y: u64) -> bool { is_near(pixel(img, x, y), 255, 255, 255) }
+
+test "clip-path cuts every shape" {
+    provide { text.Shaper } {
+        let inset = one("clip-path:inset(10px 0 25% 5px)")
+        assert is_bare(inset, 20, 9) && is_red(inset, 20, 10) && is_red(inset, 5, 29) && is_bare(inset, 4, 20) && is_bare(inset, 20, 30)
+        let circle = one("clip-path:circle(50%)")
+        assert is_bare(circle, 3, 3) && is_red(circle, 20, 1) && is_red(circle, 7, 7)
+        let ellipse = one("clip-path:ellipse(10px 20px at 10px 50%)")
+        assert is_red(ellipse, 10, 2) && is_red(ellipse, 18, 20) && is_bare(ellipse, 22, 20)
+        let corner = one("clip-path:polygon(0 0, 100% 0, 0 100%)")
+        assert is_red(corner, 10, 10) && is_bare(corner, 30, 30)
+        let hole = one("clip-path:polygon(evenodd, 0 0, 40px 0, 40px 40px, 0 40px, 0 0, 10px 10px, 30px 10px, 30px 30px, 10px 30px, 10px 10px)")
+        assert is_red(hole, 5, 20) && is_bare(hole, 20, 20)
+        let path = one("clip-path:path('M0 0H20V40H0Z')")
+        assert is_red(path, 18, 20) && is_bare(path, 22, 20)
+        assert is_bare(one("clip-path:inset(60%)"), 20, 20)
+    }
+}
+
+test "clip-path animates and nests in groups" {
+    provide { text.Shaper } {
+        let half = shown("<style>@keyframes k { from { clip-path: inset(0 100% 0 0) } to { clip-path: inset(0) } } #a { animation: k 10s linear -5s both }</style><div id=a style=\"$BOX\"></div>", [at("a", 0.0, 0.0, 40.0, 40.0)])
+        assert is_red(half, 18, 20) && is_bare(half, 22, 20)
+        let nested = shown("<div id=o style=\"opacity:.5;transform:translate(20px,0)\"><div id=a style=\"$BOX;clip-path:inset(0 20px 0 0)\"></div></div>", [at("o", 0.0, 0.0, 40.0, 40.0), at("a", 0.0, 0.0, 40.0, 40.0)])
+        assert is_bare(nested, 18, 20) && is_near(pixel(nested, 30, 20), 255, 127, 127) && is_bare(nested, 42, 20)
+    }
+}
+
+test "masks fade and join" {
+    provide { text.Shaper } {
+        let fade = one("mask-image:linear-gradient(to right, #000, transparent)")
+        assert is_near(pixel(fade, 20, 20), 255, 130, 130) && is_near(pixel(fade, 0, 20), 255, 3, 3)
+        let old = one("-webkit-mask-image:linear-gradient(90deg, transparent 50%, #000 50%)")
+        assert is_bare(old, 10, 20) && is_red(old, 30, 20)
+        let both = one("mask-image:linear-gradient(90deg, transparent 50%, #000 50%), linear-gradient(transparent 50%, #000 50%);mask-composite:intersect")
+        assert is_bare(both, 10, 30) && is_bare(both, 30, 10) && is_red(both, 30, 30)
+    }
+}
+
+test "backdrop filters change what is behind" {
+    provide { text.Shaper } {
+        let spots = [at("a", 0.0, 0.0, 40.0, 40.0), at("b", 0.0, 0.0, 20.0, 40.0)]
+        let img = shown("<div id=a style=\"$BOX\"></div><div id=b style=\"position:absolute;backdrop-filter:invert(1)\"></div>", spots)
+        assert is_near(pixel(img, 10, 20), 0, 255, 255) && is_red(img, 30, 20)
+        let faint = shown("<div id=a style=\"$BOX\"></div><div id=b style=\"position:absolute;opacity:.5;backdrop-filter:invert(1)\"></div>", spots)
+        assert is_near(pixel(faint, 10, 20), 127, 127, 127)
+    }
+}
+
+test "conic, repeating, tiled and corner gradients" {
+    provide { text.Shaper } {
+        let conic = one("background:conic-gradient(red 25%, blue 0 50%, lime 0 75%, black 0)")
+        assert is_red(conic, 30, 10) && is_near(pixel(conic, 30, 30), 0, 0, 255) && is_near(pixel(conic, 10, 30), 0, 255, 0) && is_near(pixel(conic, 10, 10), 0, 0, 0)
+        let bars = one("background:repeating-linear-gradient(90deg, red 0 5px, blue 5px 10px)")
+        for x in [2u64, 12, 32] { assert is_red(bars, x, 7) && is_near(pixel(bars, x + 5, 7), 0, 0, 255) }
+        let tiles = one("background:linear-gradient(red 5px, blue 0) 0 0 / 10px 10px")
+        for y in [2u64, 12, 32] { assert is_red(tiles, 7, y) && is_near(pixel(tiles, 7, y + 5), 0, 0, 255) }
+        let slant = shown("<div id=a style=\"position:absolute;background:linear-gradient(to top right, #000, #fff)\"></div>", [at("a", 0.0, 0.0, 40.0, 20.0)])
+        assert is_near(pixel(slant, 0, 0), 127, 127, 127) && is_near(pixel(slant, 39, 19), 127, 127, 127) && is_near(pixel(slant, 0, 19), 0, 0, 0)
+    }
+}
+
+test "3D turns, perspective and depth order" {
+    provide { text.Shaper } {
+        let turned = shown("<div id=a style=\"$BOX;transform:rotateY(60deg)\"></div>", [at("a", 30.0, 10.0, 40.0, 40.0)])
+        assert is_bare(turned, 38, 30) && is_red(turned, 42, 30) && is_red(turned, 57, 30) && is_bare(turned, 61, 30)
+        let near_one = shown("<div id=p style=\"position:absolute;perspective:100px\"><div id=a style=\"$BOX;transform:translateZ(50px)\"></div></div>", [at("p", 0.0, 0.0, 100.0, 60.0), at("a", 40.0, 20.0, 20.0, 20.0)])
+        assert is_red(near_one, 31, 11) && is_red(near_one, 68, 48) && is_bare(near_one, 28, 30) && is_bare(near_one, 50, 8)
+        assert is_bare(one("transform:rotateY(180deg);backface-visibility:hidden"), 20, 20)
+        assert is_red(one("transform:rotateY(180deg)"), 20, 20)
+        let stacked = shown("<div id=p style=\"position:absolute;transform-style:preserve-3d\"><div id=a style=\"$BOX;transform:translateZ(10px)\"></div><div id=b style=\"position:absolute;background:#00f;transform:translateZ(-10px)\"></div></div>", [at("p", 0.0, 0.0, 40.0, 40.0), at("a", 0.0, 0.0, 40.0, 40.0), at("b", 0.0, 0.0, 40.0, 40.0)])
+        assert is_red(stacked, 20, 20)
+        let flat = shown("<div id=p style=\"position:absolute\"><div id=a style=\"$BOX;transform:translateZ(10px)\"></div><div id=b style=\"position:absolute;background:#00f;transform:translateZ(-10px)\"></div></div>", [at("p", 0.0, 0.0, 40.0, 40.0), at("a", 0.0, 0.0, 40.0, 40.0), at("b", 0.0, 0.0, 40.0, 40.0)])
+        assert is_near(pixel(flat, 20, 20), 0, 0, 255)
+    }
+}
+
+test "drop shadows, hue and blend modes" {
+    provide { text.Shaper } {
+        let cast = one("filter:drop-shadow(10px 0 0 #00f)")
+        assert is_red(cast, 39, 20) && is_near(pixel(cast, 45, 20), 0, 0, 255) && is_bare(cast, 52, 20)
+        assert is_near(pixel(one("filter:hue-rotate(180deg)"), 20, 20), 0, 109, 109)
+        let img = shown("<div id=a style=\"$BOX\"></div><div id=b style=\"position:absolute;background:#fff;mix-blend-mode:difference\"></div>", [at("a", 0.0, 0.0, 40.0, 40.0), at("b", 0.0, 0.0, 20.0, 40.0)])
+        assert is_near(pixel(img, 10, 20), 0, 255, 255)
+    }
+}
+
+fn drawn(inside: str) -> canvas.Image needs { text.Shaper } { shown("<svg id=s width=100 height=60>$inside</svg>", [at("s", 0.0, 0.0, 100.0, 60.0)]) }
+
+test "svg joins follow the default miter" {
+    provide { text.Shaper } {
+        let corner = "<path d='M20 45V20H45' fill=none stroke=red stroke-width=10"
+        assert is_red(drawn("$corner />"), 15, 15)
+        assert is_bare(drawn("$corner stroke-linejoin=bevel />"), 16, 16)
+        let round = drawn("$corner stroke-linejoin=round />")
+        assert is_bare(round, 15, 15) && is_red(round, 17, 17)
+        assert is_bare(drawn("$corner stroke-miterlimit=1 />"), 16, 16)
+    }
+}
+
+test "svg gradients, use, clip paths, masks and text" {
+    provide { text.Shaper } {
+        let ramp = drawn("<defs><linearGradient id=g><stop offset=0 stop-color=red /><stop offset=1 stop-color=blue /></linearGradient></defs><rect width=100 height=60 fill='url(#g)' />")
+        assert is_near(pixel(ramp, 0, 30), 254, 0, 1) && is_near(pixel(ramp, 50, 30), 126, 0, 129) && is_near(pixel(ramp, 99, 30), 1, 0, 254)
+        let copy = drawn("<defs><rect id=r width=10 height=10 fill=red /></defs><use href='#r' x=30 y=20 />")
+        assert is_bare(copy, 5, 5) && is_red(copy, 35, 25) && is_bare(copy, 42, 25)
+        let cut = drawn("<clipPath id=c><circle cx=30 cy=30 r=10 /></clipPath><rect width=60 height=60 fill=red clip-path='url(#c)' />")
+        assert is_red(cut, 30, 30) && is_bare(cut, 45, 30) && is_bare(cut, 22, 22)
+        let veil = drawn("<mask id=m><rect width=30 height=60 fill=white /></mask><rect width=60 height=60 fill=red mask='url(#m)' />")
+        assert is_red(veil, 20, 30) && is_bare(veil, 40, 30)
+        let words = drawn("<text x=50 y=50 font-size=50 text-anchor=middle fill=red>I</text>")
+        assert is_red(words, 50, 35) && is_bare(words, 10, 35) && is_bare(words, 90, 35)
+        assert is_bare(drawn("<use href='#nope' /><rect width=9 height=9 fill='url(#nope)' /><g id=l><use href='#l' /></g>"), 50, 30)
+    }
+}
+
+test "hostile effects keep the picture whole" {
+    provide { text.Shaper } {
+        for style in [
+            "clip-path:circle(0)", "clip-path:polygon(1e30px 1e30px, -1e30px 0, 0 -1e30px)", "clip-path:inset(-1e9px round 1e9px)", "clip-path:url(#gone)", "mask-image:linear-gradient(red 0 0)", "mask-size:0 0;mask-image:linear-gradient(red, red)"
+            "transform:perspective(0) rotateX(90deg)", "transform:perspective(1px) translateZ(1px)", "transform:perspective(10px) translateZ(1e30px)", "transform:rotate3d(0,0,0,45deg)", "transform:matrix3d(0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0)"
+            "background-size:0 0;background-image:linear-gradient(red, blue)", "background:linear-gradient(red, blue) 0 0 / 0.0001px 0.0001px", "background:repeating-linear-gradient(red 0, blue 0)", "background:repeating-conic-gradient(red, blue 1e-9deg)", "filter:drop-shadow(1e30px 0 1e30px red)", "backdrop-filter:blur(1e9px)"
+        ] { assert one(style).px.len() == 24000 }
+    }
+}
+
+test "corners can be ellipses" {
+    provide { text.Shaper } {
+        let img = one("border-radius:40px 0 0 0 / 10px 0 0 0")
+        assert is_bare(img, 1, 1) && is_red(img, 1, 12) && is_red(img, 25, 4) && is_bare(img, 8, 2)
+    }
+}

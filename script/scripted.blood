@@ -144,8 +144,11 @@ fn Scripted.dress(mut s: Scripted, styles: [web.style.Style]) -> web.compose.She
     let shelf = s.assets.shelves.shelf.clone()
     let late: Vec<(str, u64)> = []
     for node in s.page.order {
-        for fill in styles[node].background {
-            if fill is .Image { url, .. } && !shelf.urls.contains(url) { late.push((url.clone(), node)) }
+        for layer in styles[node].background {
+            if layer.fill is .Image { url } && !shelf.urls.contains(url) { late.push((url.clone(), node)) }
+        }
+        for layer in styles[node].mask {
+            if layer.fill is .Image { url } && !shelf.urls.contains(url) { late.push((url.clone(), node)) }
         }
         if s.page.document.tag(node) == "img" && s.page.document.attr(node, "src") is .Some(url) && !shelf.show(node, url) { late.push((url, node)) }
     }

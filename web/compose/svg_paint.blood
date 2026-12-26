@@ -1,0 +1,289 @@
+namespace web.compose
+
+const MOST_LINKS: u64 = 8
+
+fn link_of(d: web.dom.Document, node: u64) -> Option<str> {
+    let given = d.attr(node, "href") ?? d.attr(node, "xlink:href") ?? ""
+    if given.starts_with("#") && given.len() > 1 { .Some(given[1..given.len()].clone()) } else { .None }
+}
+
+fn is_gradient(tag: str) -> bool { tag == "lineargradient" || tag == "radialgradient" }
+
+fn gradient_chain(s: Scene, mut w: Work, name: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let next = Option.Some(name.clone())
+    while next is .Some(own) && out.len() < MOST_LINKS {
+        let .Some(node) = w.node_named(s, own) else { break }
+        if !is_gradient(s.document.tag(node)) || out.contains(node) { break }
+        out.push(node)
+        next = link_of(s.document, node)
+    }
+    out
+}
+
+fn from_chain(d: web.dom.Document, chain: [u64], name: str, same_kind: bool) -> Option<str> {
+    for node in chain {
+        if same_kind && d.tag(node) != d.tag(chain[0]) { continue }
+        if d.attr(node, name) is .Some(value) { return .Some(value.trim()) }
+    }
+    .None
+}
+
+fn size_in(text: str, whole: f64) -> f64 {
+    if web.css.number_with(text, "%") is .Some(p) { return p * whole / 100.0 }
+    if web.css.number(text) is .Some(v) { return v }
+    web.css.pixels(text, web.css.Units {}) ?? 0.0
+}
+
+fn svg_stops(s: Scene, chain: [u64], alpha: f64) -> Vec<web.style.Stop> {
+    let out: Vec<web.style.Stop> = []
+    for node in chain {
+        let floor = 0.0
+        for child in s.document.nodes[node].children {
+            if s.document.tag(child) != "stop" { continue }
+            floor = std.f64.max(floor, std.f64.clamp(size_in((s.document.attr(child, "offset") ?? "0").trim(), 1.0), 0.0, 1.0))
+            let style = s.styles[child]
+            out.push(web.style.Stop { at: floor, color: faded(style.stop_color, style.stop_alpha * alpha) })
+        }
+        if !out.is_empty() { return out }
+    }
+    out
+}
+
+fn matrix_of(steps: [web.style.Transform]) -> canvas.Affine {
+    let m = canvas.Affine {}
+    for step in steps { m = m.then(one_step(step, web.picture.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 })) }
+    m
+}
+
+fn chain_size(d: web.dom.Document, chain: [u64], name: str, normal: str, whole: f64) -> f64 { size_in(from_chain(d, chain, name, true) ?? normal.clone(), whole) }
+
+fn svg_paint(s: Scene, mut w: Work, from: str, color: Option<web.style.Rgba>, alpha: f64, own: web.picture.Rect, frame: web.picture.Rect) -> Option<web.picture.Paint> {
+    if w.clipping { return .Some(.Color(web.style.Rgba { a: 1.0 })) }
+    let plain: Option<web.picture.Paint> = if color is .Some(c) && c.a * alpha > 0.0 { .Some(.Color(faded(c, alpha))) } else { .None }
+    if from.is_empty() { return plain }
+    let chain = gradient_chain(s, mut w, from)
+    if chain.is_empty() { return plain }
+    let stops = svg_stops(s, chain, alpha)
+    if stops.is_empty() { return .None }
+    if stops.len() == 1 { return .Some(.Color(stops[0].color)) }
+    let d = s.document
+    let boxed = (from_chain(d, chain, "gradientunits", false) ?? "") != "userSpaceOnUse"
+    if boxed && is_empty(own) { return .None }
+    let wide = if boxed { 1.0 } else { frame.w }
+    let high = if boxed { 1.0 } else { frame.h }
+    let round = std.f64.sqrt((wide * wide + high * high) * 0.5)
+    let spread: web.picture.Spread = match from_chain(d, chain, "spreadmethod", false) ?? "pad" {
+        "repeat" => .Repeat
+        "reflect" => .Reflect
+        _ => .Pad
+    }
+    let map = if boxed { canvas.Affine { a: own.w, d: own.h, e: own.x, f: own.y } } else { canvas.Affine {} }
+    for node in chain {
+        if d.has_attr(node, "gradienttransform") || !s.styles[node].transform.is_empty() {
+            map = map.then(matrix_of(s.styles[node].transform))
+            break
+        }
+    }
+    let paint: web.picture.Paint = if d.tag(chain[0]) == "lineargradient" {
+        .Linear { x0: chain_size(d, chain, "x1", "0%", wide), y0: chain_size(d, chain, "y1", "0%", high), x1: chain_size(d, chain, "x2", "100%", wide), y1: chain_size(d, chain, "y2", "0%", high), stops, spread }
+    } else {
+        let x = chain_size(d, chain, "cx", "50%", wide)
+        let y = chain_size(d, chain, "cy", "50%", high)
+        let r = chain_size(d, chain, "r", "50%", round)
+        let fx = if from_chain(d, chain, "fx", true) is .Some(v) { size_in(v, wide) } else { x }
+        let fy = if from_chain(d, chain, "fy", true) is .Some(v) { size_in(v, high) } else { y }
+        if fx == x && fy == y { .Radial { x, y, rx: r, ry: r, stops, spread } } else { .Focal { x, y, r, fx, fy, stops, spread } }
+    }
+    .Some(.Placed { map, paint: [paint] })
+}
+
+fn steps_rect(steps: [web.picture.Step]) -> Option<web.picture.Rect> {
+    let x0 = std.f64.INFINITY
+    let y0 = std.f64.INFINITY
+    let x1 = -std.f64.INFINITY
+    let y1 = -std.f64.INFINITY
+    for line in flat_lines(steps) {
+        for p in line {
+            x0 = std.f64.min(x0, p.x)
+            y0 = std.f64.min(y0, p.y)
+            x1 = std.f64.max(x1, p.x)
+            y1 = std.f64.max(y1, p.y)
+        }
+    }
+    if x1 < x0 { .None } else { .Some(web.picture.Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }) }
+}
+
+fn is_group(tag: str) -> bool { tag == "g" || tag == "use" || tag == "a" || tag == "symbol" }
+
+fn joined_rects(a: Option<web.picture.Rect>, b: Option<web.picture.Rect>) -> Option<web.picture.Rect> {
+    let .Some(p) = a else { return b }
+    let .Some(q) = b else { return a }
+    let x = std.f64.min(p.x, q.x)
+    let y = std.f64.min(p.y, q.y)
+    .Some(web.picture.Rect { x, y, w: std.f64.max(p.x + p.w, q.x + q.w) - x, h: std.f64.max(p.y + p.h, q.y + q.h) - y })
+}
+
+fn moved_rect(r: web.picture.Rect, m: canvas.Affine) -> Option<web.picture.Rect> {
+    let steps: Vec<web.picture.Step> = []
+    for (x, y) in [(r.x, r.y), (r.x + r.w, r.y), (r.x + r.w, r.y + r.h), (r.x, r.y + r.h)] {
+        let p = m.apply(canvas.pt(x, y))
+        steps.push(if steps.is_empty() { .Move { x: p.x, y: p.y } } else { .Line { x: p.x, y: p.y } })
+    }
+    steps_rect(steps)
+}
+
+fn use_shift(d: web.dom.Document, node: u64, frame: web.picture.Rect) -> canvas.Affine {
+    if d.tag(node) == "use" { canvas.Affine { e: measure(d, node, "x", frame.w), f: measure(d, node, "y", frame.h) } } else { canvas.Affine {} }
+}
+
+fn shape_box(s: Scene, node: u64, frame: web.picture.Rect) -> Option<web.picture.Rect> {
+    if !s.document.is_element(node) || s.styles[node].display == .None { return .None }
+    if !is_group(s.document.tag(node)) { return steps_rect(shape_steps(s.document, node, s.styles[node], frame) ?? []) }
+    let out: Option<web.picture.Rect> = .None
+    let shift = use_shift(s.document, node, frame)
+    for child in s.document.nodes[node].children {
+        let .Some(own) = shape_box(s, child, frame) else { continue }
+        let base = if s.styles[child].svg_own_box { own } else { frame }
+        out = joined_rects(out, moved_rect(own, shift.then(matrix(s.styles[child], base, base))))
+    }
+    out
+}
+
+fn veil_marks(s: Scene, mut w: Work, node: u64, own: web.picture.Rect, corner: canvas.Pt, clips: bool) -> Vec<web.picture.Mark> needs { text.Shaper } {
+    if w.depth > MOST_LINKS { return [] }
+    let kept = std.mem.take(mut w.marks)
+    let was = w.clipping
+    w.clipping = clips
+    w.depth += 1
+    let d = s.document
+    let boxed = (d.attr(node, if clips { "clippathunits" } else { "maskcontentunits" }) ?? "") == "objectBoundingBox"
+    let map = if boxed { canvas.Affine { a: own.w, d: own.h, e: own.x, f: own.y } } else { canvas.Affine { e: corner.x, f: corner.y } }
+    let frame = if boxed { web.picture.Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 } } else { web.picture.Rect { x: 0.0, y: 0.0, w: own.w, h: own.h } }
+    if !clips {
+        let free = (d.attr(node, "maskunits") ?? "") == "userSpaceOnUse"
+        let wide = if free { own.w } else { 1.0 }
+        let high = if free { own.h } else { 1.0 }
+        let r = web.picture.Rect { x: size_in((d.attr(node, "x") ?? "-10%").trim(), wide), y: size_in((d.attr(node, "y") ?? "-10%").trim(), high), w: size_in((d.attr(node, "width") ?? "120%").trim(), wide), h: size_in((d.attr(node, "height") ?? "120%").trim(), high) }
+        let area = if free { moved(r, corner.x, corner.y) } else { web.picture.Rect { x: own.x + r.x * own.w, y: own.y + r.y * own.h, w: r.w * own.w, h: r.h * own.h } }
+        w.open(web.picture.Layer { clip: rect_steps(area) })
+    }
+    let style = s.styles[node]
+    w.open(web.picture.Layer { transform: map.then(if clips { matrix_of(style.transform) } else { canvas.Affine {} }) })
+    for child in d.nodes[node].children { paint_shape(s, mut w, child, frame) }
+    w.close()
+    if !clips { w.close() }
+    w.depth -= 1
+    w.clipping = was
+    std.mem.replace(mut w.marks, move kept)
+}
+
+struct Letters { node: u64, value: str }
+
+struct Chunk { x: Option<f64>, y: Option<f64>, dx: f64, dy: f64, items: Vec<Letters> }
+
+fn first_size(s: Scene, node: u64, name: str, whole: f64) -> Option<f64> {
+    let .Some(text) = s.document.attr(node, name) else { return .None }
+    let words = web.css.split_top(text.replace(",", " ").trim(), 32)
+    if words.is_empty() { return .None }
+    if web.css.number_with(words[0], "em") is .Some(v) { return .Some(v * s.styles[node].font_size) }
+    .Some(size_in(words[0], whole))
+}
+
+fn collect_letters(s: Scene, node: u64, frame: web.picture.Rect, mut chunks: Vec<Chunk>) {
+    let style = s.styles[node]
+    if style.display == .None { return }
+    let x = first_size(s, node, "x", frame.w)
+    let y = first_size(s, node, "y", frame.h)
+    let dx = first_size(s, node, "dx", frame.w) ?? 0.0
+    let dy = first_size(s, node, "dy", frame.h) ?? 0.0
+    if chunks.is_empty() || x.is_some() || y.is_some() || dx != 0.0 || dy != 0.0 { chunks.push(Chunk { x, y, dx, dy, items: [] }) }
+    for child in s.document.nodes[node].children {
+        if s.document.nodes[child].kind is .Text { value } { chunks[chunks.len() - 1].items.push(Letters { node: child, value: value.clone() }) } else if s.document.tag(child) == "tspan" || s.document.tag(child) == "a" { collect_letters(s, child, frame, mut chunks) }
+    }
+}
+
+struct Written { runs: Vec<web.box.TextRun>, width: f64 }
+
+fn write_chunk(s: Scene, chunk: Chunk) -> Written needs { text.Shaper } {
+    let items: Vec<text.Item> = []
+    for item in chunk.items {
+        let style = s.styles[item.node]
+        let own = web.layout.text_style(style)
+        own.white_space = .Some(if style.white_space is .Pre | .PreWrap { .Pre } else { .NoWrap })
+        items.push(.Text { value: web.layout.cased(item.value, style.text_case), style: own })
+    }
+    let out = Written { runs: [], width: 0.0 }
+    let paragraph = text.Paragraph.new(s.fonts, items, .NoWrap)
+    for line in paragraph.lines(s.fonts, std.f64.INFINITY) {
+        for part in line.parts { if !part.is_box { out.runs.push(web.box.TextRun { node: chunk.items[part.item].node, x: out.width, baseline: 0.0, part: part.clone() }) } }
+        out.width += line.width
+    }
+    out
+}
+
+fn line_shift(s: Scene, node: u64) -> f64 needs { text.Shaper } {
+    let style = s.styles[node]
+    let m = s.fonts.metrics(web.layout.text_style(style))
+    match style.svg_line {
+        .Alphabetic => 0.0
+        .Middle => m.x_height * 0.5
+        .Central => (m.ascent - m.descent) * 0.5
+        .Hanging => m.ascent * 0.8
+    }
+}
+
+fn paint_letters(s: Scene, mut w: Work, node: u64, frame: web.picture.Rect) needs { text.Shaper } {
+    let chunks: Vec<Chunk> = []
+    collect_letters(s, node, frame, mut chunks)
+    let shift = line_shift(s, node)
+    let written = [write_chunk(s, chunk) for chunk in chunks]
+    let x = 0.0
+    let y = 0.0
+    let i: u64 = 0
+    while i < chunks.len() {
+        let end = i + 1
+        while end < chunks.len() && chunks[end].x.is_none() { end += 1 }
+        let wide = 0.0
+        for k in i..end { wide += written[k].width + chunks[k].dx }
+        if chunks[i].x is .Some(own) { x = own }
+        x -= wide * s.styles[node].svg_anchor
+        for k in i..end {
+            if chunks[k].y is .Some(own) { y = own }
+            x += chunks[k].dx
+            y += chunks[k].dy
+            for run in written[k].runs { ink_letters(s, mut w, run, x, y + shift, frame) }
+            x += written[k].width
+        }
+        i = end
+    }
+}
+
+fn ink_letters(s: Scene, mut w: Work, run: web.box.TextRun, x: f64, y: f64, frame: web.picture.Rect) needs { text.Shaper } {
+    let style = s.styles[run.node]
+    if !style.visible { return }
+    let path: Vec<web.picture.Step> = []
+    text_path(s, mut w, run, x, y, mut path)
+    if path.is_empty() { return }
+    let m = s.fonts.metrics_of(run.part.look, run.part.size)
+    let own = web.picture.Rect { x: x + run.x + run.part.x, y: y - m.ascent, w: run.part.width, h: m.ascent + m.descent }
+    ink_path(s, mut w, path, style, own, frame, true, .None)
+}
+
+fn ink_path(s: Scene, mut w: Work, path: [web.picture.Step], style: web.style.Style, own: web.picture.Rect, frame: web.picture.Rect, fills: bool, given: Option<f64>) {
+    let marks: Vec<web.picture.Mark> = []
+    if fills {
+        if svg_paint(s, mut w, style.svg_fill_from, style.svg_fill, style.svg_fill_alpha, own, frame) is .Some(paint) {
+            marks.push(.Fill { path: path.to_vec(), paint, even_odd: if w.clipping { style.svg_cut_even_odd } else { style.svg_even_odd } })
+        }
+    }
+    if !w.clipping && style.svg_stroke_width > 0.0 && svg_paint(s, mut w, style.svg_stroke_from, style.svg_stroke, style.svg_stroke_alpha, own, frame) is .Some(paint) {
+        let k = if style.svg_steady && w.steady > 0.0 { 1.0 / w.steady } else { 1.0 }
+        let shown = dashed(path, [v * k for v in style.svg_dashes], style.svg_dash_offset * k, given)
+        if !shown.is_empty() {
+            let line = web.picture.Mark.Stroke { path: shown, paint, width: style.svg_stroke_width * k, cap: style.svg_cap, join: style.svg_join, limit: style.svg_miter }
+            if style.svg_stroke_first { w.marks.push(line) } else { marks.push(line) }
+        }
+    }
+    for mark in move marks { w.marks.push(move mark) }
+}

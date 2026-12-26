@@ -14,7 +14,7 @@ struct Look {
     int32_t flags;
 };
 
-enum { LOOK_BOLD = 1, LOOK_SLANT = 2, LOOK_PLAIN = 4 };
+enum { LOOK_BOLD = 1, LOOK_SLANT = 2, LOOK_PLAIN = 4, LOOK_EVEN = 8 };
 
 hb_font_t *open_font(uint64_t face, Look look) {
     hb_face_t *source = (hb_face_t *)(uintptr_t)face;
@@ -148,13 +148,15 @@ uint64_t bftext_shape(uint64_t face, int32_t weight, int32_t optical, int32_t fl
     hb_buffer_add_utf8(buffer, (const char *)text, (int)text_len, 0, (int)text_len);
     hb_buffer_set_language(buffer, hb_language_from_string("en", 2));
     hb_buffer_guess_segment_properties(buffer);
-    hb_feature_t plain[4] = {
+    hb_feature_t wanted[5] = {
+        {HB_TAG('t', 'n', 'u', 'm'), 1, HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END},
         {HB_TAG('l', 'i', 'g', 'a'), 0, HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END},
         {HB_TAG('c', 'l', 'i', 'g'), 0, HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END},
         {HB_TAG('d', 'l', 'i', 'g'), 0, HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END},
         {HB_TAG('c', 'a', 'l', 't'), 0, HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END},
     };
-    hb_shape(font, buffer, plain, flags & LOOK_PLAIN ? 4 : 0);
+    unsigned first = flags & LOOK_EVEN ? 0 : 1;
+    hb_shape(font, buffer, wanted + first, (flags & LOOK_PLAIN ? 5 : 1) - first);
     unsigned count = 0;
     hb_glyph_info_t *info = hb_buffer_get_glyph_infos(buffer, &count);
     hb_glyph_position_t *pos = hb_buffer_get_glyph_positions(buffer, &count);

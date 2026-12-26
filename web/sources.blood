@@ -40,6 +40,27 @@ pub fn from_sheet(sheet: str, url: str) -> str {
 }
 
 fn next_url(text: str, from: u64) -> Option<(u64, u64)> {
+    let called = next_call(text, from)
+    let .Some(named) = next_import(text, from) else { return called }
+    if called is .Some(other) && other.0 < named.0 { called } else { .Some(named) }
+}
+
+fn next_import(text: str, from: u64) -> Option<(u64, u64)> {
+    let at = from
+    while true {
+        let word = text.find_from("@import", at) catch { NotFound => return .None }
+        let start = word + 7
+        while start < text.len() && (text.byte(start) == 32 || text.byte(start) == 10 || text.byte(start) == 13 || text.byte(start) == 9) { start += 1 }
+        if start < text.len() && (text.byte(start) == 34 || text.byte(start) == 39) {
+            let end = web.css.quoted_end(text, start)
+            return if end <= text.len() && end > start + 1 { .Some((start, end)) } else { .None }
+        }
+        at = start
+    }
+    .None
+}
+
+fn next_call(text: str, from: u64) -> Option<(u64, u64)> {
     let open = text.find_from("url(", from) catch { NotFound => return .None }
     let end = web.css.closing_paren(text, open + 3)
     if end >= text.len() { .None } else { .Some((open + 4, end)) }
@@ -76,14 +97,38 @@ fn read_sheet(store: media.assets.Store, href: str) -> str needs { std.sys.Env, 
     std.sys.Fs.read_text(path) catch { _ => fail media.Failure { source: href.clone(), reason: "the stylesheet is not readable UTF-8 text" } }
 }
 
+const MOST_IMPORTS: u64 = 64
+
+fn add_sheet(store: media.assets.Store, move sheet: web.css.Sheet, mut chain: Vec<str>, mut out: Vec<web.css.Sheet>, mut report: Report) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } {
+    let wanted = std.mem.take(mut sheet.imports)
+    chain.push(sheet.file.clone())
+    for one in wanted {
+        let is_known = chain.contains(one.href)
+        for old in out { if old.file == one.href { is_known = true } }
+        if is_known || out.len() + chain.len() >= MOST_IMPORTS { continue }
+        match try read_sheet(store, one.href) {
+            .Ok(css) => {
+                let inner = web.css.Sheet.parse(rebased(css, store.address(one.href)), one.href, 1)
+                inner.limit_to(one.when)
+                add_sheet(store, move inner, mut chain, mut out, mut report)
+                sheet.imports.push(one.clone())
+            }
+            .Err(failure) => report.failed(failure, one.href, sheet.file, one.line)
+        }
+    }
+    chain.truncate(chain.len() - 1)
+    out.push(move sheet)
+}
+
 pub fn sheets(store: media.assets.Store, document: web.dom.Document, mut report: Report) -> Vec<web.css.Sheet> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } {
     let out: Vec<web.css.Sheet> = []
+    let chain: Vec<str> = []
     for source in web.cascade.sheet_sources(document) {
         match source {
-            .Embedded { text: css, line } => out.push(web.css.Sheet.parse(css, report.file, line))
+            .Embedded { text: css, line } => add_sheet(store, web.css.Sheet.parse(css, report.file, line), mut chain, mut out, mut report)
             .Linked { href, line } => {
                 match try read_sheet(store, href) {
-                    .Ok(css) => out.push(web.css.Sheet.parse(rebased(css, store.address(href)), href, 1))
+                    .Ok(css) => add_sheet(store, web.css.Sheet.parse(rebased(css, store.address(href)), href, 1), mut chain, mut out, mut report)
                     .Err(failure) => report.failed(failure, href, report.file.clone(), line)
                 }
             }
@@ -224,8 +269,11 @@ pub fn images(store: media.assets.Store, page: web.cascade.Page, mut report: Rep
 pub fn Shelves.add_page(mut shelves: Shelves, store: media.assets.Store, page: web.cascade.Page, mut report: Report) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } {
     for node in page.order {
         let line = page.document.nodes[node].line
-        for fill in page.styles[node].background {
-            if fill is .Image { url, .. } { shelves.add_url(store, url, page.file, line, mut report) }
+        for layer in page.styles[node].background {
+            if layer.fill is .Image { url } { shelves.add_url(store, url, page.file, line, mut report) }
+        }
+        for layer in page.styles[node].mask {
+            if layer.fill is .Image { url } { shelves.add_url(store, url, page.file, line, mut report) }
         }
         if page.document.tag(node) != "img" { continue }
         let .Some(url) = page.document.attr(node, "src") else {

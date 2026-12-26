@@ -79,9 +79,10 @@ fn rect_box(r: web.picture.Rect, m: canvas.Affine) -> Box {
 fn mark_box(mark: web.picture.Mark, m: canvas.Affine) -> Box {
     match mark {
         .Fill { path, .. } | .Tiles { path, .. } => steps_box(path, m)
-        .Stroke { path, width, .. } => {
+        .Stroke { path, width, cap, join, limit, .. } => {
             let b = steps_box(path, m)
-            let half = width * m.size() * 0.5 + 1.0
+            let tip = std.f64.max(if join == .Miter { limit } else { 1.0 }, if cap == .Square { 1.5 } else { 1.0 })
+            let half = width * m.size() * 0.5 * tip + 1.0
             Box { x0: b.x0 - half, y0: b.y0 - half, x1: b.x1 + half, y1: b.y1 + half }
         }
         .Shadow { path, edge, blur, inset, .. } => {
@@ -98,22 +99,27 @@ fn close_layer(mut plan: Plan, marks: [web.picture.Mark], mut stack: Vec<Opened>
     plan.ends[top.at] = end
     plan.boxes[top.at] = top.content
     let .Open(layer) = marks[top.at] else { return }
-    let outer = top.content.grown(blur_reach(layer.filter, top.m.size()))
-    if !layer.clip.is_empty() { outer = outer.meet(steps_box(layer.clip, top.m)) }
     let last = stack.len() - 1
+    if warp_of(layer) is .Some(plane) {
+        stack[last].content = stack[last].content.join(cast_box(plane.after(stack[last].m.then(layer.transform)), top.content))
+        return
+    }
+    let outer = top.content.grown(filter_reach(layer.filter, top.m.size()))
+    for effect in layer.effects { if effect is .Backdrop { edge, .. } { outer = outer.join(steps_box(edge, top.m)) } }
+    if !layer.clip.is_empty() { outer = outer.meet(steps_box(layer.clip, top.m)) }
     stack[last].content = stack[last].content.join(outer)
 }
 
-fn plan_layers(marks: [web.picture.Mark]) -> Plan {
+fn plan_layers(marks: [web.picture.Mark], base: canvas.Affine) -> Plan {
     let count = marks.len()
     let plan = Plan { ends: Vec.filled<u64>(count, 0), boxes: Vec.filled<Box>(count, Box {}) }
     let stack: Vec<Opened> = []
-    stack.push(Opened { at: 0, m: canvas.Affine {}, content: Box {} })
+    stack.push(Opened { at: 0, m: base, content: Box {} })
     for i in 0..count {
         let last = stack.len() - 1
         match marks[i] {
             .Open(layer) => {
-                let m = stack[last].m.then(layer.transform)
+                let m = if warp_of(layer).is_some() { canvas.Affine {} } else { stack[last].m.then(layer.transform) }
                 stack.push(Opened { at: i, m, content: Box {} })
             }
             .Close => if last > 0 { close_layer(mut plan, marks, mut stack, i) }
@@ -139,7 +145,10 @@ fn trace(steps: [web.picture.Step], m: canvas.Affine) -> canvas.Path {
             continue
         }
         if step is .Close {
-            if !p.pts.is_empty() && !closed { p.pts.push(start) }
+            if !p.pts.is_empty() && !closed {
+                p.pts.push(start)
+                p.join_ends()
+            }
             closed = true
             continue
         }
@@ -254,7 +263,7 @@ fn on_grid(b: Box) -> bool {
     off < 0.002
 }
 
-fn Clip.within(clip: Clip, steps: [web.picture.Step], m: canvas.Affine, mut s: Scratch) -> Clip {
+fn Clip.within(clip: Clip, steps: [web.picture.Step], even_odd: bool, m: canvas.Affine, mut s: Scratch) -> Clip {
     let path = trace(steps, m)
     let r = canvas.path_region(path, clip.area) ?? return Clip { area: region_in(Box {}, clip.area), cov: [] }
     if clip.cov.is_empty() && straight_box(path) is .Some(b) && on_grid(b) {
@@ -266,7 +275,7 @@ fn Clip.within(clip: Clip, steps: [web.picture.Step], m: canvas.Affine, mut s: S
     let shape = prepare(path, r, mut s.acc)
     for y in r.y0..r.y1 {
         let base = (y - r.y0) * wide
-        shape_row(shape, r, y, false, mut s.acc, mut cov[base..base + wide])
+        shape_row(shape, r, y, even_odd, mut s.acc, mut cov[base..base + wide])
         clip.limit_row(r, y, mut cov[base..base + wide])
     }
     Clip { area: r, cov: move cov }
@@ -376,10 +385,10 @@ fn paint_mark(mut img: canvas.Image, mark: web.picture.Mark, sources: [view Sour
             let ink = ink_for(paint, m) ?? return
             fill_path(mut img, trace(path, m), even_odd, ink, sources, clip, alpha, mut s)
         }
-        .Stroke { path, paint, width, round } => {
+        .Stroke { path, paint, width, cap, join, limit } => {
             if width <= 0.0 { return }
             let ink = ink_for(paint, m) ?? return
-            let outline = canvas.outline(trace(path, m), width * m.size() * 0.5, round)
+            let outline = canvas.stroke(trace(path, m), canvas.Pen { radius: width * m.size() * 0.5, cap, join, limit })
             fill_path(mut img, outline, false, ink, sources, clip, alpha, mut s)
         }
         .Shadow { path, edge, blur, color, inset } => {
@@ -424,7 +433,7 @@ fn lay_layer(mut img: canvas.Image, top: canvas.Image, x: i64, y: i64, layer: we
 
 fn paint_layer(mut img: canvas.Image, marks: [web.picture.Mark], layer: web.picture.Layer, at: u64, plan: Plan, sources: [view Source], m: canvas.Affine, origin: canvas.Pt, clip: Clip, mut s: Scratch) {
     let end = plan.ends[at]
-    let direct = layer.filter.is_empty() && layer.blend == .Normal
+    let direct = layer.filter.is_empty() && layer.blend == .Normal && layer.effects.is_empty()
     if direct && layer.opacity >= 1.0 && !layer.isolate {
         paint_range(mut img, marks, at + 1, end, plan, sources, m, origin, clip, mut s)
         return
@@ -433,9 +442,22 @@ fn paint_layer(mut img: canvas.Image, marks: [web.picture.Mark], layer: web.pict
         paint_mark(mut img, marks[at + 1], sources, m, clip, channel(layer.opacity), mut s)
         return
     }
-    let scale = m.size()
-    let reach = blur_reach(layer.filter, scale)
-    let content = plan.boxes[at].moved(-origin.x, -origin.y).grown(reach).meet(box_of(clip.area).grown(reach))
+    if warp_of(layer) is .Some(plane) {
+        paint_warp(mut img, marks[at + 1..end], plan.boxes[at], layer, plane.after(m), sources, clip, mut s)
+        return
+    }
+    let reach = filter_reach(layer.filter, m.size())
+    let soft = soft_reach(layer.filter, m.size())
+    let raw = plan.boxes[at].moved(-origin.x, -origin.y)
+    let content = raw.grown(reach)
+    let behind = backdrop_edge(layer)
+    if !behind.is_empty() { content = content.join(steps_box(behind, m)) }
+    content = content.meet(box_of(clip.area).grown(reach))
+    if reach > soft && !raw.is_empty() {
+        let seen = raw.meet(box_of(clip.area).grown(reach)).join(raw.grown(reach).meet(box_of(clip.area)))
+        content = content.meet(seen.grown(soft + 1.0))
+        if (content.x1 - content.x0) * (content.y1 - content.y0) > MOST_LAYER_AREA { content = content.meet(box_of(clip.area).grown(soft)) }
+    }
     if content.is_empty() { return }
     let x = std.f64.floor(content.x0)
     let y = std.f64.floor(content.y0)
@@ -443,7 +465,14 @@ fn paint_layer(mut img: canvas.Image, marks: [web.picture.Mark], layer: web.pict
     let inner = Clip { area: whole(top), cov: [] }
     let shifted = canvas.Affine { e: -x, f: -y }.then(m)
     paint_range(mut top, marks, at + 1, end, plan, sources, shifted, canvas.pt(origin.x + x, origin.y + y), inner, mut s)
-    for filter in layer.filter { apply_filter(mut top, filter, scale) }
+    for filter in layer.filter { apply_filter(mut top, filter, m) }
+    for effect in layer.effects {
+        match effect {
+            .Backdrop { filters, edge } => lay_under(mut top, img, filters, edge, m, x.to_i64(), y.to_i64(), mut s)
+            .Mask { veils, by_light } => veil_image(mut top, veils, by_light, sources, shifted, mut s)
+            .Warp(_) => {}
+        }
+    }
     lay_layer(mut img, top, x.to_i64(), y.to_i64(), layer, clip, mut s)
 }
 
@@ -456,7 +485,7 @@ fn paint_range(mut img: canvas.Image, marks: [web.picture.Mark], from: u64, to: 
                 if layer.clip.is_empty() {
                     paint_layer(mut img, marks, layer, i, plan, sources, inner, origin, clip, mut s)
                 } else {
-                    let tight = clip.within(layer.clip, inner, mut s)
+                    let tight = clip.within(layer.clip, layer.even_odd, inner, mut s)
                     if !no_area(tight.area) { paint_layer(mut img, marks, layer, i, plan, sources, inner, origin, tight, mut s) }
                 }
             }
@@ -480,7 +509,7 @@ pub fn paint(picture: web.picture.Picture, sources: [Source]) -> canvas.Image {
 pub fn paint_views(picture: web.picture.Picture, sources: [view Source]) -> canvas.Image {
     let img = canvas.Image.blank(picture.width, picture.height)
     let scratch = Scratch { acc: [], cov: [], line: [], spare: [] }
-    let plan = plan_layers(picture.marks)
+    let plan = plan_layers(picture.marks, canvas.Affine {})
     let clip = Clip { area: whole(img), cov: [] }
     paint_range(mut img, picture.marks, 0, picture.marks.len(), plan, sources, canvas.Affine {}, canvas.pt(0.0, 0.0), clip, mut scratch)
     img

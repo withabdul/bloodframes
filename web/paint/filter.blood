@@ -167,18 +167,104 @@ fn tint_image(mut img: canvas.Image, t: Tint) {
     }
 }
 
-fn apply_filter(mut img: canvas.Image, filter: web.style.Filter, scale: f64) {
+fn hue_turn(degrees: f64) -> Tint {
+    let (s, c) = std.f64.sin_cos(degrees * std.f64.PI / 180.0)
+    let v = [
+        0.213 + c * 0.787 - s * 0.213, 0.715 - c * 0.715 - s * 0.715, 0.072 - c * 0.072 + s * 0.928
+        0.213 - c * 0.213 + s * 0.143, 0.715 + c * 0.285 + s * 0.140, 0.072 - c * 0.072 - s * 0.283
+        0.213 - c * 0.213 - s * 0.787, 0.715 - c * 0.715 + s * 0.715, 0.072 + c * 0.928 + s * 0.072
+    ]
+    tint_of(v)
+}
+
+fn sepia(k: f64) -> Tint {
+    let r = 1.0 - k
+    tint_of([0.393 + 0.607 * r, 0.769 - 0.769 * r, 0.189 - 0.189 * r, 0.349 - 0.349 * r, 0.686 + 0.314 * r, 0.168 - 0.168 * r, 0.272 - 0.272 * r, 0.534 - 0.534 * r, 0.131 + 0.869 * r])
+}
+
+fn tint_of(v: [f64; 9]) -> Tint {
+    let out = Tint { m: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], add: 0.0 }
+    for i in 0..9u64 { out.m[i] = v[i].to_f32() }
+    out
+}
+
+@overflow(wrap)
+fn fade_pixel(p: u32, k: u32) -> u32 {
+    let pair = (p & 0x00ff00ff) * k + 0x00800080
+    let other = ((p >> 8) & 0x00ff00ff) * k + 0x00800080
+    let low = ((pair + ((pair >> 8) & 0x00ff00ff)) >> 8) & 0x00ff00ff
+    let high = (other + ((other >> 8) & 0x00ff00ff)) & 0xff00ff00
+    low | high
+}
+
+fn fade_image(mut img: canvas.Image, k: f64) {
+    let by = byte(k)
+    if by == 255 { return }
+    for i in 0..(img.w * img.h) {
+        let p = std.bytes.load_u32_le(img.px, i * 4)
+        if p != 0 { img.px.put_u32_le(i * 4, fade_pixel(p, by)) }
+    }
+}
+
+fn drop_shadow(mut img: canvas.Image, shadow: web.style.Shadow, m: canvas.Affine) {
+    let color = pack(shadow.color)
+    if color == 0 { return }
+    let dx = m.a * shadow.x + m.c * shadow.y
+    let dy = m.b * shadow.x + m.d * shadow.y
+    let left = std.f64.floor(dx)
+    let up = std.f64.floor(dy)
+    let kx = ((dx - left) * 256.0).to_u64()
+    let ky = ((dy - up) * 256.0).to_u64()
+    let cast = canvas.Image.blank(img.w, img.h)
+    for y in 0..img.h {
+        let from = y.to_i64() - up.to_i64()
+        for x in 0..img.w {
+            let at = x.to_i64() - left.to_i64()
+            let p = if kx == 0 && ky == 0 { pick(img, at, from) } else { canvas.blend_pixel(pick(img, at, from), pick(img, at - 1, from), pick(img, at, from - 1), pick(img, at - 1, from - 1), kx, ky) }
+            if p >> 24 != 0 { cast.px.put_u32_le((y * img.w + x) * 4, fade_pixel(color, p >> 24)) }
+        }
+    }
+    blur_image(mut cast, std.f64.min(shadow.blur * 0.5 * m.size(), MOST_SIGMA))
+    for i in 0..(img.w * img.h) {
+        let top = std.bytes.load_u32_le(img.px, i * 4)
+        let under = std.bytes.load_u32_le(cast.px, i * 4)
+        if under != 0 { img.px.put_u32_le(i * 4, canvas.over(top, under, 256)) }
+    }
+}
+
+fn apply_filter(mut img: canvas.Image, filter: web.style.Filter, m: canvas.Affine) {
     match filter {
-        .Blur(sigma) => blur_image(mut img, std.f64.min(sigma * scale, MOST_SIGMA))
+        .Blur(sigma) => blur_image(mut img, std.f64.min(sigma * m.size(), MOST_SIGMA))
         .Brightness(k) => tint_image(mut img, gain(std.f64.max(k, 0.0), 0.0))
         .Contrast(k) => tint_image(mut img, gain(std.f64.max(k, 0.0), 0.5 - 0.5 * std.f64.max(k, 0.0)))
         .Saturate(k) => tint_image(mut img, saturation(std.f64.max(k, 0.0)))
         .Grayscale(k) => tint_image(mut img, saturation(1.0 - channel(k)))
+        .HueRotate(degrees) => tint_image(mut img, hue_turn(degrees))
+        .Sepia(k) => tint_image(mut img, sepia(channel(k)))
+        .Invert(k) => tint_image(mut img, gain(1.0 - 2.0 * channel(k), channel(k)))
+        .Opacity(k) => fade_image(mut img, k)
+        .Shadow(shadow) => drop_shadow(mut img, shadow, m)
     }
 }
 
-fn blur_reach(filters: [web.style.Filter], scale: f64) -> f64 {
+fn soft_reach(filters: [web.style.Filter], scale: f64) -> f64 {
     let square: f64 = 0.0
-    for filter in filters { if filter is .Blur(sigma) { square += sigma * sigma } }
+    for filter in filters {
+        if filter is .Blur(sigma) { square += sigma * sigma }
+        if filter is .Shadow(shadow) { square += shadow.blur * shadow.blur * 0.25 }
+    }
     std.f64.ceil(std.f64.min(std.f64.sqrt(square) * scale, MOST_SIGMA) * 3.0)
+}
+
+const MOST_SHIFT: f64 = 8192.0
+const MOST_LAYER_AREA: f64 = 64000000.0
+
+fn filter_reach(filters: [web.style.Filter], scale: f64) -> f64 {
+    let shift: f64 = 0.0
+    for filter in filters {
+        if filter is .Shadow(shadow) {
+            shift += std.f64.max(std.f64.abs(shadow.x), std.f64.abs(shadow.y)) * 1.4143 * scale + 1.0
+        }
+    }
+    soft_reach(filters, scale) + std.f64.ceil(std.f64.min(shift, MOST_SHIFT))
 }

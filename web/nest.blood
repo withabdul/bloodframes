@@ -213,7 +213,7 @@ fn Nest.moved(n: Nest, base: str, given: str) -> str needs { std.sys.Env, std.sy
 }
 
 fn Nest.moved_css(n: Nest, base: str, css: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } {
-    if !css.contains("url(") { return css.clone() }
+    if !css.contains("url(") && !css.contains("@import") { return css.clone() }
     web.sources.with_urls(css, [n.moved(base, url) for url in web.sources.urls_in(css)])
 }
 

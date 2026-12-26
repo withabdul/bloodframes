@@ -1,0 +1,194 @@
+namespace web.compose
+
+fn reach_length(reach: web.style.Reach, near: f64, far: f64, whole: f64) -> f64 {
+    match reach {
+        .Near => near
+        .Far => far
+        .Size(v) => std.f64.max(resolve(v, whole), 0.0)
+    }
+}
+
+fn cut_steps(cut: web.style.Cut, r: web.picture.Rect) -> Vec<web.picture.Step> {
+    match cut {
+        .Inset { edges, radius } => {
+            let inner = inset(r, web.box.Sides { top: resolve(edges.top, r.h), right: resolve(edges.right, r.w), bottom: resolve(edges.bottom, r.h), left: resolve(edges.left, r.w) })
+            rounded(inner, corner_radii_in(radius, inner, r))
+        }
+        .Round { circle, rx, ry, x, y } => {
+            let dx = resolve(x, r.w)
+            let dy = resolve(y, r.h)
+            let left = std.f64.abs(dx)
+            let right = std.f64.abs(r.w - dx)
+            let top = std.f64.abs(dy)
+            let low = std.f64.abs(r.h - dy)
+            if circle {
+                let near = std.f64.min(std.f64.min(left, right), std.f64.min(top, low))
+                let far = std.f64.max(std.f64.max(left, right), std.f64.max(top, low))
+                let size = reach_length(rx, near, far, std.f64.sqrt((r.w * r.w + r.h * r.h) * 0.5))
+                return ellipse_steps(r.x + dx, r.y + dy, size, size)
+            }
+            ellipse_steps(r.x + dx, r.y + dy, reach_length(rx, std.f64.min(left, right), std.f64.max(left, right), r.w), reach_length(ry, std.f64.min(top, low), std.f64.max(top, low), r.h))
+        }
+        .Polygon { points, .. } => {
+            let out: Vec<web.picture.Step> = []
+            for point in points {
+                let x = r.x + resolve(point.0, r.w)
+                let y = r.y + resolve(point.1, r.h)
+                out.push(if out.is_empty() { .Move { x, y } } else { .Line { x, y } })
+            }
+            out.push(.Close)
+            out
+        }
+        .Path { steps, .. } => {
+            let out: Vec<web.picture.Step> = [shifted_step(step, r.x, r.y) for step in steps]
+            if out.is_empty() { rect_steps(web.picture.Rect { x: r.x, y: r.y, w: 0.0, h: 0.0 }) } else { out }
+        }
+        .Shape(_) => []
+    }
+}
+
+fn corner_radii_in(c: web.style.Corners, inner: web.picture.Rect, outer: web.picture.Rect) -> Radii {
+    let raw = Radii { tl: bend(c, 0, outer), tr: bend(c, 1, outer), br: bend(c, 2, outer), bl: bend(c, 3, outer) }
+    let wide = std.f64.min(fit_pair(inner.w, raw.tl.x, raw.tr.x), fit_pair(inner.w, raw.bl.x, raw.br.x))
+    let tall = std.f64.min(fit_pair(inner.h, raw.tl.y, raw.bl.y), fit_pair(inner.h, raw.tr.y, raw.br.y))
+    raw.scaled(std.f64.min(wide, tall))
+}
+
+fn shifted_step(step: web.picture.Step, dx: f64, dy: f64) -> web.picture.Step {
+    match step {
+        .Move { x, y } => .Move { x: x + dx, y: y + dy }
+        .Line { x, y } => .Line { x: x + dx, y: y + dy }
+        .Quad { cx, cy, x, y } => .Quad { cx: cx + dx, cy: cy + dy, x: x + dx, y: y + dy }
+        .Cubic { ax, ay, bx, by, x, y } => .Cubic { ax: ax + dx, ay: ay + dy, bx: bx + dx, by: by + dy, x: x + dx, y: y + dy }
+        .Close => .Close
+    }
+}
+
+fn is_even_odd(cut: web.style.Cut) -> bool {
+    match cut {
+        .Polygon { even_odd, .. } | .Path { even_odd, .. } => even_odd
+        _ => false
+    }
+}
+
+fn Work.node_named(mut w: Work, s: Scene, name: str) -> Option<u64> {
+    if !w.has_names {
+        for node in s.document.in_order() {
+            if s.document.is_element(node) && s.document.attr(node, "id") is .Some(id) && !w.names.contains(id) { w.names.insert(id, node) }
+        }
+        w.has_names = true
+    }
+    w.names.lookup(name)
+}
+
+fn mask_veils(s: Scene, mut w: Work, style: web.style.Style, rooms: Rooms) -> Vec<web.picture.Veil> {
+    let out: Vec<web.picture.Veil> = []
+    for i in 0..style.mask.len() {
+        let kept = std.mem.take(mut w.marks)
+        paint_fills(s, mut w, style.mask[i..i + 1], rooms, [])
+        let marks = std.mem.replace(mut w.marks, move kept)
+        out.push(web.picture.Veil { marks, join: if style.mask_joins.is_empty() { .Add } else { style.mask_joins[i % style.mask_joins.len()] } })
+    }
+    out
+}
+
+fn shape_effects(s: Scene, mut w: Work, style: web.style.Style, rooms: Rooms, own: web.picture.Rect, corner: canvas.Pt) -> Vec<web.picture.Effect> needs { text.Shaper } {
+    let out: Vec<web.picture.Effect> = []
+    if style.cut is .Some(cut) && cut is .Shape(name) && w.node_named(s, name) is .Some(node) && s.document.tag(node) == "clippath" { out.push(.Mask { veils: [web.picture.Veil { marks: veil_marks(s, mut w, node, own, corner, true), join: .Add }], by_light: false }) }
+    if !style.mask.is_empty() { out.push(.Mask { veils: mask_veils(s, mut w, style, rooms), by_light: style.mask_light }) }
+    if !style.svg_mask.is_empty() && w.node_named(s, style.svg_mask) is .Some(node) && s.document.tag(node) == "mask" {
+        out.push(.Mask { veils: [web.picture.Veil { marks: veil_marks(s, mut w, node, own, corner, false), join: .Add }], by_light: (s.document.attr(node, "mask-type") ?? "") != "alpha" })
+    }
+    out
+}
+
+fn cast_edge(plane: canvas.Plane, edge: [web.picture.Step]) -> Vec<web.picture.Step> {
+    let out: Vec<web.picture.Step> = []
+    for line in flat_lines(edge) {
+        for i in 0..line.len() {
+            if plane.weight(line[i]) <= 0.0001 { return [] }
+            let p = plane.apply(line[i])
+            out.push(if i == 0 { .Move { x: p.x, y: p.y } } else { .Line { x: p.x, y: p.y } })
+        }
+        out.push(.Close)
+    }
+    out
+}
+
+fn open_layers(s: Scene, mut w: Work, at: u64, place: canvas.Space, placed: bool) -> u64 needs { text.Shaper } {
+    let style = s.style(at)
+    let r = s.box(at).border_box
+    let has_shape = style.cut.is_some() || !style.mask.is_empty() || !style.svg_mask.is_empty()
+    let effects: Vec<web.picture.Effect> = []
+    let clip: Vec<web.picture.Step> = []
+    let even_odd = false
+    if has_shape {
+        effects = shape_effects(s, mut w, style, s.rooms(at), r, canvas.pt(r.x, r.y))
+        if style.cut is .Some(cut) {
+            clip = cut_steps(cut, r)
+            even_odd = is_even_odd(cut)
+        }
+    }
+    let moves: Option<canvas.Affine> = if !placed { .Some(canvas.Affine {}) } else { place.plane().affine() }
+    let isolate = w.blends || (w.glass && has_shape)
+    let layered = placed || style.opacity < 1.0 || !style.filter.is_empty() || style.blend != .Normal || w.blends || has_shape || !style.backdrop.is_empty()
+    if !layered { return 0 }
+    let backdrop: Vec<web.picture.Effect> = []
+    if !style.backdrop.is_empty() {
+        let edge = if clip.is_empty() { rounded(r, s.radii(at)) } else { clip.clone() }
+        if moves.is_none() { edge = cast_edge(place.plane(), edge) }
+        if !edge.is_empty() { backdrop.push(.Backdrop { filters: style.backdrop.clone(), edge }) }
+    }
+    if moves is .Some(transform) {
+        for effect in effects { backdrop.push(effect.clone()) }
+        w.open(web.picture.Layer { transform, opacity: style.opacity, clip, even_odd, filter: style.filter.clone(), blend: style.blend, isolate, effects: move backdrop })
+        return 1
+    }
+    backdrop.push(.Warp(place.plane()))
+    w.open(web.picture.Layer { opacity: style.opacity, blend: style.blend, isolate, effects: move backdrop })
+    if !has_shape && style.filter.is_empty() { return 1 }
+    w.open(web.picture.Layer { clip, even_odd, filter: style.filter.clone(), effects: move effects })
+    2
+}
+
+fn paint_sheet(s: Scene, mut w: Work, at: u64, place: canvas.Space, placed: bool) needs { text.Shaper } {
+    if s.style(at).opacity <= 0.0 { return }
+    let opened = open_layers(s, mut w, at, place, placed)
+    paint_inside(s, mut w, at, false)
+    for _ in 0..opened { w.close() }
+}
+
+fn paint_context(s: Scene, mut w: Work, at: u64) needs { text.Shaper } {
+    let style = s.style(at)
+    if style.opacity <= 0.0 { return }
+    let placed = s.has_transform(at)
+    let deep = s.keeps_depth(at)
+    if !placed && !deep && !style.hides_back {
+        paint_sheet(s, mut w, at, canvas.Space.flat(), false)
+        return
+    }
+    if !deep && !style.hides_back && !web.css.is_deep(style.transform) && !s.is_seen_by_eye(at) {
+        let r = s.box(at).border_box
+        paint_sheet(s, mut w, at, canvas.Space.of(matrix(style, r, r)), true)
+        return
+    }
+    let place = s.eye(at).then(s.place(at))
+    if deep {
+        paint_depth(s, mut w, at, place)
+        return
+    }
+    if style.hides_back && place.plane().det() < 0.0 { return }
+    paint_sheet(s, mut w, at, place, true)
+}
+
+fn paint_inside(s: Scene, mut w: Work, at: u64, skips_own: bool) needs { text.Shaper } {
+    let lifts: Vec<Lifted> = []
+    gather(s, w, at, mut lifts)
+    if skips_own { lifts = [item for item in lifts if s.box(item.at).parent != Option.Some(at)] }
+    lifts.sort_by_key { l => l.z }
+    paint_ground(s, mut w, at)
+    for item in lifts { if item.z < 0 { paint_lifted(s, mut w, item, at) } }
+    paint_blocks(s, mut w, at)
+    paint_inlines(s, mut w, at)
+    for item in lifts { if item.z >= 0 { paint_lifted(s, mut w, item, at) } }
+}
