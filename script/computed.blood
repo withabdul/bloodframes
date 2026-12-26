@@ -14,6 +14,12 @@ fn digits(v: f64) -> str {
     if text.ends_with(".0") { text[0..text.len() - 2].clone() } else { text }
 }
 
+fn either(e: web.style.Either) -> str {
+    let one = "${short(e.percent.to_f64())}% + ${px(e.px.to_f64())}"
+    let other = "${short(e.other_percent.to_f64())}% + ${px(e.other_px.to_f64())}"
+    if e.least { "clamp(${px(e.low.to_f64())}, min($one, $other), ${px(e.high.to_f64())})" } else { "max($one, clamp(${px(e.low.to_f64())}, $other, ${px(e.high.to_f64())}))" }
+}
+
 fn length(v: web.style.Length) -> str {
     match v {
         .Auto => "auto"
@@ -25,6 +31,7 @@ fn length(v: web.style.Length) -> str {
         .Px(n) => px(n)
         .Percent(n) => "${short(n)}%"
         .Calc { px: n, percent } => "calc(${short(percent)}% + ${px(n)})"
+        .Either(e) => either(e)
         .Between { low, high, px: n, percent } => "clamp(${px(low)}, ${short(percent)}% + ${px(n)}, ${px(high)})"
     }
 }

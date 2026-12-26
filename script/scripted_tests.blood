@@ -345,3 +345,19 @@ test "a tween that starts inside another one takes the value of that moment" {
         }
     }
 }
+
+test "gsap animates corners with two radii and a slash gives a finding" {
+    provide { std.sys.Host, text.Shaper, ScriptHost } {
+        let body = "<style>@keyframes grow { from { border-radius: 10px / 20px } to { border-radius: 30px / 40px } } #k { animation: grow 2s linear both }</style><div id=a class=b></div><div id=c class=b style=\"border-radius: 10px / 20px\"></div><div id=k class=b></div>"
+        let s = open_film(stage(body, "tl.fromTo('#a', { borderTopLeftRadius: '10px 10px' }, { borderTopLeftRadius: '60px 20px', duration: 2, ease: 'none' }, 0).to('#c', { borderTopRightRadius: '30px 40px', duration: 2, ease: 'none' }, 0);"))
+        defer s.close()
+        let shot = s.at(1.0)
+        let shown = [corners(shot.styles[node_of(shot, id)].radius) for id in ["a", "c", "k"]]
+        assert shown == ["35px 0px 0px 0px / 15px 0px 0px 0px", "10px 20px 10px 10px / 20px 30px 20px 20px", "20px / 30px"]
+        assert list(s) == CLEAN
+        let split = open_film(stage("<div id=a class=b></div>", "tl.to('#a', { borderRadius: '30px / 5px', duration: 2 }, 0);"))
+        defer split.close()
+        let _ = split.at(1.0)
+        assert list(split).contains("GSAP splits `borderRadius` at each space")
+    }
+}

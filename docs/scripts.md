@@ -52,6 +52,7 @@ GSAP is free to use, but its licence is not an open source licence. It is not a 
 - Put each tween in this timeline. A lone `gsap.to(...)` does not follow the film, and `lint` gives `unregistered-animation`.
 - The time in the timeline is the time of the composition, also for elements in a clip.
 - If a tween hides an element (`opacity: 0`) but its clip is still on screen, that is not a problem.
+- `borderRadius` cannot have a `/` in a tween, because GSAP splits the value at each space. Animate each corner with `borderTopLeftRadius: "60px 20px"`, or use `@keyframes`.
 - `onUpdate` runs, so a tween can change a counter or a three.js object.
 
 The tests use GSAP 3.15.1 with SplitText and MotionPathPlugin. DrawSVGPlugin, MorphSVGPlugin, CustomEase, TextPlugin and ScrambleTextPlugin of the same version were tried by hand and work. ScrollTrigger, Draggable and Observer have no use, because nothing scrolls.

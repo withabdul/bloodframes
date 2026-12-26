@@ -92,6 +92,8 @@ pub fn hint(code: str) -> str {
 
 const SCRIPT_NETWORK: str = "Add `<link rel=\"preload\" href=\"...\">` with this address to the HTML, or use `--allow-script-network` to allow all downloads by scripts"
 
+const SPLIT_RADIUS: str = "GSAP splits `borderRadius` at each space, so a value with `/` does not work in a browser either. Animate each corner, for example `borderTopLeftRadius: \"60px 20px\"`, or use `@keyframes`"
+
 const REASONS: [(str, str); 13] = [
     ("--allow-script-network", SCRIPT_NETWORK)
     ("offline mode does not download", "Run the command one time without `--offline`. Then the file is in the cache")
@@ -120,6 +122,7 @@ fn asset_hint(message: str) -> str {
 }
 
 fn hint_for(f: web.dom.Finding) -> str {
+    if f.code == "unsupported-value" && f.message.contains("-radius: /`") { return SPLIT_RADIUS.clone() }
     if f.code == "missing-glyph" { return text.missing_hint(f.message) }
     if f.code != "asset" && f.code != "script-error" { return hint(f.code) }
     let known = reason_hint(f.message)
