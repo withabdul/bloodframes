@@ -1,0 +1,191 @@
+namespace web.cascade
+
+fn near(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.001 }
+
+fn page_of(css: str, body: str) -> Page {
+    let html = "<style>$css</style><body><div id=root data-composition-id=main data-width=1000 data-height=500 data-duration=10>$body</div></body>"
+    let parsed = web.markup.parse(html, "film.html")
+    let sheets: Vec<web.css.Sheet> = []
+    for source in sheet_sources(parsed.document) {
+        if source is .Embedded { text, line } { sheets.push(web.css.Sheet.parse(text, "film.html", line)) }
+    }
+    Page.new(parsed.document, "film.html", sheets, Map.new<u64, f64>())
+}
+
+fn node_of(page: Page, id: str) -> u64 {
+    for n in page.order { if page.document.attr(n, "id") == .Some(id.clone()) { return n } }
+    0
+}
+
+fn codes(page: Page) -> Vec<str> { [f.code.clone() for f in page.findings] }
+
+test "cascade order, inheritance and importance" {
+    let page = page_of("p { color: red } .k { color: lime } #a { font-size: 20px; line-height: 1.5 } #a span { font-size: 2em } p { width: 1px !important }", "<p id=a class=k style='width: 5px'>x<span id=b>y</span></p>")
+    assert page.findings.is_empty()
+    let styles = page.at(0.0)
+    let a = styles[node_of(page, "a")]
+    let b = styles[node_of(page, "b")]
+    assert a.color.g == 1.0 && a.color.r == 0.0
+    assert a.width is .Px(v) && v == 1.0
+    assert a.line_height == .Some(30.0)
+    assert b.color.g == 1.0 && b.font_size == 40.0 && b.line_height == .Some(60.0)
+    assert a.margin.top is .Px(v) && v == 20.0
+}
+
+test "variables, viewport units and keywords" {
+    let page = page_of(":root { --c: #00f; --size: calc(var(--k, 10px) * 2) } #a { color: var(--c); width: var(--size); height: 50vh; opacity: var(--none, 0.5) } #b { color: inherit; width: inherit } #c { color: var(--missing) }", "<div id=a><div id=b></div></div><div id=c></div>")
+    let styles = page.at(0.0)
+    let a = styles[node_of(page, "a")]
+    assert a.color.b == 1.0 && a.opacity == 0.5
+    assert a.width is .Px(v) && v == 20.0
+    assert a.height is .Px(v) && v == 250.0
+    assert styles[node_of(page, "b")].width is .Px(v) && v == 20.0
+    assert codes(page) == ["undefined-variable"]
+}
+
+test "pseudo elements join the tree" {
+    let page = page_of("#a::before { content: \"> \"; color: red } #a::after { content: ''; display: block } #a p:first-child { color: lime }", "<div id=a><p id=p>x</p></div>")
+    let d = page.document
+    let a = node_of(page, "a")
+    assert [d.tag(n) for n in d.nodes[a].children] == ["::before", "p", "::after"]
+    assert d.text(a) == "> x"
+    let styles = page.at(0.0)
+    assert styles[d.nodes[a].children[0]].color.r == 1.0
+    assert styles[d.nodes[a].children[2]].display == .Block
+    assert styles[node_of(page, "p")].color.g == 1.0
+}
+
+test "clips show in their window and follow references" {
+    let page = page_of("", "<div id=one class=clip data-start=1 data-duration=2><b id=in>x</b></div><div id=two data-start='one + 0.5' data-duration=1>y</div><div id=bad data-start='nope' data-duration=1>z</div>")
+    let one = node_of(page, "in")
+    let two = node_of(page, "two")
+    assert !page.at(0.99)[one].visible
+    assert page.at(1.0)[one].visible
+    assert page.at(2.99)[one].visible
+    assert !page.at(3.0)[one].visible
+    assert page.clock.start_of(two) == 3.5
+    assert page.at(3.5)[two].visible && !page.at(4.5)[two].visible
+    assert codes(page) == ["timing-reference"]
+    assert page.duration() == .Some(10.0)
+}
+
+test "nested compositions shift their clips" {
+    let page = page_of("", "<div id=host data-composition-id=inner data-start=4 data-duration=3><div id=x data-start=1 data-duration=9>a</div></div>")
+    let x = node_of(page, "x")
+    assert page.clock.start_of(x) == 5.0
+    assert !page.at(4.5)[x].visible
+    assert page.at(6.9)[x].visible
+    assert !page.at(7.0)[x].visible
+}
+
+test "animations start with their clip and do not depend on seek order" {
+    let css = "@keyframes in { from { opacity: 0; transform: translateY(40px) } 50% { opacity: 1 } to { transform: none; opacity: 0.5 } } #a { animation: in 2s linear 1s both; color: red } #b { font-size: 2em }"
+    let page = page_of(css, "<section id=s data-start=2 data-duration=6><div id=a>x</div></section>")
+    assert page.findings.is_empty()
+    let a = node_of(page, "a")
+    let times = [2.0f64, 3.0, 3.5, 4.0, 4.5, 5.0, 7.0]
+    let want = [0.0f64, 0.0, 0.5, 1.0, 0.75, 0.5, 0.5]
+    let forward = [page.at(t)[a].opacity for t in times]
+    for i in 0..times.len() { assert near(forward[i], want[i]) }
+    for i in 0..times.len() {
+        let back = times.len() - 1 - i
+        assert page.at(times[back])[a].opacity == forward[back]
+    }
+    assert page.at(4.0)[a].transform[0] is .Translate { y: .Px(v), .. } && near(v, 20.0)
+}
+
+test "children inherit animated values and important wins" {
+    let page = page_of("@keyframes glow { to { color: white; width: 100px } } #a { color: black; width: 10px !important; animation: glow 2s linear forwards } #b { background-color: currentcolor }", "<div id=a><i id=b>x</i></div>")
+    let styles = page.at(1.0)
+    assert near(styles[node_of(page, "b")].color.r, 0.5)
+    assert styles[node_of(page, "b")].background[0] is .Color(c) && near(c.r, 0.5)
+    assert styles[node_of(page, "a")].width is .Px(v) && v == 10.0
+}
+
+test "inline styles can change after the page is built" {
+    let page = page_of("#a { opacity: 0.2 }", "<div id=a><b id=b>x</b></div>")
+    let a = node_of(page, "a")
+    page.set_inline(a, "opacity: 1; color: rgba(255, 136, 0, 0.5); translate: none; rotate: none; scale: none; transform: translate3d(0px, 20px, 0px)")
+    let styles = page.at(0.0)
+    assert styles[a].opacity == 1.0 && near(styles[node_of(page, "b")].color.a, 0.5)
+    assert styles[a].transform.len() == 1
+    page.set_attr(a, "class", "gone")
+    page.set_inline(a, "")
+    assert page.at(0.0)[a].opacity == 0.2
+    page.set_inline(a, "zoom: 2")
+    assert codes(page) == ["unsupported-property"]
+}
+
+test "unsupported tags and animations are reported" {
+    let page = page_of("#a { animation: nothing 1s }", "<table id=a></table><my-box></my-box><ul><li>x</li></ul><svg><use/></svg>")
+    assert codes(page) == ["unsupported-tag", "unknown-tag", "unsupported-tag", "unknown-animation", "unsupported-list-marker"]
+}
+
+test "pages are shared by parallel workers" {
+    provide { std.tasks.PoolTasks } {
+        let page = page_of("@keyframes in { from { opacity: 0 } } #a { animation: in 10s linear }", "<div id=a>x</div>")
+        let a = node_of(page, "a")
+        let times = [i.to_f64() * 0.5 for i in 0..20u64]
+        let found = std.tasks.par_map_dynamic(times, 1, { t => page.at(t)[a].opacity })
+        for i in 0..times.len() { assert near(found[i], times[i] / 10.0) }
+    }
+}
+
+test "the hyperframes minimal composition styles without errors" {
+    let html = r#"<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+    <style>
+      body { margin: 0; }
+      #root { position: relative; width: 1920px; height: 1080px; overflow: hidden; }
+      .clip { position: absolute; inset: 0; display: grid; place-items: center; }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="5" data-width="1920" data-height="1080">
+      <section id="title-card" class="clip" data-start="0" data-duration="5" data-track-index="1">
+        <h1 id="title">Hello HyperFrames</h1>
+      </section>
+    </div>
+    <script>window.__timelines = window.__timelines || {};</script>
+  </body>
+</html>"#
+    let parsed = web.markup.parse(html, "film.html")
+    let sheets: Vec<web.css.Sheet> = []
+    for source in sheet_sources(parsed.document) {
+        if source is .Embedded { text, line } { sheets.push(web.css.Sheet.parse(text, "film.html", line)) }
+    }
+    let page = Page.new(parsed.document, "film.html", sheets, Map.new<u64, f64>())
+    assert parsed.findings.is_empty()
+    assert page.findings.is_empty()
+    let styles = page.at(1.0)
+    let clip = styles[node_of(page, "title-card")]
+    assert clip.display == .Grid && clip.position == .Absolute && clip.align_items == .Center
+    assert styles[node_of(page, "title")].font_size == 32.0
+    assert page.duration() == .Some(5.0)
+}
+
+const SCRAPS: [str; 46] = [
+    "<", ">", "</", "/>", "<div ", "<p>", "<style>", "</style>", "<svg><path d=", "style=", "class=a", "&", "&#x41;", "&#99999999;", "<!--", "-->", "\"", "'", "é", "😀"
+    "{", "}", "(", ")", ";", ":", "@keyframes x", "@font-face", "from", "50%", "animation: x 1s infinite", "transform: rotate(", "calc(1px + ", "var(--a", "--a: var(--a)"
+    "background: radial-gradient(circle at ", "url(", ",", " ", "\\", "\\110000", ":nth-child(-n-9999999999999999999)", "::before", "/*", "data-start='x + 1' id=x", "!important"
+]
+
+test "broken input never traps" (seed: u64) {
+    let r = noise.Rng.new(seed.to_u32() + 1)
+    for _ in 0..60u64 {
+        let text = "<body data-composition-id=m data-width=10 data-height=10 class=a><style>.a {"
+        for _ in 0..25u64 { text.push(SCRAPS[(r.next() * 46.0).to_u64()]) }
+        let parsed = web.markup.parse(text, "x.html")
+        let sheets: Vec<web.css.Sheet> = []
+        for source in sheet_sources(parsed.document) {
+            if source is .Embedded { text: css, line } { sheets.push(web.css.Sheet.parse(css, "x.html", line)) }
+        }
+        sheets.push(web.css.Sheet.parse(text[60..text.len()], "x.css", 1))
+        let page = Page.new(parsed.document, "x.html", sheets, Map.new<u64, f64>())
+        assert page.at(0.5).len() == page.document.nodes.len()
+    }
+}

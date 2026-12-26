@@ -1,0 +1,210 @@
+namespace web.clock
+
+pub struct Composition { node: u64, id: str, width: u64, height: u64, duration: Option<f64> }
+
+@derive(Copy)
+pub struct Span { start: f64, length: Option<f64> }
+
+pub struct Clock {
+    composition: Option<Composition>
+    spans: Vec<Option<Span>>
+    hosts: Vec<Option<u64>>
+    above: Vec<Option<u64>>
+}
+
+const STILL_SECONDS: f64 = 3.0
+const COMPOSITION: str = "data-composition-id"
+
+struct Reader {
+    document: web.dom.Document
+    file: str
+    root: Option<u64>
+    lengths: Map<u64, f64>
+    spans: Vec<Option<Span>>
+    visiting: Vec<bool>
+    findings: Vec<web.dom.Finding>
+}
+
+pub struct Reading { clock: Clock, findings: Vec<web.dom.Finding> }
+
+fn Reader.note(mut r: Reader, severity: web.dom.Severity, code: str, message: str, node: u64) {
+    r.findings.push(web.dom.Finding { severity, code: code.clone(), message: message.clone(), file: r.file.clone(), line: r.document.nodes[node].line })
+}
+
+fn Reader.number(mut r: Reader, node: u64, name: str) -> Option<f64> {
+    let .Some(text) = r.document.attr(node, name) else { return .None }
+    if web.css.number(text.trim()) is .Some(v) && v >= 0.0 { return .Some(v) }
+    r.note(.Error, "invalid-number", "`$name=\"$text\"` must be a number that is not negative", node)
+    .None
+}
+
+fn find_root(document: web.dom.Document) -> Option<u64> {
+    let first: Option<u64> = .None
+    for node in document.in_order() {
+        if !document.has_attr(node, COMPOSITION) { continue }
+        if document.has_attr(node, "data-width") { return .Some(node) }
+        if first.is_none() { first = .Some(node) }
+    }
+    first
+}
+
+fn Reader.composition(mut r: Reader) -> Option<Composition> {
+    let .Some(node) = r.root else {
+        r.note(.Error, "missing-composition", "No element has `data-composition-id`", r.document.root)
+        return .None
+    }
+    let width = r.number(node, "data-width") ?? 0.0
+    let height = r.number(node, "data-height") ?? 0.0
+    if width < 1.0 || height < 1.0 { r.note(.Error, "missing-size", "The composition root needs `data-width` and `data-height` in pixels", node) }
+    let duration = r.number(node, "data-duration")
+    .Some(Composition { node, id: r.document.attr(node, COMPOSITION) ?? "", width: width.to_u64(), height: height.to_u64(), duration })
+}
+
+fn Reader.enclosing(r: Reader, node: u64) -> Option<u64> {
+    let above = r.document.nodes[node].parent
+    while above is .Some(parent) {
+        if r.document.has_attr(parent, COMPOSITION) { return above }
+        above = r.document.nodes[parent].parent
+    }
+    .None
+}
+
+fn Reader.host_start(mut r: Reader, node: u64) -> f64 {
+    let at = Option.Some(node)
+    while at is .Some(here) {
+        if r.root is .Some(root) && here == root { return 0.0 }
+        if r.document.has_attr(here, "data-start") { return if r.resolve(here) is .Some(span) { span.start } else { 0.0 } }
+        at = r.document.nodes[here].parent
+    }
+    0.0
+}
+
+fn Reader.origin(mut r: Reader, node: u64) -> f64 {
+    let .Some(owner) = r.enclosing(node) else { return 0.0 }
+    r.host_start(owner)
+}
+
+struct Reference { id: str, offset: f64 }
+
+fn reference(text: str) -> Option<Reference> {
+    let words = web.css.split_top(text, 32)
+    if words.len() == 1 { return .Some(Reference { id: words[0].clone(), offset: 0.0 }) }
+    if words.len() != 3 || (words[1] != "+" && words[1] != "-") { return .None }
+    let .Some(v) = web.css.number(words[2]) else { return .None }
+    .Some(Reference { id: words[0].clone(), offset: if words[1] == "-" { -v } else { v } })
+}
+
+fn Reader.find_id(r: Reader, id: str, near: u64) -> Option<u64> {
+    let owner = r.enclosing(near)
+    for node in 0..r.document.nodes.len() {
+        if r.document.attr(node, "id") is .Some(own) && own == id && r.enclosing(node) == owner { return .Some(node) }
+    }
+    .None
+}
+
+fn Reader.length_of(mut r: Reader, node: u64) -> Option<f64> {
+    if r.document.has_attr(node, "data-duration") { return r.number(node, "data-duration") }
+    if r.lengths.lookup(node) is .Some(v) { return .Some(v) }
+    if r.document.tag(node) == "img" { .Some(STILL_SECONDS) } else { .None }
+}
+
+fn Reader.resolve(mut r: Reader, node: u64) -> Option<Span> {
+    if r.spans[node] is .Some(span) { return .Some(span) }
+    let .Some(text) = r.document.attr(node, "data-start") else { return .None }
+    if r.visiting[node] {
+        r.note(.Error, "timing-cycle", "`data-start=\"$text\"` refers back to itself", node)
+        return .None
+    }
+    r.visiting[node] = true
+    let start = r.start_of(node, text.trim())
+    r.visiting[node] = false
+    let span = Span { start, length: r.length_of(node) }
+    r.spans[node] = .Some(span)
+    .Some(span)
+}
+
+fn Reader.start_of(mut r: Reader, node: u64, text: str) -> f64 {
+    let origin = r.origin(node)
+    if web.css.number(text) is .Some(v) {
+        if v < 0.0 { r.note(.Warning, "invalid-number", "`data-start=\"$text\"` is negative and becomes 0", node) }
+        return origin + std.f64.max(v, 0.0)
+    }
+    let .Some(link) = reference(text) else {
+        r.note(.Error, "timing-reference", "`data-start=\"$text\"` must be seconds, `clip-id`, `clip-id + seconds` or `clip-id - seconds` with spaces", node)
+        return origin
+    }
+    let .Some(target) = r.find_id(link.id, node) else {
+        r.note(.Error, "timing-reference", "`data-start=\"$text\"` needs a clip with id `${link.id}` in the same composition", node)
+        return origin
+    }
+    let .Some(span) = r.resolve(target) else {
+        r.note(.Error, "timing-reference", "Clip `${link.id}` has no usable `data-start`", node)
+        return origin
+    }
+    let .Some(length) = span.length else {
+        r.note(.Error, "timing-reference", "Clip `${link.id}` has no known duration", node)
+        return std.f64.max(origin, span.start + link.offset)
+    }
+    std.f64.max(origin, span.start + length + link.offset)
+}
+
+fn is_media(tag: str) -> bool { tag == "video" || tag == "audio" || tag == "img" }
+
+fn Reader.check_clip(mut r: Reader, node: u64) {
+    let tag = r.document.tag(node)
+    if r.document.has_attr(node, "data-composition-src") {
+        r.note(.Error, "unsupported-nested-file", "`data-composition-src` is not supported. Put the nested composition in this file", node)
+    }
+    if r.document.has_attr(node, COMPOSITION) && r.document.has_attr(node, "data-playback-start") {
+        r.note(.Error, "unsupported-in-point", "`data-playback-start` on a nested composition is not supported", node)
+    }
+    if !r.document.has_attr(node, "data-start") { return }
+    if !r.document.has_attr(node, "id") { r.note(.Warning, "missing-id", "A timed `<$tag>` needs an `id`", node) }
+    if !is_media(tag) && !r.document.has_attr(node, "data-duration") { r.note(.Error, "missing-duration", "A timed `<$tag>` needs `data-duration`", node) }
+}
+
+pub fn read(document: web.dom.Document, file: str, media_lengths: Map<u64, f64>) -> Reading {
+    let count = document.nodes.len()
+    let r = Reader {
+        document: document.clone(), file: file.clone(), root: find_root(document), lengths: media_lengths.clone()
+        spans: Vec.filled<Option<Span>>(count, .None), visiting: Vec.filled<bool>(count, false), findings: []
+    }
+    let composition = r.composition()
+    let hosts = Vec.filled<Option<u64>>(count, .None)
+    let above = Vec.filled<Option<u64>>(count, .None)
+    let root = r.root ?? count
+    for node in document.in_order() {
+        let outer: Option<u64> = if document.nodes[node].parent is .Some(parent) { hosts[parent] } else { .None }
+        above[node] = outer
+        hosts[node] = outer
+        if node == root || !document.is_element(node) { continue }
+        r.check_clip(node)
+        if r.resolve(node).is_some() { hosts[node] = .Some(node) }
+    }
+    Reading { clock: Clock { composition, spans: r.spans.clone(), hosts, above }, findings: r.findings.clone() }
+}
+
+pub fn Clock.start_of(c: Clock, node: u64) -> f64 {
+    let .Some(host) = c.hosts[node] else { return 0.0 }
+    if c.spans[host] is .Some(span) { span.start } else { 0.0 }
+}
+
+pub fn Clock.shows(c: Clock, node: u64, t: f64) -> bool {
+    let at = c.hosts[node]
+    while at is .Some(host) {
+        if c.spans[host] is .Some(span) {
+            if t < span.start - TINY { return false }
+            if span.length is .Some(length) && t >= span.start + length - TINY { return false }
+        }
+        at = c.above[host]
+    }
+    true
+}
+
+const TINY: f64 = 0.000001
+
+pub fn Clock.last_end(c: Clock) -> f64 {
+    let end = 0.0
+    for span in c.spans { if span is .Some(s) && s.length is .Some(length) { end = std.f64.max(end, s.start + length) } }
+    end
+}

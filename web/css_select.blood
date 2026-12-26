@@ -1,0 +1,288 @@
+namespace web.css
+
+@derive(Copy, Eq, Show)
+pub enum Pseudo { Itself, Before, After }
+
+@derive(Copy, Eq, Show)
+enum Link { Descendant, Child, Next, Following }
+
+@derive(Copy, Eq, Show)
+enum Match { Exists, Equals, Word, Dash, Prefix, Suffix, Contains }
+
+enum Test {
+    Tag(str)
+    Id(str)
+    Class(str)
+    Attr { name: str, how: Match, value: str }
+    Root
+    Nth { step: i64, offset: i64, from_end: bool }
+    Not(Vec<Selector>)
+    Any(Vec<Selector>)
+}
+
+struct Compound { link: Link, tests: Vec<Test> }
+
+pub struct Selector { compounds: Vec<Compound>, weight: u64, pseudo: Pseudo }
+
+const ID_WEIGHT: u64 = 1_000_000
+const CLASS_WEIGHT: u64 = 1_000
+
+fn name_end(text: str, from: u64) -> u64 {
+    let i = from
+    while i < text.len() && (is_name_byte(text.byte(i)) || text.byte(i) == 92) { i += if text.byte(i) == 92 { 2 } else { 1 } }
+    std.num.min(i, text.len())
+}
+
+pub fn selectors(text: str) -> Option<Vec<Selector>> {
+    let out: Vec<Selector> = []
+    for part in split_top(text, COMMA) {
+        let .Some(one) = selector(part) else { return .None }
+        out.push(one)
+    }
+    .Some(out)
+}
+
+fn selector(text: str) -> Option<Selector> {
+    let out = Selector { compounds: [], weight: 0, pseudo: .Itself }
+    let i: u64 = 0
+    let link = Link.Descendant
+    while i < text.len() {
+        let gap = false
+        while i < text.len() && is_space(text.byte(i)) {
+            i += 1
+            gap = true
+        }
+        let b = text.byte(i)
+        if b == 62 || b == 43 || b == 126 {
+            if out.compounds.is_empty() { return .None }
+            link = if b == 62 { .Child } else if b == 43 { .Next } else { .Following }
+            i += 1
+            while i < text.len() && is_space(text.byte(i)) { i += 1 }
+        } else if gap { link = .Descendant }
+        if out.pseudo != .Itself { return .None }
+        let compound = Compound { link, tests: [] }
+        let end = read_compound(text, i, mut compound, mut out) ?? i
+        if end == i { return .None }
+        i = end
+        out.compounds.push(move compound)
+        while i < text.len() && is_space(text.byte(i)) && only_space(text, i) { i += 1 }
+    }
+    if out.compounds.is_empty() { .None } else { .Some(out) }
+}
+
+fn only_space(text: str, from: u64) -> bool {
+    for i in from..text.len() { if !is_space(text.byte(i)) { return false } }
+    true
+}
+
+fn read_compound(text: str, from: u64, mut compound: Compound, mut out: Selector) -> Option<u64> {
+    let i = from
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == 42 {
+            i += 1
+            continue
+        }
+        if b == 35 || b == 46 {
+            let end = name_end(text, i + 1)
+            if end == i + 1 { return .None }
+            let name = unescape(text[i + 1..end].clone())
+            if b == 35 {
+                compound.tests.push(.Id(move name))
+                out.weight += ID_WEIGHT
+            } else {
+                compound.tests.push(.Class(move name))
+                out.weight += CLASS_WEIGHT
+            }
+            i = end
+            continue
+        }
+        if b == 91 {
+            let close = text.find_from("]", i) catch { NotFound => return .None }
+            let .Some(check) = attribute_test(text[i + 1..close].trim()) else { return .None }
+            compound.tests.push(check)
+            out.weight += CLASS_WEIGHT
+            i = close + 1
+            continue
+        }
+        if b == 58 {
+            let start = if text.matches_at(i, "::") { i + 2 } else { i + 1 }
+            let end = name_end(text, start)
+            let name = lower(text[start..end])
+            if name == "before" || name == "after" {
+                out.pseudo = if name == "before" { .Before } else { .After }
+                out.weight += 1
+                if end != text.len() { return .None }
+                return .Some(end)
+            }
+            if start == i + 2 { return .None }
+            let args = ""
+            i = end
+            if end < text.len() && text.byte(end) == 40 {
+                let close = closing_paren(text, end)
+                if close >= text.len() { return .None }
+                args = text[end + 1..close].trim()
+                i = close + 1
+            }
+            if !pseudo_class(name, args, mut compound, mut out) { return .None }
+            continue
+        }
+        if is_name_byte(b) {
+            if i != from { return .None }
+            let end = name_end(text, i)
+            compound.tests.push(.Tag(lower(text[i..end])))
+            out.weight += 1
+            i = end
+            continue
+        }
+        break
+    }
+    if i < text.len() && !is_space(text.byte(i)) && text.byte(i) != 62 && text.byte(i) != 43 && text.byte(i) != 126 { return .None }
+    .Some(i)
+}
+
+fn attribute_test(text: str) -> Option<Test> {
+    let end = name_end(text, 0)
+    if end == 0 { return .None }
+    let name = lower(text[0..end])
+    let rest = text[end..text.len()].trim()
+    if rest.is_empty() { return .Some(.Attr { name, how: .Exists, value: "" }) }
+    let how: Match = match rest.byte(0) {
+        61 => .Equals
+        126 => .Word
+        124 => .Dash
+        94 => .Prefix
+        36 => .Suffix
+        42 => .Contains
+        _ => return .None
+    }
+    let skip: u64 = if how == .Equals { 1 } else { 2 }
+    if rest.len() < skip || rest.byte(skip - 1) != 61 { return .None }
+    .Some(.Attr { name, how, value: unquote(rest[skip..rest.len()].trim()) })
+}
+
+fn nth_pattern(text: str) -> Option<(i64, i64)> {
+    let word = lower(text).replace(" ", "")
+    if word == "odd" { return .Some((2, 1)) }
+    if word == "even" { return .Some((2, 0)) }
+    let at = word.find("n") catch {
+        NotFound => {
+            let .Some(only) = whole(word) else { return .None }
+            return .Some((0, only))
+        }
+    }
+    let head = word[0..at].clone()
+    let step: i64 = 1
+    if head == "-" { step = -1 } else if !head.is_empty() && head != "+" {
+        let .Some(v) = whole(head) else { return .None }
+        step = v
+    }
+    if at + 1 == word.len() { return .Some((step, 0)) }
+    let .Some(offset) = whole(word[at + 1..word.len()]) else { return .None }
+    .Some((step, offset))
+}
+
+fn pseudo_class(name: str, args: str, mut compound: Compound, mut out: Selector) -> bool {
+    if name == "not" || name == "is" || name == "where" {
+        let .Some(inner) = selectors(args) else { return false }
+        let best: u64 = 0
+        for one in inner {
+            if one.pseudo != .Itself { return false }
+            best = std.num.max(best, one.weight)
+        }
+        if name != "where" { out.weight += best }
+        compound.tests.push(if name == "not" { .Not(inner) } else { .Any(inner) })
+        return true
+    }
+    out.weight += CLASS_WEIGHT
+    match name {
+        "root" => compound.tests.push(.Root)
+        "first-child" => compound.tests.push(.Nth { step: 0, offset: 1, from_end: false })
+        "last-child" => compound.tests.push(.Nth { step: 0, offset: 1, from_end: true })
+        "only-child" => {
+            compound.tests.push(.Nth { step: 0, offset: 1, from_end: false })
+            compound.tests.push(.Nth { step: 0, offset: 1, from_end: true })
+        }
+        "nth-child" | "nth-last-child" => {
+            let .Some(pattern) = nth_pattern(args) else { return false }
+            compound.tests.push(.Nth { step: pattern.0, offset: pattern.1, from_end: name == "nth-last-child" })
+        }
+        _ => return false
+    }
+    true
+}
+
+fn siblings(d: web.dom.Document, node: u64) -> Vec<u64> {
+    let .Some(parent) = d.nodes[node].parent else { return [node] }
+    [child for child in d.nodes[parent].children if d.is_element(child) && !d.tag(child).starts_with("::")]
+}
+
+fn sibling_place(d: web.dom.Document, node: u64) -> (Vec<u64>, u64) {
+    let all = siblings(d, node)
+    let at = all.index_of(node) ?? 0
+    (all, at)
+}
+
+fn passes(d: web.dom.Document, node: u64, check: Test) -> bool {
+    match check {
+        .Tag(tag) => d.tag(node) == tag
+        .Id(id) => d.attr(node, "id") is .Some(own) && own == id
+        .Class(class) => d.attr(node, "class") is .Some(own) && split_top(own, SPACE).contains(class)
+        .Attr { name, how, value } => {
+            let .Some(own) = d.attr(node, name) else { return false }
+            match how {
+                .Exists => true
+                .Equals => own == value
+                .Word => split_top(own, SPACE).contains(value)
+                .Dash => own == value || own.starts_with("$value-")
+                .Prefix => !value.is_empty() && own.starts_with(value)
+                .Suffix => !value.is_empty() && own.ends_with(value)
+                .Contains => !value.is_empty() && own.contains(value)
+            }
+        }
+        .Root => node == d.root
+        .Nth { step, offset, from_end } => {
+            let (all, at) = sibling_place(d, node)
+            let place = (if from_end { all.len() - at } else { at + 1 }).to_i64()
+            let distance = place - offset
+            if step == 0 { return distance == 0 }
+            distance % step == 0 && distance / step >= 0
+        }
+        .Not(inner) => !matches_any(d, node, inner)
+        .Any(inner) => matches_any(d, node, inner)
+    }
+}
+
+fn matches_any(d: web.dom.Document, node: u64, list: [Selector]) -> bool {
+    for one in list { if one.matches(d, node) { return true } }
+    false
+}
+
+pub fn Selector.matches(s: Selector, d: web.dom.Document, node: u64) -> bool {
+    matches_from(s, d, node, s.compounds.len() - 1)
+}
+
+fn matches_from(s: Selector, d: web.dom.Document, node: u64, at: u64) -> bool {
+    for check in s.compounds[at].tests { if !passes(d, node, check) { return false } }
+    if at == 0 { return true }
+    match s.compounds[at].link {
+        .Child => d.nodes[node].parent is .Some(parent) && matches_from(s, d, parent, at - 1)
+        .Descendant => {
+            let above = d.nodes[node].parent
+            while above is .Some(parent) {
+                if matches_from(s, d, parent, at - 1) { return true }
+                above = d.nodes[parent].parent
+            }
+            false
+        }
+        .Next => {
+            let (all, place) = sibling_place(d, node)
+            place > 0 && matches_from(s, d, all[place - 1], at - 1)
+        }
+        .Following => {
+            let (all, place) = sibling_place(d, node)
+            for i in 0..place { if matches_from(s, d, all[i], at - 1) { return true } }
+            false
+        }
+    }
+}

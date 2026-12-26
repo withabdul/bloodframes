@@ -1,0 +1,517 @@
+namespace web.cascade
+
+const BROWSER_SHEET: str = r#"
+html, body, div, section, article, main, header, footer, nav, aside, figure, figcaption, address, hgroup, p, h1, h2, h3, h4, h5, h6, ul, ol, li, dl, dt, dd, pre, blockquote, hr { display: block }
+head, title, meta, link, style, script, template, noscript, base, source, track, audio, defs, desc { display: none }
+body { margin: 8px }
+p, dl { margin: 1em 0 }
+h1 { font-size: 2em; margin: 0.67em 0; font-weight: bold }
+h2 { font-size: 1.5em; margin: 0.83em 0; font-weight: bold }
+h3 { font-size: 1.17em; margin: 1em 0; font-weight: bold }
+h4 { margin: 1.33em 0; font-weight: bold }
+h5 { font-size: 0.83em; margin: 1.67em 0; font-weight: bold }
+h6 { font-size: 0.67em; margin: 2.33em 0; font-weight: bold }
+ul, ol { margin: 1em 0; padding-left: 40px }
+li ul, li ol { margin: 0 }
+dd { margin-left: 40px }
+figure, blockquote { margin: 1em 40px }
+b, strong { font-weight: 700 }
+i, em, cite, address, var, dfn { font-style: italic }
+u, ins { text-decoration: underline }
+a[href] { color: #0000ee; text-decoration: underline }
+small { font-size: smaller }
+code, kbd, samp, pre { font-family: monospace; font-size: 0.8125em }
+pre { white-space: pre; margin: 1em 0 }
+pre code { font-size: 1em }
+mark { background-color: yellow; color: black }
+hr { border: 1px solid gray; margin: 0.5em 0 }
+svg { overflow: hidden }
+"#
+
+const BROWSER: u64 = 0
+const HINT: u64 = 1
+const AUTHOR: u64 = 2
+const INLINE: u64 = 3
+
+struct Ranked { layer: u64, weight: u64, order: u64, decl: web.css.Decl }
+
+fn Ranked.rank(r: Ranked) -> (u64, u64, u64) { (r.layer + (if r.decl.important { 10 } else { 0 }), r.weight, r.order) }
+
+pub struct Page {
+    document: web.dom.Document
+    file: str
+    clock: web.clock.Clock
+    fonts: Vec<web.css.FontFace>
+    findings: Vec<web.dom.Finding>
+    source: web.dom.Document
+    lengths: Map<u64, f64>
+    browser: web.css.Sheet
+    sheets: Vec<web.css.Sheet>
+    decls: Vec<Vec<web.css.Decl>>
+    vars: Vec<Map<str, str>>
+    drafts: Vec<web.css.Draft>
+    styles: Vec<web.style.Style>
+    moving: Vec<bool>
+    order: Vec<u64>
+    units: web.css.Units
+}
+
+fn finding(severity: web.dom.Severity, code: str, message: str, file: str, line: u64) -> web.dom.Finding {
+    web.dom.Finding { severity, code: code.clone(), message: message.clone(), file: file.clone(), line }
+}
+
+pub enum SheetSource {
+    Embedded { text: str, line: u64 }
+    Linked { href: str, line: u64 }
+}
+
+pub fn sheet_sources(document: web.dom.Document) -> Vec<SheetSource> {
+    let out: Vec<SheetSource> = []
+    for node in document.in_order() {
+        let line = document.nodes[node].line
+        if document.tag(node) == "style" {
+            for child in document.nodes[node].children { out.push(.Embedded { text: document.text(child), line: document.nodes[child].line }) }
+        }
+        if document.tag(node) != "link" { continue }
+        if document.attr(node, "rel") is .Some(rel) && web.css.lower(rel) == "stylesheet" && document.attr(node, "href") is .Some(href) { out.push(.Linked { href, line }) }
+    }
+    out
+}
+
+pub fn Page.new(document: web.dom.Document, file: str, sheets: [web.css.Sheet], media_lengths: Map<u64, f64>) -> Page {
+    let page = Page {
+        document: document.clone(), file: file.clone(), source: document.clone(), lengths: media_lengths.clone()
+        clock: web.clock.Clock { composition: .None, spans: [], hosts: [], above: [] }
+        fonts: [], findings: [], browser: web.css.Sheet.parse(BROWSER_SHEET, "browser", 1), sheets: sheets.to_vec()
+        decls: [], vars: [], drafts: [], styles: [], moving: [], order: [], units: web.css.Units {}
+    }
+    page.refresh()
+    page
+}
+
+pub fn Page.refresh(mut page: Page) {
+    page.findings = []
+    page.fonts = []
+    page.document = page.source.clone()
+    for sheet in page.sheets {
+        page.add_findings(sheet.findings)
+        page.fonts.append_cloned(sheet.fonts)
+    }
+    page.add_pseudo_elements()
+    let reading = web.clock.read(page.document, page.file, page.lengths)
+    page.clock = reading.clock.clone()
+    page.add_findings(reading.findings)
+    if page.clock.composition is .Some(c) && c.width > 0 && c.height > 0 {
+        page.units = web.css.Units { vw: c.width.to_f64() / 100.0, vh: c.height.to_f64() / 100.0, ..page.units }
+    }
+    page.order = page.document.in_order()
+    let count = page.document.nodes.len()
+    page.decls = Vec.filled<Vec<web.css.Decl>>(count, [])
+    page.vars = Vec.filled<Map<str, str>>(count, Map.new<str, str>())
+    page.drafts = Vec.filled<web.css.Draft>(count, web.css.Draft.new())
+    page.styles = Vec.filled<web.style.Style>(count, web.style.Style {})
+    page.moving = Vec.filled<bool>(count, false)
+    page.check_tags()
+    let nodes = page.order.clone()
+    page.style_nodes(nodes)
+}
+
+fn Page.add_finding(mut page: Page, f: web.dom.Finding) {
+    for k in page.findings { if k.line == f.line && k.code == f.code && k.message == f.message && k.file == f.file { return } }
+    page.findings.push(f.clone())
+}
+
+fn Page.add_findings(mut page: Page, more: [web.dom.Finding]) { for f in more { page.add_finding(f) } }
+
+pub fn Page.set_attr(mut page: Page, node: u64, name: str, value: str) { page.source.set_attr(node, name, value) }
+
+pub fn Page.set_inline(mut page: Page, node: u64, css: str) {
+    page.source.set_attr(node, "style", css)
+    page.document.set_attr(node, "style", css)
+    let start = page.order.index_of(node) catch { std.NotFound => return }
+    let inside: Vec<u64> = [node]
+    for i in start + 1..page.order.len() {
+        let next = page.order[i]
+        if page.document.nodes[next].parent is .Some(parent) && inside.contains(parent) { inside.push(next) } else { break }
+    }
+    page.style_nodes(inside)
+}
+
+fn wants(sheets: [web.css.Sheet], document: web.dom.Document, node: u64, pseudo: web.css.Pseudo) -> Option<str> {
+    let best: u64 = 0
+    let content: Option<str> = .None
+    for sheet in sheets {
+        for rule in sheet.rules {
+            for s in rule.selectors {
+                if s.pseudo != pseudo || s.weight < best || !s.matches(document, node) { continue }
+                for decl in rule.decls {
+                    if decl.name == "content" && !decl.value.contains("var(") {
+                        best = s.weight
+                        content = if decl.value == "none" || decl.value == "normal" { .None } else { web.css.content_text(decl.value, .Some((document.clone(), node))) }
+                    }
+                }
+            }
+        }
+    }
+    content
+}
+
+fn uses_pseudo(sheets: [web.css.Sheet]) -> bool {
+    for sheet in sheets { for rule in sheet.rules { for s in rule.selectors { if s.pseudo != .Itself { return true } } } }
+    false
+}
+
+fn Page.add_pseudo_elements(mut page: Page) {
+    if !uses_pseudo(page.sheets) { return }
+    for node in page.source.in_order() {
+        if !page.source.is_element(node) { continue }
+        let line = page.source.nodes[node].line
+        for pseudo in [web.css.Pseudo.Before, web.css.Pseudo.After] {
+            let .Some(text) = wants(page.sheets, page.source, node, pseudo) else { continue }
+            let id = page.document.nodes.len()
+            let tag = if pseudo == .Before { "::before" } else { "::after" }
+            page.document.nodes.push(web.dom.Node { kind: .Element { tag, attrs: [] }, parent: .Some(node), children: if text.is_empty() { [] } else { [id + 1] }, line })
+            if !text.is_empty() { page.document.nodes.push(web.dom.Node { kind: .Text { value: text }, parent: .Some(id), children: [], line }) }
+            if pseudo == .After { page.document.nodes[node].children.push(id) } else {
+                let children: Vec<u64> = [id]
+                for child in page.document.nodes[node].children { children.push(child) }
+                page.document.nodes[node].children = move children
+            }
+        }
+    }
+}
+
+fn is_known_tag(tag: str) -> bool {
+    match tag {
+        "html" | "body" | "head" | "meta" | "title" | "link" | "style" | "script" | "template" | "noscript" | "base" => true
+        "div" | "span" | "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "section" | "article" | "main" | "header" | "footer" => true
+        "nav" | "aside" | "figure" | "figcaption" | "ul" | "ol" | "li" | "dl" | "dt" | "dd" | "a" | "strong" | "b" | "em" | "i" => true
+        "u" | "ins" | "small" | "mark" | "code" | "pre" | "kbd" | "samp" | "var" | "blockquote" | "q" | "cite" | "dfn" | "abbr" => true
+        "time" | "label" | "address" | "hgroup" | "br" | "wbr" | "hr" | "img" | "picture" | "source" | "video" | "audio" | "canvas" => true
+        "svg" | "g" | "path" | "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon" | "desc" | "::before" | "::after" => true
+        _ => false
+    }
+}
+
+fn inside_svg(document: web.dom.Document, node: u64) -> bool {
+    let at = document.nodes[node].parent
+    while at is .Some(parent) {
+        if document.tag(parent) == "svg" { return true }
+        at = document.nodes[parent].parent
+    }
+    false
+}
+
+fn is_drawn_tag(tag: str) -> bool {
+    match tag {
+        "table" | "thead" | "tbody" | "tfoot" | "tr" | "td" | "th" | "caption" | "col" | "colgroup" => true
+        "form" | "input" | "button" | "select" | "option" | "textarea" | "fieldset" | "legend" | "progress" | "meter" => true
+        "iframe" | "embed" | "object" | "sub" | "sup" | "s" | "del" | "strike" | "center" | "font" | "ruby" | "rt" | "math" | "marquee" | "dialog" | "details" | "summary" => true
+        _ => false
+    }
+}
+
+fn Page.check_tags(mut page: Page) {
+    for node in page.order {
+        let tag = page.document.tag(node)
+        if tag.is_empty() || is_known_tag(tag) { continue }
+        let line = page.document.nodes[node].line
+        if is_drawn_tag(tag) || inside_svg(page.document, node) {
+            page.add_finding(finding(.Error, "unsupported-tag", "`<$tag>` is not supported", page.file, line))
+        } else { page.add_finding(finding(.Warning, "unknown-tag", "`<$tag>` is not a known tag and is drawn like `<span>`", page.file, line)) }
+    }
+}
+
+fn hints(document: web.dom.Document, node: u64) -> Vec<web.css.Decl> {
+    let out: Vec<web.css.Decl> = []
+    let line = document.nodes[node].line
+    match document.tag(node) {
+        "img" | "video" | "canvas" | "svg" => {
+            for name in ["width", "height"] {
+                if document.attr(node, name) is .Some(v) {
+                    let value = if web.css.number(v).is_some() { "${v}px" } else { v.clone() }
+                    out.push(web.css.Decl { name: name.clone(), value, important: false, line })
+                }
+            }
+        }
+        _ => {}
+    }
+    if document.tag(node) == "svg" || inside_svg(document, node) {
+        for name in ["fill", "stroke", "stroke-width", "stroke-dasharray", "stroke-dashoffset", "fill-rule", "opacity", "color", "stroke-linecap", "stroke-linejoin", "fill-opacity", "stroke-opacity"] {
+            if document.attr(node, name) is .Some(value) { out.push(web.css.Decl { name: name.clone(), value: value.trim(), important: false, line }) }
+        }
+        if document.attr(node, "transform") is .Some(value) { out.push(web.css.Decl { name: "transform", value: svg_transform(value), important: false, line }) }
+    }
+    out
+}
+
+fn svg_transform(text: str) -> str {
+    let out = ""
+    let rest = text.trim()
+    while !rest.is_empty() {
+        let open = rest.find("(") catch { NotFound => return text.clone() }
+        let close = web.css.closing_paren(rest, open)
+        if close >= rest.len() { return text.clone() }
+        let name = rest[0..open].trim()
+        let spaced = rest[open + 1..close].clone().replace(",", " ")
+        let parts = web.css.split_top(spaced, 32)
+        let unit = if name == "translate" { "px" } else if name.starts_with("rotate") || name.starts_with("skew") { "deg" } else { "" }
+        let args = std.text.join(["$part$unit" for part in parts], ",")
+        if name == "rotate" && parts.len() == 3 {
+            out.push("translate(${parts[1]}px,${parts[2]}px) rotate(${parts[0]}deg) translate(calc(${parts[1]}px * -1),calc(${parts[2]}px * -1)) ")
+        } else { out.push("$name($args) ") }
+        rest = rest[close + 1..rest.len()].trim()
+        if rest.starts_with(",") { rest = rest[1..rest.len()].trim() }
+    }
+    out.trim()
+}
+
+fn Page.collect(mut page: Page, node: u64) -> Vec<web.css.Decl> {
+    let ranked: Vec<Ranked> = []
+    let tag = page.document.tag(node)
+    let pseudo: web.css.Pseudo = if tag == "::before" { .Before } else if tag == "::after" { .After } else { .Itself }
+    let target = if pseudo == .Itself { node } else { page.document.nodes[node].parent ?? node }
+    let order: u64 = 0
+    for at in 0..page.sheets.len() + 1 {
+        let layer = if at == 0 { BROWSER } else { AUTHOR }
+        let sheet = if at == 0 { page.browser } else { page.sheets[at - 1] }
+        for rule in sheet.rules {
+            order += 1
+            let best: Option<u64> = .None
+            for s in rule.selectors {
+                if s.pseudo == pseudo && s.matches(page.document, target) { best = .Some(std.num.max(best ?? 0, s.weight)) }
+            }
+            let .Some(weight) = best else { continue }
+            for decl in rule.decls { ranked.push(Ranked { layer, weight, order, decl: decl.clone() }) }
+        }
+    }
+    let own = web.css.Sheet { file: page.file.clone() }
+    for decl in hints(page.document, node) {
+        own.check(decl)
+        ranked.push(Ranked { layer: HINT, weight: 0, order: 0, decl: decl.clone() })
+    }
+    if page.document.attr(node, "style") is .Some(text) {
+        for decl in web.css.declarations(mut own, text, page.document.nodes[node].line) {
+            own.check(decl)
+            ranked.push(Ranked { layer: INLINE, weight: 0, order: 0, decl: decl.clone() })
+        }
+    }
+    page.add_findings(own.findings)
+    ranked.sort_by_key { r => r.rank() }
+    [r.decl.clone() for r in ranked]
+}
+
+const MAX_VAR_DEPTH: u64 = 12
+
+fn substitute(value: str, vars: Map<str, str>, depth: u64) -> Option<str> {
+    let at = value.find("var(") catch { NotFound => return .Some(value.clone()) }
+    if depth > MAX_VAR_DEPTH { return .None }
+    let close = web.css.closing_paren(value, at + 3)
+    if close >= value.len() { return .None }
+    let parts = web.css.split_top(value[at + 4..close], 44)
+    let found: Option<str> = .None
+    if vars.lookup(parts[0]) is .Some(own) { found = substitute(own, vars, depth + 1) }
+    if found.is_none() && parts.len() > 1 { found = substitute(std.text.join(parts[1..parts.len()].to_vec(), ","), vars, depth + 1) }
+    let .Some(text) = found else { return .None }
+    let .Some(tail) = substitute(value[close + 1..value.len()].clone(), vars, depth) else { return .None }
+    .Some("${value[0..at]}$text$tail")
+}
+
+fn Page.style_nodes(mut page: Page, nodes: [u64]) {
+    for node in nodes {
+        let parent = page.document.nodes[node].parent
+        let above = if parent is .Some(p) { page.drafts[p].clone() } else { web.css.Draft.new() }
+        page.moving[node] = parent is .Some(p) && page.moving[p]
+        if !page.document.is_element(node) {
+            page.drafts[node] = web.css.Draft.child(above)
+            page.styles[node] = page.drafts[node].finish()
+            continue
+        }
+        page.resolve_decls(node, parent)
+        let draft = web.css.Draft.child(above)
+        apply(mut draft, page.decls[node], above, page.units, false)
+        apply(mut draft, page.decls[node], above, page.units, true)
+        if node == page.document.root { page.units = web.css.Units { rem: draft.style.font_size, ..page.units } }
+        if page.check_motions(node, draft) { page.moving[node] = true }
+        if page.document.tag(node) == "li" && draft.list_markers {
+            page.add_finding(finding(.Warning, "unsupported-list-marker", "List markers are not drawn. Set `list-style: none`", page.file, page.document.nodes[node].line))
+        }
+        page.styles[node] = fitted(draft.finish(), above)
+        page.drafts[node] = move draft
+    }
+}
+
+fn Page.resolve_decls(mut page: Page, node: u64, parent: Option<u64>) {
+    let collected = page.collect(node)
+    let vars = if parent is .Some(p) { page.vars[p].clone() } else { Map.new<str, str>() }
+    for decl in collected { if decl.name.starts_with("--") { vars.insert(decl.name.clone(), decl.value.clone()) } }
+    let out: Vec<web.css.Decl> = []
+    let own = web.css.Sheet { file: page.file.clone() }
+    for decl in collected {
+        if decl.name.starts_with("--") { continue }
+        if !decl.value.contains("var(") {
+            out.push(decl.clone())
+            continue
+        }
+        let .Some(value) = substitute(decl.value, vars, 0) else {
+            page.add_finding(finding(.Error, "undefined-variable", "`${decl.name}: ${decl.value}` uses a custom property that is not defined", page.file, decl.line))
+            continue
+        }
+        let clean = value.trim()
+        own.report(decl, clean)
+        out.push(web.css.Decl { name: decl.name.clone(), value: clean, important: decl.important, line: decl.line })
+    }
+    page.add_findings(own.findings)
+    page.vars[node] = move vars
+    page.decls[node] = move out
+}
+
+fn is_font(name: str) -> bool { name == "font" || name == "font-size" }
+fn is_ink(name: str) -> bool { name == "color" || name == "-webkit-text-fill-color" }
+
+fn set_one(mut d: web.css.Draft, decl: web.css.Decl, above: web.css.Draft, units: web.css.Units) {
+    let word = web.css.lower(decl.value)
+    if !web.css.is_keyword(word) {
+        let _ = d.set(decl.name, decl.value, units)
+        return
+    }
+    let initial = web.css.Draft.new()
+    for name in web.css.longhands(decl.name) {
+        if word == "inherit" || (word == "unset" && web.css.inherits(name)) { d.mix(above, above, name, 1.0) } else { d.mix(initial, initial, name, 1.0) }
+    }
+}
+
+fn apply(mut d: web.css.Draft, decls: [web.css.Decl], above: web.css.Draft, base: web.css.Units, important: bool) {
+    let outer = web.css.Units { em: above.style.font_size, ..base }
+    for decl in decls {
+        if decl.important == important && (is_font(decl.name) || is_ink(decl.name)) { set_one(mut d, decl, above, outer) }
+    }
+    let own = web.css.Units { em: d.style.font_size, ..base }
+    for decl in decls {
+        if decl.important == important && !is_ink(decl.name) { set_one(mut d, decl, above, if is_font(decl.name) { outer } else { own }) }
+    }
+}
+
+fn fitted(move style: web.style.Style, above: web.css.Draft) -> web.style.Style {
+    let outer = above.style.display
+    if (outer == .Flex || outer == .Grid) && (style.display == .Inline || style.display == .InlineBlock) { style.display = .Block }
+    style
+}
+
+fn Page.find_keyframes(page: Page, name: str) -> Option<(u64, u64)> {
+    let found: Option<(u64, u64)> = .None
+    for i in 0..page.sheets.len() {
+        for j in 0..page.sheets[i].keyframes.len() { if page.sheets[i].keyframes[j].name == name { found = .Some((i, j)) } }
+    }
+    found
+}
+
+fn Page.check_motions(mut page: Page, node: u64, draft: web.css.Draft) -> bool {
+    let moving = false
+    let line = page.document.nodes[node].line
+    let notes: Vec<web.dom.Finding> = []
+    for i in 0..draft.motions.names.len() {
+        let name = draft.motions.names[i].clone()
+        if name.is_empty() { continue }
+        let .Some(spot) = page.find_keyframes(name) else {
+            notes.push(finding(.Error, "unknown-animation", "No `@keyframes $name` exists", page.file, line))
+            continue
+        }
+        moving = true
+        let stages = stages_of(draft, page.sheets[spot.0].keyframes[spot.1], page.units)
+        for s in 1..stages.len() {
+            let a = stages[s - 1]
+            let b = stages[s]
+            if !web.css.transforms_match(a.style.transform, b.style.transform) || !web.css.filters_match(a.style.filter, b.style.filter) || !web.css.images_match(a.images, b.images) {
+                notes.push(finding(.Warning, "animation-jumps", "`@keyframes $name` changes between values that cannot be blended, so it jumps at the middle", page.file, line))
+            }
+        }
+    }
+    page.add_findings(notes)
+    moving
+}
+
+fn stages_of(draft: web.css.Draft, keyframes: web.css.Keyframes, base: web.css.Units) -> Vec<web.css.Draft> {
+    let out: Vec<web.css.Draft> = []
+    for frame in keyframes.frames {
+        let stage = draft.clone()
+        apply(mut stage, frame.decls, draft, base, false)
+        out.push(move stage)
+    }
+    out
+}
+
+fn has_property(frame: web.css.Keyframe, name: str) -> bool {
+    for decl in frame.decls { if web.css.longhands(decl.name).contains(name) { return true } }
+    false
+}
+
+fn animate(mut d: web.css.Draft, keyframes: web.css.Keyframes, motion: web.css.Motion, progress: f64, base: web.css.Units) {
+    let under = d.clone()
+    let stages = stages_of(under, keyframes, base)
+    for name in keyframes.properties {
+        let low: Option<u64> = .None
+        let high: Option<u64> = .None
+        for i in 0..keyframes.frames.len() {
+            let frame = keyframes.frames[i]
+            if !has_property(frame, name) { continue }
+            if frame.at <= progress { low = .Some(i) } else if high.is_none() { high = .Some(i) }
+        }
+        let from = if low is .Some(i) { keyframes.frames[i].at } else { 0.0 }
+        let to = if high is .Some(i) { keyframes.frames[i].at } else { 1.0 }
+        let part = if to > from { (progress - from) / (to - from) } else { 0.0 }
+        let curve = motion.curve
+        if low is .Some(i) && keyframes.frames[i].curve is .Some(own) { curve = own }
+        let k = if to > from { curve.at(part) } else { 0.0 }
+        if low is .Some(i) {
+            if high is .Some(j) { d.mix(stages[i], stages[j], name, k) } else { d.mix(stages[i], under, name, k) }
+        } else if high is .Some(j) { d.mix(under, stages[j], name, k) }
+    }
+}
+
+fn Page.draft_at(page: Page, node: u64, above: web.css.Draft, t: f64) -> web.css.Draft {
+    let d = web.css.Draft.child(above)
+    if !page.document.is_element(node) { return d }
+    apply(mut d, page.decls[node], above, page.units, false)
+    let settled = page.drafts[node].motions
+    let local = std.f64.max(t - page.clock.start_of(node), 0.0)
+    for i in 0..settled.names.len() {
+        if page.find_keyframes(settled.names[i]) is .Some(spot) {
+            let motion = settled.at(i)
+            if motion.progress(local) is .Some(progress) { animate(mut d, page.sheets[spot.0].keyframes[spot.1], motion, progress, page.units) }
+        }
+    }
+    apply(mut d, page.decls[node], above, page.units, true)
+    d
+}
+
+pub fn Page.at(page: Page, t: f64) -> Vec<web.style.Style> {
+    let out = page.styles.clone()
+    let live: Map<u64, web.css.Draft> = Map.new<u64, web.css.Draft>()
+    for node in page.order {
+        if page.moving[node] {
+            let parent = page.document.nodes[node].parent ?? node
+            let above = if live.lookup(parent) is .Some(own) { own } else if parent == node { web.css.Draft.new() } else { page.drafts[parent].clone() }
+            let draft = page.draft_at(node, above, t)
+            out[node] = fitted(draft.finish(), above)
+            live.insert(node, draft)
+        }
+        if !page.clock.shows(node, t) { out[node].visible = false }
+    }
+    out
+}
+
+pub fn Page.duration(page: Page) -> Option<f64> {
+    let .Some(c) = page.clock.composition else { return .None }
+    if c.duration is .Some(v) { return .Some(v) }
+    let end = page.clock.last_end()
+    for node in page.order {
+        let motions = page.drafts[node].motions
+        for i in 0..motions.names.len() {
+            if motions.names[i].is_empty() { continue }
+            let last = page.clock.start_of(node) + motions.at(i).end()
+            if std.f64.is_finite(last) { end = std.f64.max(end, last) }
+        }
+    }
+    if end > 0.0 { .Some(end) } else { .None }
+}

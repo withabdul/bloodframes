@@ -1,0 +1,211 @@
+namespace web.css
+
+@derive(Copy)
+pub enum Curve {
+    Linear
+    Bezier { ax: f64, ay: f64, bx: f64, by: f64 }
+    Steps { count: f64, at_start: bool, at_end: bool }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Playback { Normal, Reverse, Alternate, AlternateReverse }
+
+@derive(Copy)
+pub struct Hold { before: bool = false, after: bool = false }
+
+pub struct Motions {
+    names: Vec<str> = []
+    durations: Vec<f64> = []
+    delays: Vec<f64> = []
+    counts: Vec<f64> = []
+    playbacks: Vec<Playback> = []
+    holds: Vec<Hold> = []
+    curves: Vec<Curve> = []
+}
+
+pub struct Draft {
+    style: web.style.Style = web.style.Style {}
+    border_solid: [bool; 4] = [false, false, false, false]
+    border_colored: [bool; 4] = [false, false, false, false]
+    line_factor: Option<f64> = .None
+    backdrop: web.style.Rgba = web.style.Rgba {}
+    images: Vec<web.style.Fill> = []
+    fits: Vec<web.style.ObjectFit> = []
+    places: Vec<web.style.Transform> = []
+    repeats: Vec<bool> = []
+    moved: Vec<web.style.Transform> = []
+    turned: Vec<web.style.Transform> = []
+    scaled: Vec<web.style.Transform> = []
+    motions: Motions = Motions {}
+    list_markers: bool = true
+}
+
+pub fn Draft.new() -> Draft {
+    let draft = Draft {}
+    draft.style.border = web.style.Edges { top: .Px(3.0), right: .Px(3.0), bottom: .Px(3.0), left: .Px(3.0) }
+    draft
+}
+
+pub fn Draft.child(parent: Draft) -> Draft {
+    let d = Draft.new()
+    let from = parent.style
+    d.style.visible = from.visible
+    d.style.color = from.color
+    d.style.font_family = from.font_family.clone()
+    d.style.font_size = from.font_size
+    d.style.font_weight = from.font_weight
+    d.style.italic = from.italic
+    d.style.line_height = from.line_height
+    d.style.letter_spacing = from.letter_spacing
+    d.style.text_align = from.text_align
+    d.style.white_space = from.white_space
+    d.style.text_case = from.text_case
+    d.style.text_shadow = from.text_shadow.clone()
+    d.style.svg_fill = from.svg_fill
+    d.style.svg_stroke = from.svg_stroke
+    d.style.svg_stroke_width = from.svg_stroke_width
+    d.style.svg_dashes = from.svg_dashes.clone()
+    d.style.svg_dash_offset = from.svg_dash_offset
+    d.style.svg_even_odd = from.svg_even_odd
+    d.line_factor = parent.line_factor
+    d.list_markers = parent.list_markers
+    d
+}
+
+pub fn inherits(name: str) -> bool {
+    match name {
+        "visibility" | "color" | "font-family" | "font-size" | "font-weight" | "font-style" | "line-height" => true
+        "letter-spacing" | "text-align" | "white-space" | "text-transform" | "text-shadow" | "list-style" => true
+        "list-style-type" | "fill" | "stroke" | "stroke-width" | "stroke-dasharray" | "stroke-dashoffset" | "fill-rule" => true
+        _ => false
+    }
+}
+
+const SIDES: [str; 4] = ["top", "right", "bottom", "left"]
+const CORNERS: [str; 4] = ["top-left", "top-right", "bottom-right", "bottom-left"]
+
+fn index_in(names: [str], name: str) -> Option<u64> {
+    for i in 0..names.len() { if names[i] == name { return .Some(i) } }
+    .None
+}
+
+fn after(name: str, prefix: str) -> Option<str> {
+    if !name.starts_with(prefix) { return .None }
+    .Some(name[prefix.len()..name.len()].clone())
+}
+
+fn side_of(name: str, prefix: str, suffix: str) -> Option<u64> {
+    let .Some(rest) = after(name, prefix) else { return .None }
+    if !rest.ends_with(suffix) { return .None }
+    index_in(SIDES, rest[0..rest.len() - suffix.len()])
+}
+
+fn corner_of(name: str) -> Option<u64> {
+    let .Some(rest) = after(name, "border-") else { return .None }
+    if !rest.ends_with("-radius") { return .None }
+    index_in(CORNERS, rest[0..rest.len() - 7])
+}
+
+fn edge(e: web.style.Edges, i: u64) -> web.style.Length {
+    if i == 0 { e.top } else if i == 1 { e.right } else if i == 2 { e.bottom } else { e.left }
+}
+
+fn put_edge(mut e: web.style.Edges, i: u64, v: web.style.Length) {
+    if i == 0 { e.top = v } else if i == 1 { e.right = v } else if i == 2 { e.bottom = v } else { e.left = v }
+}
+
+fn edge_color(e: web.style.EdgeColors, i: u64) -> web.style.Rgba {
+    if i == 0 { e.top } else if i == 1 { e.right } else if i == 2 { e.bottom } else { e.left }
+}
+
+fn put_edge_color(mut e: web.style.EdgeColors, i: u64, v: web.style.Rgba) {
+    if i == 0 { e.top = v } else if i == 1 { e.right = v } else if i == 2 { e.bottom = v } else { e.left = v }
+}
+
+fn corner(c: web.style.Corners, i: u64) -> web.style.Length {
+    if i == 0 { c.top_left } else if i == 1 { c.top_right } else if i == 2 { c.bottom_right } else { c.bottom_left }
+}
+
+fn put_corner(mut c: web.style.Corners, i: u64, v: web.style.Length) {
+    if i == 0 { c.top_left = v } else if i == 1 { c.top_right = v } else if i == 2 { c.bottom_right = v } else { c.bottom_left = v }
+}
+
+fn joined(prefix: str, names: [str], suffix: str) -> Vec<str> { ["$prefix$name$suffix" for name in names] }
+
+pub fn longhands(name: str) -> Vec<str> {
+    match name {
+        "margin" => joined("margin-", SIDES, "")
+        "padding" => joined("padding-", SIDES, "")
+        "inset" => joined("", SIDES, "")
+        "margin-inline" => ["margin-left", "margin-right"]
+        "margin-block" => ["margin-top", "margin-bottom"]
+        "padding-inline" => ["padding-left", "padding-right"]
+        "padding-block" => ["padding-top", "padding-bottom"]
+        "inset-inline" => ["left", "right"]
+        "inset-block" => ["top", "bottom"]
+        "border-radius" => joined("border-", CORNERS, "-radius")
+        "border-width" => joined("border-", SIDES, "-width")
+        "border-style" => joined("border-", SIDES, "-style")
+        "border-color" => joined("border-", SIDES, "-color")
+        "border-top" | "border-right" | "border-bottom" | "border-left" => ["$name-width", "$name-style", "$name-color"]
+        "border" => {
+            let all = joined("border-", SIDES, "-width")
+            all.append_move(joined("border-", SIDES, "-style"))
+            all.append_move(joined("border-", SIDES, "-color"))
+            all
+        }
+        "gap" | "grid-gap" => ["row-gap", "column-gap"]
+        "flex" => ["flex-grow", "flex-shrink", "flex-basis"]
+        "flex-flow" => ["flex-direction", "flex-wrap"]
+        "place-items" => ["align-items", "justify-items"]
+        "place-content" => ["align-content", "justify-content"]
+        "place-self" => ["align-self", "justify-self"]
+        "background" => ["background-color", "background-image", "background-size", "background-position", "background-repeat", "background-clip"]
+        "font" => ["font-style", "font-weight", "font-size", "line-height", "font-family"]
+        "-webkit-background-clip" => ["background-clip"]
+        "-webkit-text-fill-color" => ["color"]
+        "text-decoration" | "text-decoration-line" => ["text-decoration"]
+        "list-style" | "list-style-type" => ["list-style"]
+        _ => [name.clone()]
+    }
+}
+
+fn is_zero(v: web.style.Length) -> bool { v is .Px(n) && n == 0.0 }
+
+pub fn Draft.finish(d: Draft) -> web.style.Style {
+    let s = d.style.clone()
+    for i in 0..4u64 {
+        if !d.border_solid[i] { put_edge(mut s.border, i, .Px(0.0)) }
+        if !d.border_colored[i] { put_edge_color(mut s.border_colors, i, s.color) }
+    }
+    s.background = d.layers()
+    if !d.moved.is_empty() || !d.turned.is_empty() || !d.scaled.is_empty() {
+        let all = d.moved.clone()
+        for t in d.turned { all.push(t) }
+        for t in d.scaled { all.push(t) }
+        for t in d.style.transform { all.push(t) }
+        s.transform = move all
+    }
+    if d.line_factor is .Some(factor) { s.line_height = .Some(factor * s.font_size) }
+    if s.position == .Absolute && (s.display == .Inline || s.display == .InlineBlock) { s.display = .Block }
+    s
+}
+
+fn Draft.layers(d: Draft) -> Vec<web.style.Fill> {
+    let out: Vec<web.style.Fill> = []
+    for i in 0..d.images.len() {
+        if d.images[i] is .Image { url, .. } {
+            let place = if d.places.is_empty() { web.style.Transform.Translate { x: .Percent(0.0), y: .Percent(0.0) } } else { d.places[i % d.places.len()] }
+            if place is .Translate { x, y } {
+                out.push(.Image {
+                    url: url.clone()
+                    fit: if d.fits.is_empty() { .None } else { d.fits[i % d.fits.len()] }
+                    x, y
+                    repeat: if d.repeats.is_empty() { true } else { d.repeats[i % d.repeats.len()] }
+                })
+            }
+        } else { out.push(d.images[i].clone()) }
+    }
+    if d.backdrop.a > 0.0 { out.push(.Color(d.backdrop)) }
+    out
+}

@@ -15,3 +15,58 @@ pub struct Document { nodes: Vec<Node>, root: u64 }
 pub enum Severity { Error, Warning }
 
 pub struct Finding { severity: Severity, code: str, message: str, file: str, line: u64 }
+
+pub fn Document.tag(d: Document, node: u64) -> str {
+    match d.nodes[node].kind {
+        .Element { tag, .. } => tag.clone()
+        .Text { .. } => ""
+    }
+}
+
+pub fn Document.is_element(d: Document, node: u64) -> bool { d.nodes[node].kind is .Element { .. } }
+
+pub fn Document.attr(d: Document, node: u64, name: str) -> Option<str> {
+    if d.nodes[node].kind is .Element { attrs, .. } {
+        for attr in attrs { if attr.name == name { return .Some(attr.value.clone()) } }
+    }
+    .None
+}
+
+pub fn Document.has_attr(d: Document, node: u64, name: str) -> bool { d.attr(node, name).is_some() }
+
+pub fn Document.set_attr(mut d: Document, node: u64, name: str, value: str) {
+    let kind = std.mem.replace(mut d.nodes[node].kind, Kind.Text { value: "" })
+    d.nodes[node].kind = match move kind {
+        .Element { tag, attrs } => .Element { tag, attrs: with_attr(attrs, name, value) }
+        .Text { value: text } => .Text { value: text }
+    }
+}
+
+priv fn with_attr(attrs: [Attr], name: str, value: str) -> Vec<Attr> {
+    let out = [attr.clone() for attr in attrs if attr.name != name]
+    out.push(Attr { name: name.clone(), value: value.clone() })
+    out
+}
+
+pub fn Document.text(d: Document, node: u64) -> str {
+    let out = ""
+    d.push_text(node, mut out)
+    out
+}
+
+priv fn Document.push_text(d: Document, node: u64, mut out: str) {
+    if d.nodes[node].kind is .Text { value } { out.push(value) }
+    for child in d.nodes[node].children { d.push_text(child, mut out) }
+}
+
+pub fn Document.in_order(d: Document) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let waiting: Vec<u64> = [d.root]
+    while !waiting.is_empty() {
+        let node = waiting.pop() catch { NotFound => break }
+        out.push(node)
+        let children = d.nodes[node].children
+        for i in 0..children.len() { waiting.push(children[children.len() - 1 - i]) }
+    }
+    out
+}

@@ -1,0 +1,238 @@
+namespace web.css
+
+pub fn curve(text: str) -> Option<Curve> {
+    let named: Option<Curve> = match text {
+        "linear" => .Some(.Linear)
+        "ease" => .Some(.Bezier { ax: 0.25, ay: 0.1, bx: 0.25, by: 1.0 })
+        "ease-in" => .Some(.Bezier { ax: 0.42, ay: 0.0, bx: 1.0, by: 1.0 })
+        "ease-out" => .Some(.Bezier { ax: 0.0, ay: 0.0, bx: 0.58, by: 1.0 })
+        "ease-in-out" => .Some(.Bezier { ax: 0.42, ay: 0.0, bx: 0.58, by: 1.0 })
+        "step-start" => .Some(.Steps { count: 1.0, at_start: true, at_end: false })
+        "step-end" => .Some(.Steps { count: 1.0, at_start: false, at_end: true })
+        _ => .None
+    }
+    if named.is_some() { return named }
+    let .Some(call) = call_of(text) else { return .None }
+    let parts = split_top(call.args, COMMA)
+    if call.name == "cubic-bezier" && parts.len() == 4 {
+        let .Some(v) = numbers(parts, Units {}) else { return .None }
+        if v[0] < 0.0 || v[0] > 1.0 || v[2] < 0.0 || v[2] > 1.0 { return .None }
+        return .Some(.Bezier { ax: v[0], ay: v[1], bx: v[2], by: v[3] })
+    }
+    if call.name != "steps" || parts.is_empty() || parts.len() > 2 { return .None }
+    let .Some(count) = number(parts[0]) else { return .None }
+    if count < 1.0 || count != std.f64.trunc(count) { return .None }
+    let jump = if parts.len() == 2 { parts[1].clone() } else { "end" }
+    match jump {
+        "end" | "jump-end" => .Some(.Steps { count, at_start: false, at_end: true })
+        "start" | "jump-start" => .Some(.Steps { count, at_start: true, at_end: false })
+        "jump-both" => .Some(.Steps { count, at_start: true, at_end: true })
+        "jump-none" if count > 1.0 => .Some(.Steps { count, at_start: false, at_end: false })
+        _ => .None
+    }
+}
+
+fn bezier(a: f64, b: f64, t: f64) -> f64 {
+    let u = 1.0 - t
+    3.0 * u * u * t * a + 3.0 * u * t * t * b + t * t * t
+}
+
+pub fn Curve.at(c: Curve, x: f64) -> f64 {
+    match c {
+        .Linear => x
+        .Bezier { ax, ay, bx, by } => {
+            if x <= 0.0 { return 0.0 }
+            if x >= 1.0 { return 1.0 }
+            let low = 0.0
+            let high = 1.0
+            for _ in 0..40u64 {
+                let mid = (low + high) * 0.5
+                if bezier(ax, bx, mid) < x { low = mid } else { high = mid }
+            }
+            bezier(ay, by, (low + high) * 0.5)
+        }
+        .Steps { count, at_start, at_end } => {
+            let step = std.f64.floor(x * count + 0.000000001)
+            if at_start { step += 1.0 }
+            let jumps = count
+            if at_start && at_end { jumps += 1.0 }
+            if !at_start && !at_end { jumps -= 1.0 }
+            std.f64.clamp(step / jumps, 0.0, 1.0)
+        }
+    }
+}
+
+fn playback(text: str) -> Option<Playback> {
+    match text {
+        "normal" => .Some(.Normal)
+        "reverse" => .Some(.Reverse)
+        "alternate" => .Some(.Alternate)
+        "alternate-reverse" => .Some(.AlternateReverse)
+        _ => .None
+    }
+}
+
+fn hold(text: str) -> Option<Hold> {
+    match text {
+        "none" => .Some(Hold {})
+        "forwards" => .Some(Hold { after: true })
+        "backwards" => .Some(Hold { before: true })
+        "both" => .Some(Hold { before: true, after: true })
+        _ => .None
+    }
+}
+
+fn repeat_count(text: str) -> Option<f64> {
+    if text == "infinite" { return .Some(std.f64.INFINITY) }
+    let .Some(v) = number(text) else { return .None }
+    if v < 0.0 { .None } else { .Some(v) }
+}
+
+pub fn Motions.set(mut m: Motions, name: str, value: str) -> Option<bool> {
+    if !name.starts_with("animation") { return .None }
+    let parts = split_top(value, COMMA)
+    if name == "animation" { return .Some(m.set_all(parts)) }
+    match name {
+        "animation-name" => { m.names = [if part == "none" { "" } else { unquote(part) } for part in parts] }
+        "animation-duration" | "animation-delay" => {
+            let times: Vec<f64> = []
+            for part in parts {
+                let .Some(v) = seconds(part) else { return .Some(false) }
+                if v < 0.0 && name == "animation-duration" { return .Some(false) }
+                times.push(v)
+            }
+            if name == "animation-duration" { m.durations = move times } else { m.delays = move times }
+        }
+        "animation-iteration-count" => {
+            let counts: Vec<f64> = []
+            for part in parts {
+                let .Some(v) = repeat_count(part) else { return .Some(false) }
+                counts.push(v)
+            }
+            m.counts = move counts
+        }
+        "animation-direction" => {
+            let playbacks: Vec<Playback> = []
+            for part in parts {
+                let .Some(v) = playback(part) else { return .Some(false) }
+                playbacks.push(v)
+            }
+            m.playbacks = move playbacks
+        }
+        "animation-fill-mode" => {
+            let holds: Vec<Hold> = []
+            for part in parts {
+                let .Some(v) = hold(part) else { return .Some(false) }
+                holds.push(v)
+            }
+            m.holds = move holds
+        }
+        "animation-timing-function" => {
+            let curves: Vec<Curve> = []
+            for part in parts {
+                let .Some(v) = curve(part) else { return .Some(false) }
+                curves.push(v)
+            }
+            m.curves = move curves
+        }
+        "animation-play-state" => return .Some(value == "running")
+        _ => return .Some(false)
+    }
+    .Some(true)
+}
+
+fn Motions.set_all(mut m: Motions, parts: [str]) -> bool {
+    let next = Motions {}
+    for part in parts {
+        let name = ""
+        let times: Vec<f64> = []
+        let count: Option<f64> = .None
+        let play: Option<Playback> = .None
+        let held: Option<Hold> = .None
+        let shape: Option<Curve> = .None
+        for word in split_top(part, SPACE) {
+            if times.len() < 2 && seconds(word) is .Some(v) {
+                times.push(v)
+                continue
+            }
+            if shape.is_none() && curve(word) is .Some(v) {
+                shape = .Some(v)
+                continue
+            }
+            if count.is_none() && repeat_count(word) is .Some(v) {
+                count = .Some(v)
+                continue
+            }
+            if play.is_none() && playback(word) is .Some(v) {
+                play = .Some(v)
+                continue
+            }
+            if held.is_none() && hold(word) is .Some(v) {
+                held = .Some(v)
+                continue
+            }
+            if word == "running" { continue }
+            if !name.is_empty() || word == "paused" || word.contains("(") { return false }
+            name = unquote(word)
+        }
+        if times.len() > 0 && times[0] < 0.0 { return false }
+        next.names.push(move name)
+        next.durations.push(if times.len() > 0 { times[0] } else { 0.0 })
+        next.delays.push(if times.len() > 1 { times[1] } else { 0.0 })
+        next.counts.push(count ?? 1.0)
+        next.playbacks.push(play ?? .Normal)
+        next.holds.push(held ?? Hold {})
+        next.curves.push(shape ?? .Bezier { ax: 0.25, ay: 0.1, bx: 0.25, by: 1.0 })
+    }
+    m = move next
+    true
+}
+
+pub struct Motion { name: str, duration: f64, delay: f64, count: f64, playback: Playback, hold: Hold, curve: Curve }
+
+pub fn Motions.at(m: Motions, i: u64) -> Motion {
+    Motion {
+        name: m.names[i].clone()
+        duration: if m.durations.is_empty() { 0.0 } else { m.durations[i % m.durations.len()] }
+        delay: if m.delays.is_empty() { 0.0 } else { m.delays[i % m.delays.len()] }
+        count: if m.counts.is_empty() { 1.0 } else { m.counts[i % m.counts.len()] }
+        playback: if m.playbacks.is_empty() { .Normal } else { m.playbacks[i % m.playbacks.len()] }
+        hold: if m.holds.is_empty() { Hold {} } else { m.holds[i % m.holds.len()] }
+        curve: if m.curves.is_empty() { .Bezier { ax: 0.25, ay: 0.1, bx: 0.25, by: 1.0 } } else { m.curves[i % m.curves.len()] }
+    }
+}
+
+pub fn Motion.end(m: Motion) -> f64 {
+    if m.duration == 0.0 || m.count == 0.0 { return std.f64.max(m.delay, 0.0) }
+    std.f64.max(m.delay + m.duration * m.count, 0.0)
+}
+
+pub fn Motion.progress(m: Motion, t: f64) -> Option<f64> {
+    let active = if m.duration == 0.0 || m.count == 0.0 { 0.0 } else { m.duration * m.count }
+    let local = t - m.delay
+    if local < 0.0 {
+        if !m.hold.before { return .None }
+        return .Some(m.directed(0.0, 0.0))
+    }
+    if local >= active {
+        if !m.hold.after { return .None }
+        if m.count == 0.0 { return .Some(m.directed(0.0, 0.0)) }
+        let last = std.f64.ceil(m.count) - 1.0
+        if std.f64.is_infinite(m.count) { return .Some(m.directed(0.0, 1.0)) }
+        return .Some(m.directed(last, m.count - last))
+    }
+    let overall = local / m.duration
+    let round = std.f64.floor(overall)
+    .Some(m.directed(round, overall - round))
+}
+
+fn Motion.directed(m: Motion, round: f64, part: f64) -> f64 {
+    let odd = std.f64.rem_euclid(round, 2.0) == 1.0
+    let back = match m.playback {
+        .Normal => false
+        .Reverse => true
+        .Alternate => odd
+        .AlternateReverse => !odd
+    }
+    if back { 1.0 - part } else { part }
+}

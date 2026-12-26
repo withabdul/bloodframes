@@ -1,0 +1,215 @@
+namespace web.css
+
+@derive(Copy)
+pub struct Units { em: f64 = 16.0, rem: f64 = 16.0, vw: f64 = 19.2, vh: f64 = 10.8 }
+
+@derive(Copy)
+struct Term { px: f64 = 0.0, percent: f64 = 0.0, number: bool = false }
+
+struct Reader { text: str, at: u64 = 0, units: Units }
+
+pub fn number_end(text: str, from: u64) -> u64 {
+    let i = from
+    let n = text.len()
+    if i < n && (text.byte(i) == 43 || text.byte(i) == 45) { i += 1 }
+    let first = i
+    while i < n && is_digit(text.byte(i)) { i += 1 }
+    let digits = i - first
+    if i + 1 < n && text.byte(i) == 46 && is_digit(text.byte(i + 1)) {
+        i += 1
+        while i < n && is_digit(text.byte(i)) {
+            i += 1
+            digits += 1
+        }
+    }
+    if digits == 0 { return from }
+    if i < n && (text.byte(i) == 101 || text.byte(i) == 69) {
+        let e = i + 1
+        if e < n && (text.byte(e) == 43 || text.byte(e) == 45) { e += 1 }
+        if e < n && is_digit(text.byte(e)) {
+            while e < n && is_digit(text.byte(e)) { e += 1 }
+            i = e
+        }
+    }
+    i
+}
+
+fn digits_value(text: str) -> Option<f64> {
+    let negative = text.starts_with("-")
+    let plain = if negative || text.starts_with("+") { text[1..text.len()].clone() } else { text.clone() }
+    let padded = if plain.starts_with(".") { "0$plain" } else { move plain }
+    let value = std.num.parse_f64(padded) catch { std.Malformed => return .None }
+    .Some(if negative { -value } else { value })
+}
+
+pub fn number(text: str) -> Option<f64> {
+    if text.is_empty() || number_end(text, 0) != text.len() { return .None }
+    digits_value(text)
+}
+
+pub fn number_with(text: str, unit: str) -> Option<f64> {
+    if !text.ends_with(unit) { return .None }
+    number(text[0..text.len() - unit.len()])
+}
+
+pub fn fraction(text: str) -> Option<f64> {
+    if number_with(text, "%") is .Some(v) { return .Some(v / 100.0) }
+    number(text)
+}
+
+pub fn degrees(text: str) -> Option<f64> {
+    if text == "0" { return .Some(0.0) }
+    if number_with(text, "deg") is .Some(v) { return .Some(v) }
+    if number_with(text, "grad") is .Some(v) { return .Some(v * 0.9) }
+    if number_with(text, "rad") is .Some(v) { return .Some(v * 180.0 / std.f64.PI) }
+    if number_with(text, "turn") is .Some(v) { return .Some(v * 360.0) }
+    .None
+}
+
+pub fn seconds(text: str) -> Option<f64> {
+    if number_with(text, "ms") is .Some(v) { return .Some(v / 1000.0) }
+    number_with(text, "s")
+}
+
+fn unit_px(unit: str, units: Units) -> Option<f64> {
+    .Some(match unit {
+        "px" => 1.0
+        "em" => units.em
+        "rem" => units.rem
+        "vw" => units.vw
+        "vh" => units.vh
+        "vmin" => std.f64.min(units.vw, units.vh)
+        "vmax" => std.f64.max(units.vw, units.vh)
+        "pt" => 96.0 / 72.0
+        "pc" => 16.0
+        "in" => 96.0
+        "cm" => 96.0 / 2.54
+        "mm" => 96.0 / 25.4
+        _ => return .None
+    })
+}
+
+fn Reader.skip_spaces(mut r: Reader) {
+    while r.at < r.text.len() && is_space(r.text.byte(r.at)) { r.at += 1 }
+}
+
+fn Reader.peek(r: Reader) -> u8 { if r.at < r.text.len() { r.text.byte(r.at) } else { 0 } }
+
+fn Reader.atom(mut r: Reader) -> Option<Term> {
+    r.skip_spaces()
+    let end = number_end(r.text, r.at)
+    if end > r.at {
+        let .Some(value) = digits_value(r.text[r.at..end]) else { return .None }
+        let stop = end
+        while stop < r.text.len() && (is_letter(r.text.byte(stop)) || r.text.byte(stop) == 37) { stop += 1 }
+        let unit = lower(r.text[end..stop])
+        r.at = stop
+        if unit.is_empty() { return .Some(Term { px: value, number: true }) }
+        if unit == "%" { return .Some(Term { percent: value }) }
+        let .Some(scale) = unit_px(unit, r.units) else { return .None }
+        return .Some(Term { px: value * scale })
+    }
+    let stop = r.at
+    while stop < r.text.len() && is_name_byte(r.text.byte(stop)) { stop += 1 }
+    let name = lower(r.text[r.at..stop])
+    if stop >= r.text.len() || r.text.byte(stop) != 40 { return .None }
+    let close = closing_paren(r.text, stop)
+    if close >= r.text.len() { return .None }
+    let args = r.text[stop + 1..close].clone()
+    r.at = close + 1
+    function_term(name, args, r.units)
+}
+
+fn function_term(name: str, args: str, units: Units) -> Option<Term> {
+    if name.is_empty() || name == "calc" { return expression(args, units) }
+    if name != "min" && name != "max" && name != "clamp" { return .None }
+    let terms: Vec<Term> = []
+    for part in split_top(args, COMMA) {
+        let .Some(term) = expression(part, units) else { return .None }
+        terms.push(term)
+    }
+    if terms.is_empty() { return .None }
+    let in_percent = terms[0].percent != 0.0
+    for term in terms {
+        if term.number != terms[0].number { return .None }
+        if in_percent && term.px != 0.0 { return .None }
+        if !in_percent && term.percent != 0.0 { return .None }
+    }
+    let values = [if in_percent { term.percent } else { term.px } for term in terms]
+    let best = values[0]
+    if name == "clamp" {
+        if values.len() != 3 { return .None }
+        best = std.f64.max(values[0], std.f64.min(values[1], values[2]))
+    } else {
+        for v in values { best = if name == "min" { std.f64.min(best, v) } else { std.f64.max(best, v) } }
+    }
+    .Some(if in_percent { Term { percent: best } } else { Term { px: best, number: terms[0].number } })
+}
+
+fn Reader.product(mut r: Reader) -> Option<Term> {
+    let .Some(left) = r.atom() else { return .None }
+    while true {
+        r.skip_spaces()
+        let op = r.peek()
+        if op != 42 && op != 47 { return .Some(left) }
+        r.at += 1
+        let .Some(right) = r.atom() else { return .None }
+        if op == 47 {
+            if !right.number || right.px == 0.0 { return .None }
+            left = Term { px: left.px / right.px, percent: left.percent / right.px, number: left.number }
+        } else if right.number {
+            left = Term { px: left.px * right.px, percent: left.percent * right.px, number: left.number }
+        } else if left.number {
+            left = Term { px: right.px * left.px, percent: right.percent * left.px }
+        } else { return .None }
+    }
+    .None
+}
+
+fn Reader.sum(mut r: Reader) -> Option<Term> {
+    let .Some(left) = r.product() else { return .None }
+    while true {
+        r.skip_spaces()
+        let op = r.peek()
+        if op != 43 && op != 45 { return .Some(left) }
+        r.at += 1
+        let .Some(right) = r.product() else { return .None }
+        if right.number != left.number { return .None }
+        let sign = if op == 45 { -1.0 } else { 1.0 }
+        left = Term { px: left.px + right.px * sign, percent: left.percent + right.percent * sign, number: left.number }
+    }
+    .None
+}
+
+fn expression(text: str, units: Units) -> Option<Term> {
+    let reader = Reader { text: text.clone(), units }
+    let .Some(term) = reader.sum() else { return .None }
+    reader.skip_spaces()
+    if reader.at == text.len() { .Some(term) } else { .None }
+}
+
+fn single(text: str, units: Units) -> Option<Term> {
+    let reader = Reader { text: text.clone(), units }
+    let .Some(term) = reader.atom() else { return .None }
+    if reader.at == text.len() { .Some(term) } else { .None }
+}
+
+pub fn length(text: str, units: Units) -> Option<web.style.Length> {
+    if text == "auto" { return .Some(.Auto) }
+    let .Some(term) = single(text, units) else { return .None }
+    if term.number { return if term.px == 0.0 { .Some(.Px(0.0)) } else { .None } }
+    if term.percent == 0.0 { return if text.ends_with("%") { .Some(.Percent(0.0)) } else { .Some(.Px(term.px)) } }
+    .Some(if term.px == 0.0 { .Percent(term.percent) } else { .Calc { px: term.px, percent: term.percent } })
+}
+
+pub fn pixels(text: str, units: Units) -> Option<f64> {
+    let .Some(term) = single(text, units) else { return .None }
+    if term.percent != 0.0 || (term.number && term.px != 0.0) || text.ends_with("%") { return .None }
+    .Some(term.px)
+}
+
+pub fn plain_number(text: str, units: Units) -> Option<f64> {
+    if number(text) is .Some(v) { return .Some(v) }
+    let .Some(term) = single(text, units) else { return .None }
+    if term.number { .Some(term.px) } else { .None }
+}
