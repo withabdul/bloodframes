@@ -1,5 +1,6 @@
 (() => {
   const bf = globalThis.__bf;
+  const { Map, Object, RegExp, Set, String, TypeError } = globalThis;
   const dom = bf.dom;
   const { dirty, reflowed, touch, asked } = dom;
 
@@ -43,6 +44,19 @@
     return out;
   };
 
+  const valuesOf = (text) => {
+    const values = new Map();
+    for (const part of splitTop(String(text ?? "").replace(/\/\*[\s\S]*?\*\//g, " "), ";")) {
+      const colon = part.indexOf(":");
+      if (colon < 0) continue;
+      const raw = part.slice(0, colon).trim();
+      const name = raw.startsWith("--") ? raw : raw.toLowerCase();
+      values.delete(name);
+      values.set(name, part.slice(colon + 1).trim());
+    }
+    return values;
+  };
+
   class CSSStyleDeclaration {
     constructor(node) { Object.defineProperty(this, "_node", { value: node }); Object.defineProperty(this, "_values", { value: new Map(), writable: true }); }
     setProperty(name, value, priority = "") {
@@ -79,15 +93,7 @@
       return out;
     }
     set cssText(text) {
-      this._values = new Map();
-      for (const part of splitTop(String(text ?? "").replace(/\/\*[\s\S]*?\*\//g, " "), ";")) {
-        const colon = part.indexOf(":");
-        if (colon < 0) continue;
-        const raw = part.slice(0, colon).trim();
-        const name = raw.startsWith("--") ? raw : raw.toLowerCase();
-        this._values.delete(name);
-        this._values.set(name, part.slice(colon + 1).trim());
-      }
+      this._values = valuesOf(text);
       dirty.add(this._node);
       reflowed.add(this._node);
       touch();
@@ -127,5 +133,5 @@
     return new ComputedStyle(node);
   };
 
-  Object.assign(dom, { camel, dashed, CSSStyleDeclaration });
+  Object.assign(dom, { camel, dashed, valuesOf, CSSStyleDeclaration });
 })();

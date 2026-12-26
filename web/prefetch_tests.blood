@@ -1,0 +1,52 @@
+namespace web.prefetch
+
+test "only literal module names are found" {
+    let code = "import a from \"./a.js\"; import'./b.js'; export * from './c.js'; import(\"./d.js\"); import( './e.js', {}); import(\"./f\" + x); import(y); x.from(\"g\"); reimport \"h\"; Array.from('i')"
+    assert module_names(code) == ["./b.js", "./d.js", "./e.js", "./a.js", "./c.js"]
+}
+
+test "module names resolve like the script engine does" {
+    let store = media.assets.Store { folder: ".", cache: "none", rules: media.assets.Rules { offline: true } }
+    let w = Walk { store, listed: Map.new<str, str>(), maps: [], seen: Set.new<str>(), waiting: [] }
+    w.add_map("{\"imports\":{\"three\":\"https://cdn.test/three.js\",\"three/\":\"https://cdn.test/three/\"},\"scopes\":{}}")
+    w.add_map("not json")
+    assert w.resolve("", "three") == .Some("https://cdn.test/three.js")
+    assert w.resolve("", "three/a/b.js") == .Some("https://cdn.test/three/a/b.js")
+    assert w.resolve("https://cdn.test/v2/lib.js?x", "../two.js") == .Some("https://cdn.test/two.js")
+    assert w.resolve("js/lib.js", "./two.js") == .Some("js/./two.js")
+    assert w.resolve("", "unknown") == .None
+}
+
+test "every static address in the page is listed" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bflist")?
+        defer dir.close_quiet()
+        std.sys.write_text(dir.join("film.css")?, ".a { background: url(https://cdn.test/sheet.png) }")?
+        std.sys.write_text(dir.join("own.js")?, "import 'https://cdn.test/module.js'; fetch('https://cdn.test/secret')")?
+        let html = "<html><head><link rel=\"stylesheet\" href=\"film.css\"><style>.b { background: url('//cdn.test/style.png') }</style></head><body><img src=\"https://cdn.test/img.png#x\"><p style=\"background:url(https://cdn.test/inline.png)\"></p><video><source src=\"https://cdn.test/a.mp4\"></video><script type=\"module\" src=\"own.js\"></script></body></html>"
+        let folder = std.path.resolve(dir.join(".")?)?
+        let store = media.assets.Store { folder: folder.clone(), cache: folder, rules: media.assets.Rules { offline: true } }
+        let .Some(found) = listed(store, web.markup.parse(html, "film.html").document).listed else { assert false; return }
+        for name in ["sheet.png", "style.png", "img.png", "inline.png", "a.mp4", "module.js"] { std.r#test.assert_eq(name, found.contains("https://cdn.test/$name"), true) }
+        assert found.len() == 6
+    }
+}
+
+test "addresses in a moved stylesheet start from its final place" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bflist")?
+        defer dir.close_quiet()
+        let folder = std.path.resolve(dir.join(".")?)?
+        let store = media.assets.Store { folder: folder.clone(), cache: folder, rules: media.assets.Rules { offline: true } }
+        let css = "@font-face { font-family: A; src: url(../a.woff2) } .a { background: url(a.png) }"
+        let path = store.copy_path("https://cdn.test/site.css")
+        std.sys.write_text(path, css)?
+        std.sys.write_text("$path.json", "{\"url\":\"https://cdn.test/site.css\",\"hash\":\"${media.assets.key_of(std.bytes.of_str(css))}\",\"address\":\"https://files.test/v2/css/site.css\"}")?
+        let document = web.markup.parse("<link rel=\"stylesheet\" href=\"https://cdn.test/site.css\">", "film.html").document
+        let report = web.sources.Report { file: "film.html", findings: [] }
+        let sheets = web.sources.sheets(store, document, mut report)
+        assert report.findings.is_empty() && sheets[0].fonts[0].urls == ["https://files.test/v2/a.woff2"]
+        let .Some(found) = listed(store, document).listed else { assert false; return }
+        assert found.contains("https://files.test/v2/css/a.png") && found.contains("https://files.test/v2/a.woff2")
+    }
+}

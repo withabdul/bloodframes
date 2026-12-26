@@ -3,11 +3,15 @@ namespace media.video
 const LEAD: f64 = 1.0
 const EARLY: f64 = 0.001
 const READ_SECONDS: u64 = 60
+const EXTENT_SECONDS: u64 = 60
+const MISSING: f64 = 0.5
 
 pub struct Info {
     width: u64
     height: u64
     duration: f64
+    codec: str = ""
+    own_duration: bool = false
     has_picture: bool
     has_sound: bool
     alpha: bool
@@ -25,7 +29,9 @@ pub struct Clip {
     height: u64
 }
 
-struct Reader { child: Vec<std.sys.IoChild>, spare: std.bytes.Bytes, next: u64, held: Option<canvas.Image> }
+struct Reader { child: Vec<std.sys.IoChild>, spare: std.bytes.Bytes, next: u64, held: Option<canvas.Image>, checked: bool }
+
+struct Extent { last_picture: f64, picture_end: f64, end: f64 }
 
 pub struct Strip { first: u64, images: Vec<canvas.Image>, picks: Vec<u64> }
 
@@ -42,7 +48,7 @@ fn number(text: str) -> f64 { std.num.parse_f64(text) ?? 0.0 }
 pub fn probe(path: str) -> Info needs { std.sys.Process } fails { media.Failure } {
     let text = media.run_tool("ffprobe", [
         "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", media.SAFE_FORMATS.clone()
-        "-show_entries", "stream=codec_type,width,height,duration,pix_fmt,color_space:stream_tags=alpha_mode:stream_disposition=attached_pic:stream_side_data=rotation:format=duration"
+        "-show_entries", "stream=codec_type,codec_name,width,height,duration,pix_fmt,color_space:stream_tags=alpha_mode:stream_disposition=attached_pic:stream_side_data=rotation:format=duration"
         "-of", "default=nokey=0", path.clone()
     ], 30, path)?
     read_info(text)
@@ -51,12 +57,13 @@ pub fn probe(path: str) -> Info needs { std.sys.Process } fails { media.Failure 
 fn read_info(text: str) -> Info {
     let info = Info { width: 0, height: 0, duration: 0.0, has_picture: false, has_sound: false, alpha: false, untagged_hd: false }
     let whole: f64 = 0.0
-    let picture = Info { ..info }
+    let picture = Info { codec: "", ..info }
     let in_picture = false
     let in_stream = false
     let cover = false
     let turned = false
     let matrix_known = false
+    let codec = ""
     for line in text.lines() {
         if line.starts_with("[STREAM]") {
             in_stream = true
@@ -66,6 +73,7 @@ fn read_info(text: str) -> Info {
             matrix_known = false
             picture = Info { width: 0, height: 0, duration: 0.0, has_picture: true, has_sound: false, alpha: false, untagged_hd: false }
         }
+        if field(line, "codec_name=") is .Some(v) { codec = v }
         if field(line, "codec_type=") is .Some(kind) {
             if kind == "audio" { info.has_sound = true }
             in_picture = kind == "video"
@@ -90,6 +98,8 @@ fn read_info(text: str) -> Info {
                 info.height = h
                 info.alpha = picture.alpha
                 info.duration = picture.duration
+                info.own_duration = picture.duration > 0.0
+                info.codec = codec.clone()
                 info.untagged_hd = !matrix_known && picture.height >= 720
             }
             in_picture = false
@@ -108,12 +118,21 @@ fn Clip.media_time(c: Clip, frame: u64, fps: u64) -> f64 {
     c.media_start + (frame.to_f64() / fps.to_f64() - c.start) * c.rate
 }
 
-fn decode_args(c: Clip, at: f64, back: f64, fps: u64) -> Vec<str> {
+fn alpha_decoder(info: Info) -> Option<str> {
+    if !info.alpha { return .None }
+    match info.codec {
+        "vp8" => .Some("libvpx")
+        "vp9" => .Some("libvpx-vp9")
+        _ => .None
+    }
+}
+
+fn decode_args(c: Clip, at: f64, back: f64, held: bool, fps: u64) -> Vec<str> {
     let seek = std.f64.max(0.0, at - back)
     let args: Vec<str> = ["-loglevel", "error", "-nostdin", "-protocol_whitelist", "file", "-format_whitelist", media.SAFE_FORMATS.clone()]
-    if c.info.alpha && c.path.ends_with(".webm") { for a in ["-c:v", "libvpx-vp9"] { args.push(a.clone()) } }
+    if alpha_decoder(c.info) is .Some(decoder) { for a in ["-c:v", decoder] { args.push(a.clone()) } }
     if seek > 0.0 { for a in ["-ss", "$seek"] { args.push(a.clone()) } }
-    let hold = if back > LEAD { "tpad=stop_mode=clone:stop=-1," } else { "" }
+    let hold = if held { "tpad=stop_mode=clone:stop=-1," } else { "" }
     let matrix = if c.info.untagged_hd { ":in_color_matrix=bt709" } else { "" }
     let shift = at - seek + EARLY
     let filter = "settb=AVTB,setpts=((PTS*TB)-$shift)/${c.rate}/TB,${hold}fps=fps=$fps:round=up:start_time=0,scale=${c.width}:${c.height}:flags=bicubic+full_chroma_int$matrix"
@@ -121,7 +140,7 @@ fn decode_args(c: Clip, at: f64, back: f64, fps: u64) -> Vec<str> {
     args
 }
 
-fn Reader.idle() -> Reader { Reader { child: [], spare: std.bytes.Bytes.new(), next: 0, held: .None } }
+fn Reader.idle() -> Reader { Reader { child: [], spare: std.bytes.Bytes.new(), next: 0, held: .None, checked: false } }
 
 fn Reader.stop(mut r: Reader) needs { std.sys.Process } {
     let old = std.mem.take(mut r.child)
@@ -155,26 +174,89 @@ fn Reader.open(mut r: Reader, c: Clip, frame: u64, fps: u64) needs { std.sys.Pro
     let at = std.f64.max(0.0, c.media_time(frame, fps))
     let start = if c.info.duration > 0.0 { std.f64.min(at, c.info.duration) } else { at }
     let back = LEAD
+    let holding = false
     r.held = .None
     while r.held.is_none() {
         r.stop()
-        r.child.push(media.spawn_reader(decode_args(c, start, back, fps), c.path)?)
+        r.child.push(media.spawn_reader(decode_args(c, start, back, holding, fps), c.path)?)
         r.held = r.pull(c)?
-        if r.held.is_none() && back > start {
+        if r.held.is_some() { break }
+        if holding && back > start {
             r.stop()
             fail media.Failure { source: c.path.clone(), reason: "the video has no readable frame" }
         }
+        holding = true
         back *= 4.0
     }
     r.next = frame + 1
+    if holding { r.check_end(c, start)? }
 }
 
-fn Reader.step(mut r: Reader, c: Clip) -> bool needs { std.sys.Process } fails { media.Failure } {
+fn packet_time(text: str) -> f64 { std.num.parse_f64(text) ?? 0.0 }
+
+fn read_extent(path: str) -> Extent needs { std.sys.Process } fails { media.Failure } {
+    let text = media.run_tool("ffprobe", [
+        "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", media.SAFE_FORMATS.clone()
+        "-show_entries", "packet=codec_type,pts_time,duration_time:format=start_time", "-of", "compact=p=1:nk=0", path.clone()
+    ], EXTENT_SECONDS, path)?
+    let out = Extent { last_picture: 0.0, picture_end: 0.0, end: 0.0 }
+    let origin: f64 = 0.0
+    for line in text.lines() {
+        let picture = false
+        let at: Option<f64> = .None
+        let length: f64 = 0.0
+        for part in line.trim().split("|") {
+            if part == "codec_type=video" { picture = true }
+            if field(part, "pts_time=") is .Some(v) && v != "N/A" { at = .Some(packet_time(v)) }
+            if field(part, "duration_time=") is .Some(v) { length = packet_time(v) }
+            if field(part, "start_time=") is .Some(v) { origin = packet_time(v) }
+        }
+        let .Some(time) = at else { continue }
+        out.end = std.f64.max(out.end, time + length)
+        if !picture { continue }
+        out.last_picture = std.f64.max(out.last_picture, time)
+        out.picture_end = std.f64.max(out.picture_end, time + length)
+    }
+    Extent { last_picture: out.last_picture - origin, picture_end: out.picture_end - origin, end: out.end - origin }
+}
+
+fn missing_after(info: Info, extent: Extent, reached: f64) -> Option<f64> {
+    let last = if info.duration > 0.0 { std.f64.min(extent.last_picture, info.duration) } else { extent.last_picture }
+    if last - reached > MISSING { return .Some(reached) }
+    let present = if info.own_duration { extent.picture_end } else { extent.end }
+    if info.duration - present > MISSING { .Some(extent.picture_end) } else { .None }
+}
+
+fn Reader.check_end(mut r: Reader, c: Clip, reached: f64) needs { std.sys.Process } fails { media.Failure } {
+    if r.checked { return }
+    r.checked = true
+    let .Some(at) = missing_after(c.info, read_extent(c.path)?, reached) else { return }
+    r.stop()
+    let from = std.f64.round(at * 100.0) / 100.0
+    let whole = std.f64.round(c.info.duration * 100.0) / 100.0
+    fail media.Failure { source: c.path.clone(), reason: "the video is damaged or cut off: it has no pictures after $from s, but it should be $whole s long" }
+}
+
+fn Reader.end(mut r: Reader, c: Clip, reached: f64) needs { std.sys.Process } fails { media.Failure } {
+    let old = std.mem.take(mut r.child)
+    r.spare.clear()
+    let failed = false
+    for child in move old {
+        match try child.close_exit() {
+            .Ok(status) => { if !(status is .Code { code: 0 }) { failed = true } }
+            .Err(_) => { failed = true }
+        }
+    }
+    if failed { fail media.Failure { source: c.path.clone(), reason: "ffmpeg stopped with an error while it read the video, so the file is probably damaged" } }
+    r.check_end(c, reached)?
+}
+
+fn Reader.step(mut r: Reader, c: Clip, fps: u64) -> bool needs { std.sys.Process } fails { media.Failure } {
     r.next += 1
     if r.child.is_empty() { return false }
     let fresh = r.pull(c)?
     if fresh.is_none() {
-        r.stop()
+        r.end(c, c.media_time(r.next - 2, fps))?
         return false
     }
     let changed = match (r.held, fresh) {
@@ -208,7 +290,7 @@ fn load_strip(mut r: Reader, c: Clip, fps: u64, first: u64, count: u64) -> Strip
         let changed = if r.held.is_none() || r.next != frame {
             r.open(c, frame, fps)?
             true
-        } else { r.step(c)? }
+        } else { r.step(c, fps)? }
         if (changed || strip.images.is_empty()) && r.held is .Some(img) { strip.images.push(img.clone()) }
         strip.picks.push(strip.images.len() - 1)
     }

@@ -1,5 +1,6 @@
 (() => {
   const bf = globalThis.__bf;
+  const { ArrayBuffer, Blob, Math, Number, Object, Set, TypeError, Uint32Array, Uint8Array, Uint8ClampedArray } = globalThis;
   const { HTMLCanvasElement, HTMLImageElement, HTMLMediaElement, ask } = bf.dom;
   const contexts = [];
 

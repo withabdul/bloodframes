@@ -1,5 +1,6 @@
 (() => {
   const bf = globalThis.__bf;
+  const { Map, Object, Set, String } = globalThis;
   const dom = (bf.dom = {});
 
   const all = [];

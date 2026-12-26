@@ -1,0 +1,32 @@
+namespace pipeline
+
+pub struct Draft { output: str, part: str }
+
+fn part_name(output: str, mark: u64) -> str {
+    let dot = output.len()
+    for i in 0..output.len() {
+        let at = output.len() - 1 - i
+        let b = output.byte(at)
+        if b == 47 || b == 92 { break }
+        if b == 46 {
+            dot = at
+            break
+        }
+    }
+    "${output[0..dot]}.part-$mark${output[dot..output.len()]}"
+}
+
+pub fn Draft.start(output: str) -> Draft needs { std.sys.Fs } {
+    let (id, seed) = std.sys.Fs.temp_seed(output)
+    let mark = (id.to_i64() & 0xffffffff).to_u64() * 1000 + seed % 1000
+    while std.sys.Fs.exists(part_name(output, mark)) ?? false { mark += 1 }
+    Draft { output: output.clone(), part: part_name(output, mark) }
+}
+
+pub fn Draft.discard(d: Draft) needs { std.sys.Fs } { let _ = try std.sys.Fs.remove(d.part) }
+
+pub fn Draft.keep(d: Draft) needs { std.sys.Fs } fails { RenderError } {
+    std.sys.Fs.rename_os(std.path.OsPath.from_str(d.part), std.path.OsPath.from_str(d.output)) catch {
+        _ => fail RenderError.Output
+    }
+}

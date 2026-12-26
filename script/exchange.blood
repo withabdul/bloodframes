@@ -1,16 +1,16 @@
 namespace script
 
-fn Scripted.call(mut s: Scripted, name: str, argument: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } {
+fn Scripted.call(mut s: Scripted, name: str, argument: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper, ScriptHost } {
     let out = s.run(.Call, argument, name)
     s.take_reports()
     out
 }
 
-fn Scripted.run(mut s: Scripted, kind: Kind, source: str, name: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } {
+fn Scripted.run(mut s: Scripted, kind: Kind, source: str, name: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper, ScriptHost } {
     if s.engine.stopped { return "" }
     let state = s.start(kind, source, name, s.engine.limits.setup_ms)
     while state == ASKING {
-        let question = host_text(s.engine.handle)
+        let question = s.host_text()
         s.load_sheets()
         state = s.answer(question, try s.load(question))
     }
@@ -21,7 +21,7 @@ fn Scripted.run_frame(mut s: Scripted, argument: str, name: str) -> str needs { 
     if s.engine.stopped { return "" }
     let state = s.start(.Call, argument, name, s.engine.limits.frame_ms)
     while state == ASKING {
-        let question = host_text(s.engine.handle)
+        let question = s.host_text()
         s.reuse_sheets()
         state = s.answer(question, try s.reply(question))
     }
@@ -42,7 +42,7 @@ fn Scripted.answer(s: Scripted, question: str, reply: Result<Vec<u8>, media.Fail
 }
 
 fn Scripted.finish(mut s: Scripted, state: u32, kind: Kind, name: str) -> str needs { ScriptHost } {
-    let out = host_text(s.engine.handle)
+    let out = s.host_text()
     if state != FAILED { return out }
     s.engine.stopped = true
     s.report.add(.Error, "script-stopped", out, if kind == .Call || name == PAGE { s.page.file.clone() } else { name.clone() }, 1)
@@ -56,14 +56,17 @@ fn parted(question: str) -> (str, str) {
     (question[0..cut].clone(), if cut < question.len() { question[cut + 1..question.len()].clone() } else { "" })
 }
 
-fn Scripted.load(mut s: Scripted, question: str) -> Vec<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper } fails { media.Failure } {
+fn Scripted.load(mut s: Scripted, question: str) -> Vec<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper } fails { media.Failure } {
     let (kind, url) = parted(question)
     match kind {
         "bytes" => {
             let path = s.assets.store.locate("", url)?
+            let size = std.sys.Fs.stat(path)?.len catch { _ => fail refuse("$url: the file could not be read") }
+            if size > s.engine.limits.memory { fail refuse("$url: the file is larger than the memory limit for scripts, ${s.engine.limits.memory >> 20} MB") }
             return std.sys.Fs.read(path) catch { _ => fail refuse("$url: the file could not be read") }
         }
         "pixels" => return media.images.straight(s.assets.store.locate("", url)?)?
+        "address" => return std.bytes.of_str(s.assets.store.address(url))
         "load" => return std.bytes.of_str(s.read_code(url)?)
         "image" => {
             if s.assets.shelves.shelf.urls.lookup(url).is_none() {
@@ -89,6 +92,7 @@ fn Scripted.reply(mut s: Scripted, question: str) -> Vec<u8> needs { text.Shaper
             ""
         }
         "bytes" | "load" | "pixels" => fail too_late(rest)
+        "address" => rest
         "image" => s.image_size(rest)?
         "html" => s.fragment(rest)
         "length" => "${s.outline(id_of(rest))?.length()}"

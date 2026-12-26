@@ -60,7 +60,7 @@ fn nested(count: u64) -> str { "<body>${std.text.repeat("<div>", count)}<i>x</i>
 test "nesting stops at 512 levels with one finding" {
     assert parse(nested(MOST_LEVELS - 3), "a.html").findings.is_empty()
     let page = parse(nested(3000), "a.html")
-    assert codes(page) == ["nesting-too-deep"]
+    assert codes(page) == ["too-deep"]
     let d = page.document
     let most: u64 = 0
     for n in d.in_order() { if d.is_element(n) { most = std.num.max(most, depth_of(d, n)) } }

@@ -16,10 +16,22 @@ fn paint_stage(batch: media.video.Batch, shots: [script.Shot], first: u64, count
     })
 }
 
-fn load_shots(mut scripted: Vec<script.Scripted>, film: pipeline.Encode, first: u64, size: u64) -> Vec<script.Shot> needs { text.Shaper, script.ScriptHost } {
+fn check_mark(mut s: script.Scripted, shot: script.Shot, marks: [Mark], frame: u64, t: f64) needs { text.Shaper, script.ScriptHost } {
+    for mark in marks {
+        if mark.frame != frame || s.print(shot) == mark.print { continue }
+        s.note(.Warning, "kept-state", "The picture at $t s depends on earlier frames, and the check before the render did not find this. The MP4 is correct, but `snapshot` can show a different picture. Calculate the picture from the time only", s.page.file.clone(), 1)
+    }
+}
+
+fn load_shots(mut scripted: Vec<script.Scripted>, marks: [Mark], film: pipeline.Encode, first: u64, size: u64) -> Vec<script.Shot> needs { text.Shaper, script.ScriptHost } {
     let out: Vec<script.Shot> = []
     for s in mut scripted {
-        for i in 0..stage_count(film, first, size) { out.push(s.shoot((first + i).to_f64() / film.fps.to_f64())) }
+        for i in 0..stage_count(film, first, size) {
+            let t = (first + i).to_f64() / film.fps.to_f64()
+            let shot = s.shoot(t)
+            check_mark(mut s, shot, marks, first + i, t)
+            out.push(move shot)
+        }
         s.settle()
     }
     out
@@ -40,19 +52,19 @@ pub fn stage_size(scripted: Vec<script.Scripted>) -> u64 needs { script.ScriptHo
     if bytes == 0 { STAGE_BATCH } else { std.num.clamp(CANVAS_MEMORY / (bytes * COPIES_PER_FRAME), 1, STAGE_BATCH) }
 }
 
-fn send_stage(mut encoder: std.sys.PipeChild, film: pipeline.Encode, mut reel: media.video.Reel, mut scripted: Vec<script.Scripted>) needs { std.sys.Process, std.tasks.Tasks, Painter, text.Shaper, script.ScriptHost } fails { std.sys.IoError, media.Failure } {
+fn send_stage(mut encoder: std.sys.PipeChild, film: pipeline.Encode, mut reel: media.video.Reel, mut scripted: Vec<script.Scripted>, marks: [Mark]) needs { std.sys.Process, std.tasks.Tasks, Painter, text.Shaper, script.ScriptHost } fails { std.sys.IoError, media.Failure } {
     let ready: Vec<Vec<u8>> = []
     let first: u64 = 0
     let size = stage_size(scripted)
     let batch = load_batch(mut reel, film, first, size)?
-    let shots = load_shots(mut scripted, film, first, size)
+    let shots = load_shots(mut scripted, marks, film, first, size)
     while first < film.frames || !ready.is_empty() {
         let next = first + size
         let (painted, sent, loaded, following) = scope {
             let task = fork { paint_stage(batch, shots, first, stage_count(film, first, size)) }
             let sent = try pipeline.write_batch(mut encoder, ready)
             let loaded = try load_batch(mut reel, film, next, size)
-            let following = load_shots(mut scripted, film, next, size)
+            let following = load_shots(mut scripted, marks, film, next, size)
             (task.join_ok(), sent, loaded, following)
         }
         sent?
@@ -64,13 +76,13 @@ fn send_stage(mut encoder: std.sys.PipeChild, film: pipeline.Encode, mut reel: m
     }
 }
 
-pub fn render_stage(film: pipeline.Encode, move clips: Vec<media.video.Clip>, mut scripted: Vec<script.Scripted>) needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, Painter, text.Shaper, script.ScriptHost } fails { std.sys.IoError, pipeline.RenderError, media.Failure } {
+pub fn render_stage(film: pipeline.Encode, move clips: Vec<media.video.Clip>, mut scripted: Vec<script.Scripted>, marks: Vec<Mark> = []) needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, Painter, text.Shaper, script.ScriptHost } fails { std.sys.IoError, pipeline.RenderError, media.Failure } {
     media.check_tools()?
     let reel = media.video.Reel.new(move clips, film.fps)?
     defer reel.close()
     let encoder = pipeline.open_encoder(film)?
     let sent = try {
-        send_stage(mut encoder, film, mut reel, mut scripted)?
+        send_stage(mut encoder, film, mut reel, mut scripted, marks)?
         true
     } catch {
         std.sys.IoError { .. } => false

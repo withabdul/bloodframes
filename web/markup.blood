@@ -288,7 +288,7 @@ fn Builder.start_tag(mut b: Builder, name_from: u64) {
     b.imply_ends(tag)
     if b.open.len() >= MOST_LEVELS && !b.too_deep {
         b.too_deep = true
-        b.note(.Error, "nesting-too-deep", "`<$tag>` is more than $MOST_LEVELS levels deep. Deeper elements are drawn at the last level", line)
+        b.note(.Error, "too-deep", "`<$tag>` is more than $MOST_LEVELS levels deep. Deeper elements are drawn at the last level", line)
     }
     let node = b.add(.Element { tag: tag.clone(), attrs }, line)
     if is_void(tag) { return }
