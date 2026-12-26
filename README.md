@@ -69,7 +69,7 @@ More films are in [`skills/bloodframes/examples`](skills/bloodframes/examples) a
 | SVG | Shapes, gradients, masks, text. No SVG filters or patterns |
 | Scripts | GSAP, anime.js, Lottie, three.js, D3 |
 | Canvas | 2D, WebGL 1 and WebGL 2. No WebGPU |
-| Media | Pictures, video with transparency, sound with volume and fades |
+| Media | Pictures, video with transparency, sound with volume and fades, speed ramps |
 | Parts | Nested HTML files with variables |
 | Output | H.264 MP4 with AAC sound, 1 to 240 frames per second |
 

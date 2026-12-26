@@ -51,6 +51,13 @@ Timers fire at their own time during a jump, and `Math.random` gets its seed fro
 
 SVG shapes have one source: `web.compose.shape_steps`. The painter uses it, and `getBBox`, `getTotalLength` and `getPointAtLength` ask for it.
 
+## Speed ramps
+
+- `web/automation.blood` reads the `rate` lane of `data-automation`. `media/ramp.blood` calculates the time in the source: the exact integral of the speed, segment by segment. A segment with `viaX` and `viaY` has no simple formula, so it uses Gauss integration with a fixed number of steps.
+- Picture, sound, clip length and `currentTime` in scripts all use this one function. It depends only on the time, not on earlier frames.
+- For a ramped video, ffmpeg gets the source times of the next 256 film frames and gives each source picture its film frame. After 256 frames the reader starts again with a seek. Times are absolute (`-copyts`), so a snapshot and a render select the same picture.
+- For ramped sound, `media/stretch.blood` reads the source as a stream and joins pieces of 40 ms, each placed so that the wave continues. The result goes to a `.sound-NUMBER` file beside the `.part-NUMBER` file, and is deleted after the render. A ramp with one speed is a usual constant speed.
+
 ## CSS, layout and paint
 
 - `web.css.Draft` reads and mixes each property. `web.cascade` finds the winning rules. `script/computed.blood` writes a value back as text, so GSAP can animate it. A new property needs these three places, and its name in `script/js/style.js`.

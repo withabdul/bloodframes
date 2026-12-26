@@ -78,6 +78,7 @@ There are no tracks. `data-track-index` is accepted and has no effect. Clips can
 | --- | --- | --- |
 | `data-media-start`, `data-playback-start` | video, audio | Seconds to skip at the start of the file |
 | `data-playback-rate` | video, audio | Speed, 0.1 to 10. The pitch of the sound stays the same |
+| `data-automation` | video, audio | A speed that changes in the clip. See [Speed ramps](#speed-ramps) |
 | `data-volume` | video, audio | 0 to 3.98, normal is 1 |
 | `data-fade-in`, `data-fade-out` | video, audio | Length of the fade of the sound in seconds |
 | `muted`, `data-has-audio="false"` | video, audio | The sound is not used |
@@ -86,10 +87,36 @@ There are no tracks. `data-track-index` is accepted and has no effect. Clips can
 - Pictures: PNG, JPEG, WebP and GIF (first frame only). SVG files do not work: put the `<svg>` in the HTML.
 - Video and sound: MP4, MOV, M4A, 3GP, MKV, WebM, MP3, OGG, WAV, FLAC and AAC, if your ffmpeg can read them. VP8 and VP9 with transparency work.
 - A video that is shorter than its clip keeps its last picture.
-- Scripts cannot control media. `play()` has no effect, and setting `currentTime` is an error.
-- `data-color-grading`, `data-automation` and `data-hf-audio-fx` give an error.
+- Scripts cannot control media. `play()` has no effect, and setting `currentTime` is an error. Reading `currentTime` gives the time in the source file, with `data-media-start`, speed and `loop`.
+- `data-color-grading` and `data-hf-audio-fx` give an error.
 
 Paths are relative to the HTML file. A film can use only files in its own folder. See [network.md](network.md).
+
+### Speed ramps
+
+A `rate` lane in `data-automation` changes the speed of a video or a sound while it plays. The form is the one of HyperFrames.
+
+```html
+<video id="ramp" src="clip.mp4" data-start="0" data-duration="4" style="width: 100%; height: 100%"
+       data-automation='{"version": 1, "lanes": [{"target": "rate", "points": [{"t": 0, "v": 1}, {"t": 1.5, "v": 0.3}, {"t": 3, "v": 2}]}]}'></video>
+```
+
+| Field | Meaning |
+| --- | --- |
+| `t` | Seconds from the start of the clip, not of the film |
+| `v` | Speed at this time, 0.1 to 10. A value outside is moved to the limit |
+| `curve` | Optional, -1 to 1. Bends the change after this point. A positive value starts slowly |
+| `viaX`, `viaY` | Optional, 0 to 1. A place that the change after this point goes through. It replaces `curve` |
+
+- Between two points the speed changes on a logarithmic scale: from 0.5 to 2, it is 1 in the middle. Before the first point and after the last point, the speed stays the same.
+- For a sudden change, use two points that are close together, for example 0.01 s.
+- The lane replaces `data-playback-rate` of the same element. A ramp can have 512 points.
+- Without `data-duration` and `data-end`, the clip lasts until the source ends.
+- In a nested composition, `t` is in the time of the nested film, so the speed of the host also changes the ramp.
+- With `loop`, the source starts again, and the ramp goes on.
+- The sound follows the picture and keeps its pitch. Very slow sound is a little blurred. `data-volume` and the fades use the time of the film.
+- Slow motion repeats frames of the source. The program does not calculate new frames between them, so use a source with a high frame rate.
+- Lanes with other targets, such as `volume` and `fx.n1.freq`, give an error.
 
 ## Nested compositions
 
