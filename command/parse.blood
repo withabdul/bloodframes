@@ -9,6 +9,12 @@ const USAGE: str = r#"bloodframes turns HTML and CSS into video.
   bloodframes intro [output.mp4] [sound]
   bloodframes --version
 
+The end of the -o name of render selects the format:
+  .mp4    H.264 with AAC sound
+  .webm   VP9 with Opus sound, transparent if the film has no background
+  .mov    ProRes with PCM sound, for editors, transparent in the same way
+  .gif    256 colours, 50 frames per second at most, no sound, no transparency
+
 Options for render, snapshot and lint:
   --fps N           frames per second, 1 to 240 (default 30)
   --offline         use only the download cache for http and https files

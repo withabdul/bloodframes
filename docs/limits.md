@@ -5,7 +5,7 @@
 - **HTML and CSS are not complete.** [css.md](css.md) has the list. What is missing gives a finding.
 - **JavaScript runs without a JIT compiler.** Heavy calculations in each frame are much slower than in a browser. Calculate once while the page starts.
 - **No sound from scripts.** Sound comes only from `<audio>` and `<video>`.
-- **Output is H.264 MP4 only**, with even sizes up to 8192 pixels, 4:2:0 colour and no transparency. Thin red or blue lines lose some sharpness, as in most video.
+- **Output is MP4, WebM, MOV or GIF**, with even sizes up to 8192 pixels. Only WebM and MOV can be transparent. In MP4 and WebM, thin red or blue lines lose some sharpness, as in most video. A GIF has 256 colours for the full film, so many different colours show as a pattern of dots.
 - **A film that keeps a state is slow to check.** For a snapshot at 20 seconds, the engine must first run all earlier frames.
 - **Right-to-left text in the 2D canvas** always starts with `direction = "ltr"`.
 - **WebGL pictures can be a little different** on different graphics cards.

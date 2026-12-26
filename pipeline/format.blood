@@ -82,7 +82,7 @@ fn encoders_of(o: Encode) -> Vec<str> {
 fn has_encoder(name: str) -> bool needs { std.sys.Process } {
     let cmd = std.sys.command("ffmpeg")
     for a in ["-hide_banner", "-h", "encoder=$name"] { std.sys.arg(mut cmd, a) }
-    let done = std.sys.Process.run(cmd) catch { _ => return false }
+    let done = std.sys.Process.run(cmd) catch { std.sys.Nonzero { .. } | std.sys.IoError { .. } => return false }
     done.stdout.contains("Encoder $name ")
 }
 

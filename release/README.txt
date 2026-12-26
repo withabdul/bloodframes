@@ -1,5 +1,5 @@
 bloodframes VERSION
-Turns HTML and CSS films into MP4 files, without a browser.
+Turns HTML and CSS films into MP4, WebM, MOV or GIF files, without a browser.
 
 You need
 - Windows 10 or 11, 64-bit, on a processor with AVX2.

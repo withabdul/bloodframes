@@ -29,6 +29,10 @@ If `lint` gives no findings, look at some snapshots before the render. The pictu
 | System fonts such as Arial | A bundled font replaces them |
 | Scripts that download any address | Only addresses that the HTML and CSS name. See [network.md](network.md) |
 | Speed ramps | The same points, curves and limits. The time in the source is calculated exactly, so it can be some milliseconds different. The sound changes its speed every 20 ms, not every 250 ms |
+| `--format webm`, `mov` or `gif` | The end of the `-o` name selects the [format](cli.md#video-formats) |
+| WebM and MOV always have alpha, and backgrounds on `html` and `body` are removed | These backgrounds are painted. A film has alpha only if a part of a frame is not opaque |
+| MOV without transparency is ProRes 4444 with AAC sound | ProRes 422 HQ with PCM sound |
+| A GIF can be transparent | A GIF is always opaque |
 | Files outside the folder of the film | Only with `--allow-outside` |
 
 ## What does not work
@@ -36,6 +40,6 @@ If `lint` gives no findings, look at some snapshots before the render. The pictu
 - `data-color-grading`, `data-hf-audio-fx`, and the lanes `volume` and `fx.*` in `data-automation`. `lint` gives `unsupported-attribute`.
 - CSS such as `@container`, `@layer`, `position: sticky`, vertical text, and SVG `<pattern>` and `<textPath>`. In an SVG `<filter>`, `feImage`, `feTile`, `feConvolveMatrix` and lighting do not work. See [css.md](css.md).
 - Browser parts such as web workers, WebAssembly and `Intl.DateTimeFormat`. See [scripts.md](scripts.md#what-is-not-there).
-- Output other than MP4, and transparent video.
+- The outputs `png-sequence` and `hls`, HDR, and the options for quality, such as `--crf`, `--quality` and `--prores-profile`.
 - Values for variables on the command line.
 - A preview in a browser, an editor, and commands that make a new project. There are only `lint`, `snapshot` and `render`.

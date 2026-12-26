@@ -107,7 +107,7 @@ A test compares this table with the codes in the source.
 | `unsupported-script` | error | A script was added after the first frame | Load it while the page starts |
 | `late-asset` | error | A file is first used after the first frame | Put it in the HTML, or load it while the page starts |
 | `media-control` | error or warning | A script tries to play or move a video or sound | Use `data-start` and `data-media-start` |
-| `kept-state` | warning | A picture depends on earlier frames. The MP4 is correct, but a snapshot can be different | Calculate each frame from the time only |
+| `kept-state` | warning | A picture depends on earlier frames. The video is correct, but a snapshot can be different | Calculate each frame from the time only |
 | `counts-frames` | warning | A script adds one step for each frame, for example `x += 1` in `requestAnimationFrame`. The film is faster at 60 fps than at 30 fps | Calculate the value from the time |
 | `console` | warning | The script called `console.warn` or `console.error`. `console.log` is not shown | Read the message |
 | `invalid-import-map` | error | The import map is not valid JSON | Correct it |

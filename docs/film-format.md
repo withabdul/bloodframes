@@ -36,6 +36,7 @@ One element is the composition root. It holds everything that the film shows.
 
 - Give the root the same `width` and `height` in CSS, and `position: relative`.
 - The film shows what is at the top left corner of the page. Set `body { margin: 0 }`.
+- What the film does not paint is white, or transparent in [WebM and MOV](cli.md#transparent-video).
 - The frame rate is not in the file. Use `--fps`, default 30.
 - Text in the file must be UTF-8.
 

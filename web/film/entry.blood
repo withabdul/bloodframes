@@ -3,8 +3,8 @@ namespace web.film
 const ENTRY: str = "index.html"
 
 fn kind_of(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } {
-    let real = std.sys.Fs.resolve(path) catch { _ => return .None }
-    let found = std.sys.Fs.stat(real) catch { _ => return .None }
+    let real = std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => return .None }
+    let found = std.sys.Fs.stat(real) catch { std.sys.IoError { .. } => return .None }
     .Some(found.kind)
 }
 
