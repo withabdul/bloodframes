@@ -1,5 +1,6 @@
 (() => {
   const bf = globalThis.__bf;
+  const { Array, ArrayBuffer, Date, Error, JSON, Map, Math, Number, Object, Promise, RegExp, Set, String, Symbol, TypeError, Uint8Array, WeakMap, decodeURIComponent, encodeURIComponent } = globalThis;
   globalThis.window = globalThis.self = globalThis.top = globalThis.parent = globalThis;
   Error.stackTraceLimit = 200;
   const reports = [];

@@ -1,0 +1,101 @@
+namespace script
+
+test "film code cannot free the bytes that the text decoder reads" {
+    provide { std.sys.Host, text.Shaper, ScriptHost } {
+        let code = r#"const Real = Uint8Array; const buffer = new ArrayBuffer(8 << 20);
+const at = Object.getPrototypeOf(Real.prototype); const offset = Object.getOwnPropertyDescriptor(at, "byteOffset");
+const evil = { valueOf() { buffer.transfer(0); return 0; } };
+globalThis.Uint8Array = function () { return { buffer, byteOffset: evil, byteLength: 4096 }; };
+const out = []; const tried = (run) => { try { out.push(run()); } catch (e) { out.push(e.name); } };
+tried(() => new TextDecoder().decode(new ArrayBuffer(3)).length);
+Object.defineProperty(at, "byteOffset", { get() { return evil; }, configurable: true });
+tried(() => new TextDecoder().decode(new Real(buffer)));
+Object.defineProperty(at, "byteOffset", offset);
+tried(() => new TextDecoder().decode(buffer));
+globalThis.Uint8Array = Real; document.getElementById("root").dataset.out = out.join();"#
+        let s = open_film(plain("", code))
+        defer s.close()
+        assert list(s) == CLEAN
+        let shot = s.at(0.0)
+        assert shot.page.document.attr(node_of(shot, "root"), "data-out") == .Some("3,TypeError,TypeError")
+    }
+}
+
+test "the page works when film code replaces built-ins" {
+    provide { std.sys.Host, text.Shaper, ScriptHost } {
+        let code = r#"for (const name of ["Array", "Map", "Set", "WeakMap", "Object", "String", "Number", "Math", "JSON", "Error", "Promise", "Event", "Uint8Array", "Symbol", "RegExp"]) globalThis[name] = null;
+const p = document.createElement("p"); p.id = "p"; p.style.width = "30px"; p.innerHTML = "<b>x</b>y"; document.getElementById("root").append(p);
+addEventListener("hf-seek", (e) => { p.dataset.n = e.detail.time; });"#
+        let s = open_film(plain("", code))
+        defer s.close()
+        assert list(s) == CLEAN
+        let shot = s.at(1.5)
+        assert content(shot, "p") == "xy" && shot.page.document.attr(node_of(shot, "p"), "data-n") == .Some("1.5")
+        assert content(s.at(0.5), "p") == "xy"
+    }
+}
+
+test "timers keep their delay and get the same random numbers in any jump" {
+    provide { std.sys.Host, text.Shaper, ScriptHost } {
+        let code = "const root = document.getElementById('root'); setTimeout(() => { root.dataset.n = 'one'; }, 1000); setTimeout(() => setTimeout(() => { root.dataset.n = 'two'; }, 500), 1000);\nsetInterval(() => { root.setAttribute('d', Math.random()); }, 300);"
+        let plainly = plain("", code).replace(" data-no-timeline", "")
+        for html in [plain("", code), plainly] {
+            let s = open_film(html)
+            defer s.close()
+            let seen = [s.at(t).page.document.attr(node_of(s.at(t), "root"), "data-n") ?? "-" for t in [0.0f64, 0.9, 1.0, 1.4, 1.5, 0.5]]
+            assert seen == ["-", "-", "one", "one", "two", "-"]
+        }
+        let walked = open_film(plain("", code))
+        defer walked.close()
+        for i in 0..90u64 { walked.pass(i.to_f64() / 30.0) }
+        let jumped = open_film(plain("", code))
+        defer jumped.close()
+        let a = walked.at(3.0)
+        let b = jumped.at(3.0)
+        assert a.page.document.attr(node_of(a, "root"), "d") == b.page.document.attr(node_of(b, "root"), "d")
+    }
+}
+
+test "half an emoji does not lose the changes of its frame" {
+    provide { std.sys.Host, text.Shaper, ScriptHost } {
+        let code = "const p = document.getElementById('p'); const text = 'ab\u{1f600}cd'; addEventListener('hf-seek', (e) => { p.textContent = text.slice(0, e.detail.time * 4); p.dataset.n = e.detail.time; });"
+        let s = open_film(plain("<p id=\"p\"></p>", code))
+        defer s.close()
+        let half = s.at(0.75)
+        assert content(half, "p") == "ab\u{fffd}" && half.page.document.attr(node_of(half, "p"), "data-n") == .Some("0.75")
+        assert content(s.at(1.0), "p") == "ab\u{1f600}"
+        assert list(s) == CLEAN
+    }
+}
+
+test "loaded files count in the memory limit" {
+    provide { std.sys.Host, text.Shaper, ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfmem")?
+        defer dir.close_quiet()
+        std.sys.Fs.write_atomic(dir.join("part.bin")?, Vec.filled<u8>(6000000, 7))?
+        std.sys.Fs.write_atomic(dir.join("big.bin")?, Vec.filled<u8>(50000001, 7))?
+        let store = media.assets.Store { folder: std.path.resolve(dir.join(".")?)?, cache: ".blood/no-cache", rules: media.assets.Rules {} }
+        let load = "const root = document.getElementById('root'); const kept = []; (async () => { try { for (let i = 0; i < 20; i++) { kept.push(await (await fetch('FILE')).arrayBuffer()); } } catch (e) { kept.length = 0; root.dataset.out = e.message; } })();"
+        for each in [("part.bin", "out of memory"), ("big.bin", "big.bin: the file is larger than the memory limit for scripts, 47 MB")] {
+            let s = Scripted.open(web.markup.parse(plain("", load.replace("FILE", each.0)), "film.html").document, "film.html", store.clone(), Limits { memory: 50000000 })
+            defer s.close()
+            let shot = s.at(0.0)
+            let root = node_of(shot, "root")
+            assert (shot.page.document.attr(root, "data-out") ?? list(s)).contains(each.1)
+        }
+    }
+}
+
+test "elements can be 512 levels deep and not more" {
+    provide { std.sys.Host, text.Shaper, ScriptHost } {
+        let chain = "const root = document.getElementById('root'); let at = root; const add = (n) => { for (let i = 0; i < n; i++) { const next = document.createElement('div'); at.appendChild(next); at = next; } };\n"
+        let good = open_film(plain("", "${chain}add(509); at.textContent = 'end';"))
+        assert list(good) == CLEAN && good.at(0.5).page.document.text(0) .contains("end")
+        good.close()
+        for code in ["\nadd(510);", "\nfor (;;) add(1);", "add(300);\nat.innerHTML = '<i>'.repeat(300);", "const top = document.createElement('div'); at = top; add(400); at = root; add(200);\nat.append(top);", "const top = document.createElement('div'); at = top;\nadd(600);"] {
+            let s = open_film(plain("", "$chain$code"))
+            if !(list(s).contains("error[too-deep]") && list(s).contains("512 levels")) { assert "$code: ${list(s)}" == "" }
+            s.close()
+        }
+    }
+}

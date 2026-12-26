@@ -4,7 +4,7 @@ pub struct Shot { page: web.cascade.Page, styles: Vec<web.style.Style>, shelf: w
 
 struct Engine { handle: u64, limits: Limits, stopped: bool }
 
-struct Assets { store: media.assets.Store, fonts: text.FontSet, shelves: web.sources.Shelves, media: Vec<web.sources.Media>, lengths: Map<u64, f64> }
+struct Assets { store: media.assets.Store, fonts: text.FontSet, faces: u64, shelves: web.sources.Shelves, media: Vec<web.sources.Media>, lengths: Map<u64, f64> }
 
 struct Moment { time: f64, styles: Option<Vec<web.style.Style>>, tree: Option<web.box.Tree> }
 
@@ -16,8 +16,11 @@ enum Restyle {
 
 struct Due { styles: Restyle, sheets: bool, media: bool }
 
+struct Origin { page: web.cascade.Page, media: Vec<web.sources.Media>, lengths: Map<u64, f64>, report: web.sources.Report, early: Vec<web.dom.Finding> }
+
 pub struct Scripted {
     engine: Engine
+    origin: Origin
     assets: Assets
     page: web.cascade.Page
     now: Moment
@@ -43,18 +46,40 @@ pub fn Scripted.open(parsed: web.dom.Document, path: str, move store: media.asse
     shelves.failed = Set.new<str>()
     shelves.add_video_sizes(page, found)
     let s = Scripted {
-        engine: Engine { handle: ScriptHost.open(limits.memory), limits: move limits, stopped: false }
-        assets: Assets { store: move store, fonts: move fonts, shelves: move shelves, media: move found, lengths: move lengths }
+        engine: Engine { handle: 0, limits: move limits, stopped: false }
+        origin: Origin { page: page.clone(), media: found.clone(), lengths: lengths.clone(), report: report.clone(), early: early.findings.clone() }
+        assets: Assets { store: move store, fonts: move fonts, faces: count_faces(sheets), shelves: move shelves, media: move found, lengths: move lengths }
         page: move page, now: Moment { time: 0.0, styles: .None, tree: .None }, due: Due { styles: .Nothing, sheets: false, media: false }
         watched: Map.new<str, bool>(), seconds: 0.0, report: move report, seen: Set.new<str>(), loading: true
     }
-    if s.engine.handle == 0 {
-        s.engine.stopped = true
-        s.report.add(.Error, "script-stopped", "The JavaScript engine could not start", path, 1)
-    }
-    s.set_up()
-    if !s.due.media { s.report.add_all(early.findings) }
+    s.start_engine()
     s
+}
+
+fn Scripted.start_engine(mut s: Scripted) needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } {
+    s.engine.handle = ScriptHost.open(s.engine.limits.memory)
+    s.engine.stopped = s.engine.handle == 0
+    if s.engine.stopped { s.report.add(.Error, "script-stopped", "The JavaScript engine could not start", s.page.file.clone(), 1) }
+    s.set_up()
+    if !s.due.media { s.report.add_all(s.origin.early) }
+}
+
+pub fn Scripted.restart(mut s: Scripted, keep_findings: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } {
+    s.close()
+    s.page = s.origin.page.clone()
+    s.assets.media = s.origin.media.clone()
+    s.assets.lengths = s.origin.lengths.clone()
+    s.assets.shelves.failed = Set.new<str>()
+    s.now = Moment { time: 0.0, styles: .None, tree: .None }
+    s.due = Due { styles: .Nothing, sheets: false, media: false }
+    s.watched = Map.new<str, bool>()
+    s.seconds = 0.0
+    s.loading = true
+    if !keep_findings {
+        s.report = s.origin.report.clone()
+        s.seen = Set.new<str>()
+    }
+    s.start_engine()
 }
 
 pub fn Scripted.show_clip(mut s: Scripted, node: u64, sizes: Vec<web.box.Natural>) {
@@ -120,12 +145,28 @@ fn Scripted.dress(mut s: Scripted, styles: [web.style.Style]) -> web.compose.She
     shelf
 }
 
-pub fn Scripted.at(mut s: Scripted, t: f64) -> Shot needs { text.Shaper, ScriptHost } {
+pub fn Scripted.pass(mut s: Scripted, t: f64) needs { text.Shaper, ScriptHost } {
     s.apply(s.run_frame("$t", "seek"))
     s.reuse_sheets()
-    s.settle_styles()
     s.read_reports(s.run_frame("", "takeReports"))
     s.now.time = t
+}
+
+pub fn Scripted.print(mut s: Scripted, shot: Shot) -> str needs { text.Shaper, ScriptHost } {
+    let out = std.enc.hex_32(std.hash.blake3(std.bytes.of_str(s.run_frame("", "fingerprint")).view_of()))
+    if !shot.frames.is_empty() { s.settle() }
+    for frame in shot.frames {
+        let size = ScriptHost.frame_size(frame)
+        let bytes = Vec.filled<u8>((size >> 32) * (size & 0xffffffff) * 4, 0)
+        ScriptHost.copy_frame(frame, mut bytes)
+        out.push(std.enc.hex_32(std.hash.blake3(bytes.view_of())))
+    }
+    out
+}
+
+pub fn Scripted.at(mut s: Scripted, t: f64) -> Shot needs { text.Shaper, ScriptHost } {
+    s.pass(t)
+    s.settle_styles()
     let styles = s.page.at(t)
     let shelf = s.dress(styles)
     Shot { page: s.page.still(), styles, shelf, frames: [] }

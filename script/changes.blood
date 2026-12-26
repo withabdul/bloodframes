@@ -33,9 +33,10 @@ fn Scripted.load_sheets(mut s: Scripted) needs { std.sys.Env, std.sys.Fs, std.sy
     if !s.due.sheets { return }
     s.due.sheets = false
     s.due.styles = .Everything
-    let faces = count_faces(s.page.sheets)
     s.page.sheets = web.sources.sheets(s.assets.store, s.page.source, mut s.report)
-    if count_faces(s.page.sheets) == faces { return }
+    let faces = count_faces(s.page.sheets)
+    if faces == s.assets.faces { return }
+    s.assets.faces = faces
     let old = std.mem.replace(mut s.assets.fonts, web.sources.fonts(s.assets.store, s.page.sheets, mut s.report))
     old.close()
 }

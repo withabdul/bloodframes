@@ -1,5 +1,6 @@
 (() => {
   const bf = globalThis.__bf;
+  const { Math, Number, Object, Set, TypeError } = globalThis;
   const dom = bf.dom;
   const { asked, Element, DOMRect, DOMPoint, DOMMatrix, matrixOf } = dom;
 

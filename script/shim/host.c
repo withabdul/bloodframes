@@ -123,12 +123,23 @@ static void to_script(BfScript *s) {
     bfgl_rest(s->gl);
 }
 
+static void replace_lone_surrogates(uint8_t *text, size_t len) {
+    uint8_t *end = text + len, *at = text;
+    while ((at = memchr(at, 0xED, (size_t)(end - at)))) {
+        if (end - at >= 3 && at[1] >= 0xA0) {
+            memcpy(at, "\xEF\xBF\xBD", 3);
+            at += 3;
+        } else at++;
+    }
+}
+
 static void set_text(BfScript *s, const char *text, size_t len) {
     uint8_t *copy = malloc(len + 1);
     if (!copy) len = 0;
     else {
         memcpy(copy, text, len);
         copy[len] = 0;
+        replace_lone_surrogates(copy, len);
     }
     free(s->text);
     s->text = copy;
@@ -142,10 +153,9 @@ static int out_of_time(JSContext *ctx, void *opaque) {
 }
 
 static void *resize_answer(JSRuntime *rt, void *opaque, void *p, size_t size) {
-    (void)rt;
     (void)opaque;
-    if (size) return realloc(p, size);
-    free(p);
+    if (size) return js_realloc_rt(rt, p, size);
+    js_free_rt(rt, p);
     return NULL;
 }
 
@@ -155,7 +165,9 @@ static JSValue host_now(JSContext *ctx, JSValueConst self, int argc, JSValueCons
 
 static JSValue host_set_now(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
     BfScript *s = JS_GetContextOpaque(ctx);
-    if (JS_ToFloat64(ctx, &s->now_ms, argv[0])) return JS_EXCEPTION;
+    double ms;
+    if (JS_ToFloat64(ctx, &ms, argv[0])) return JS_EXCEPTION;
+    s->now_ms = ms;
     return JS_UNDEFINED;
 }
 
@@ -175,7 +187,8 @@ static JSValue host_ask(JSContext *ctx, JSValueConst self, int argc, JSValueCons
     if (!payload) return JS_EXCEPTION;
     uint32_t ok = ask(s, payload, len);
     JS_FreeCString(ctx, payload);
-    if (!ok) return JS_ThrowTypeError(ctx, "%.*s", (int)s->answer_len, s->answer ? (char *)s->answer : "");
+    if (!s->answer) return JS_ThrowOutOfMemory(ctx);
+    if (!ok) return JS_ThrowTypeError(ctx, "%.*s", (int)s->answer_len, (char *)s->answer);
     if (!s->answer_is_buffer) return JS_NewStringLen(ctx, (char *)s->answer, s->answer_len);
     uint8_t *taken = s->answer;
     s->answer = NULL;
@@ -185,8 +198,9 @@ static JSValue host_ask(JSContext *ctx, JSValueConst self, int argc, JSValueCons
 static JSValue host_utf8(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
     size_t len;
     uint32_t from, count;
+    if (JS_ToUint32(ctx, &from, argv[1]) || JS_ToUint32(ctx, &count, argv[2])) return JS_EXCEPTION;
     uint8_t *bytes = JS_GetArrayBuffer(ctx, &len, argv[0]);
-    if (!bytes || JS_ToUint32(ctx, &from, argv[1]) || JS_ToUint32(ctx, &count, argv[2])) return JS_ThrowTypeError(ctx, "text needs bytes");
+    if (!bytes) return JS_ThrowTypeError(ctx, "text needs bytes");
     if ((uint64_t)from + count > len) return JS_ThrowRangeError(ctx, "the range is outside the buffer");
     return JS_NewStringLen(ctx, (char *)bytes + from, count);
 }
@@ -195,7 +209,7 @@ static JSValue host_base64(JSContext *ctx, JSValueConst self, int argc, JSValueC
     static const char SIGNS[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     size_t len, at = 0;
     uint8_t *bytes = JS_GetArrayBuffer(ctx, &len, argv[0]);
-    if (!bytes && len) return JS_EXCEPTION;
+    if (!bytes) return JS_ThrowTypeError(ctx, "base64 needs bytes");
     char *out = malloc(len / 3 * 4 + 5);
     if (!out) return JS_ThrowOutOfMemory(ctx);
     for (size_t i = 0; i < len; i += 3) {
@@ -213,7 +227,7 @@ static JSValue host_base64(JSContext *ctx, JSValueConst self, int argc, JSValueC
 static JSValue host_premultiply(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
     size_t len;
     uint8_t *px = JS_GetArrayBuffer(ctx, &len, argv[0]);
-    if (!px && len) return JS_EXCEPTION;
+    if (!px) return JS_ThrowTypeError(ctx, "the picture has no bytes");
     for (size_t i = 0; i + 3 < len; i += 4)
         for (int k = 0; k < 3; k++) px[i + k] = (uint8_t)((px[i + k] * px[i + 3] + 127) / 255);
     return JS_UNDEFINED;
@@ -241,15 +255,23 @@ static char *resolve_module(JSContext *ctx, const char *base, const char *name, 
 static JSModuleDef *load_module(JSContext *ctx, const char *name, void *opaque) {
     BfScript *s = opaque;
     size_t len = strlen(name) + 5;
-    char *payload = malloc(len + 1);
+    char *payload = js_malloc(ctx, len + 1);
+    if (!payload) return NULL;
     snprintf(payload, len + 1, "load\x1f%s", name);
     uint32_t ok = ask(s, payload, len);
-    free(payload);
-    if (!ok) {
-        JS_ThrowTypeError(ctx, "module \"%s\" cannot be loaded: %.*s", name, (int)s->answer_len, s->answer ? (char *)s->answer : "");
+    js_free(ctx, payload);
+    if (!s->answer) {
+        JS_ThrowOutOfMemory(ctx);
         return NULL;
     }
-    JSValue v = JS_Eval(ctx, (char *)s->answer, s->answer_len, name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+    if (!ok) {
+        JS_ThrowTypeError(ctx, "module \"%s\" cannot be loaded: %.*s", name, (int)s->answer_len, (char *)s->answer);
+        return NULL;
+    }
+    char *code = (char *)s->answer;
+    s->answer = NULL;
+    JSValue v = JS_Eval(ctx, code, s->answer_len, name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+    js_free(ctx, code);
     if (JS_IsException(v)) return NULL;
     JSModuleDef *m = JS_VALUE_GET_PTR(v);
     JS_FreeValue(ctx, v);
@@ -271,8 +293,12 @@ static void track_rejection(JSContext *ctx, JSValueConst promise, JSValueConst r
         return;
     }
     size_t size = (size_t)(s->rejected_count + 1) * sizeof(JSValue);
-    s->rejected = realloc(s->rejected, size);
-    s->rejected_promises = realloc(s->rejected_promises, size);
+    JSValue *reasons = realloc(s->rejected, size);
+    if (!reasons) return;
+    s->rejected = reasons;
+    JSValue *promises = realloc(s->rejected_promises, size);
+    if (!promises) return;
+    s->rejected_promises = promises;
     s->rejected[s->rejected_count] = JS_DupValue(ctx, reason);
     s->rejected_promises[s->rejected_count++] = JS_DupValue(ctx, promise);
 }
@@ -391,6 +417,7 @@ void bfscript_close(uint64_t handle) {
             JS_FreeValue(s->ctx, s->rejected_promises[i]);
         }
         JS_FreeValue(s->ctx, s->bf);
+        js_free_rt(s->rt, s->answer);
         JS_FreeContext(s->ctx);
     }
     if (s->rt) JS_FreeRuntime(s->rt);
@@ -403,7 +430,6 @@ void bfscript_close(uint64_t handle) {
     free(s->rejected_promises);
     free(s->source);
     free(s->name);
-    free(s->answer);
     free(s->text);
     free(s);
 }
@@ -462,6 +488,7 @@ uint64_t bfscript_open(uint64_t memory) {
 
 static char *copy_bytes(const uint8_t *bytes, size_t len) {
     char *out = malloc(len + 1);
+    if (!out) return NULL;
     if (len) memcpy(out, bytes, len);
     out[len] = 0;
     return out;
@@ -475,6 +502,11 @@ uint32_t bfscript_start(uint64_t handle, uint32_t kind, const uint8_t *source, s
     s->source_len = len;
     s->name = copy_bytes(name, name_len);
     s->kind = (int)kind;
+    if (!s->source || !s->name) {
+        static const char full[] = "the computer has no free memory for the script";
+        set_text(s, full, sizeof full - 1);
+        return FAILED;
+    }
     s->deadline = js__hrtime_ns() + (uint64_t)(limit_ms * 1e6);
     to_script(s);
     return s->state;
@@ -482,8 +514,12 @@ uint32_t bfscript_start(uint64_t handle, uint32_t kind, const uint8_t *source, s
 
 uint32_t bfscript_answer(uint64_t handle, uint32_t ok, uint32_t is_buffer, const uint8_t *bytes, size_t len) {
     BfScript *s = (BfScript *)(uintptr_t)handle;
-    free(s->answer);
-    s->answer = (uint8_t *)copy_bytes(bytes, len);
+    js_free_rt(s->rt, s->answer);
+    s->answer = js_malloc_rt(s->rt, len + 1);
+    if (s->answer) {
+        if (len) memcpy(s->answer, bytes, len);
+        s->answer[len] = 0;
+    }
     s->answer_len = len;
     s->answer_ok = (int)ok;
     s->answer_is_buffer = (int)is_buffer;
@@ -495,7 +531,8 @@ uint64_t bfscript_text_len(uint64_t handle) { return ((BfScript *)(uintptr_t)han
 
 void bfscript_copy_text(uint64_t handle, uint8_t *out, size_t len) {
     BfScript *s = (BfScript *)(uintptr_t)handle;
-    memcpy(out, s->text, len < s->text_len ? len : s->text_len);
+    size_t n = len < s->text_len ? len : s->text_len;
+    if (n) memcpy(out, s->text, n);
 }
 
 uint64_t bfscript_shoot(uint64_t handle, uint64_t node) {

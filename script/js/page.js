@@ -1,5 +1,6 @@
 (() => {
   const bf = globalThis.__bf;
+  const { Map, Number, Object, Promise, String } = globalThis;
   const dom = bf.dom;
   const { all, dirty, reflowed, safe, touch, throwing, dropChanges, SVG, NodeList, Node, Text, DocumentFragment, DOMTokenList, Element, HTMLElement, Parent, elementsOf, build, make, CSSStyleDeclaration, DOMRect, DOMPoint, DOMMatrix, HTMLImageElement, HTMLCanvasElement, HTMLMediaElement, HTMLTemplateElement, SVGElement } = dom;
 
