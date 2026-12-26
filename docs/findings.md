@@ -9,7 +9,8 @@ A test compares this table with the codes in the source.
 | Code | Level | Meaning | Fix |
 | --- | --- | --- | --- |
 | `missing-composition` | error | No element has `data-composition-id`, or a nested file has none | Add it to the root element |
-| `missing-size` | error | The root has no `data-width` or `data-height` | Add both, in pixels |
+| `missing-size` | error | The size of the root is not a positive number, or the file is only a component in a `<template>` | Add `data-width` and `data-height`, in pixels |
+| `default-size` | warning | The root has no `data-width` or `data-height`, so the width is 1080 or the height is 1920 | Add both, in pixels |
 | `invalid-size` | error | The size is odd, or larger than 8192 | Use even numbers, for example 1920 and 1080 |
 | `missing-duration` | error or warning | Error: the root has no length and no GSAP timeline gives one. Warning: a clip has no length, so it stays until the end | Add `data-duration` in seconds |
 | `missing-id` | warning | A clip has no `id` | Add a unique `id` |

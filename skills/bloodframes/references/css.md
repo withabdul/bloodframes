@@ -10,7 +10,7 @@ Flex, grid, absolute positions, nesting, variables, `calc()`, gradients, filters
 | List markers | `list-style: none` and `::before` |
 | `@container`, `@layer`, `@property`, `@scope` | Plain rules. Units such as `cqw` do work |
 | `ch`, `ex` | `em` or `px` |
-| `min()`, `max()` or `clamp()` with `%` and another unit | `vw`, `vh` or `px` in all parts |
+| `min()`, `max()` or `clamp()` with `%` in two values and another unit | `%` in one value only, or `vw`, `vh` or `px` in all parts |
 | `lab()`, `color(display-p3 ...)`, gradients with `in oklch` | `oklch()`, `color-mix()`, or more gradient stops |
 | `background-attachment: fixed`, `background-blend-mode` | A second layer with `mix-blend-mode` |
 | `border-image` | A gradient background with a mask, or an outer box |

@@ -87,7 +87,7 @@ pub fn Film.from_text(html: str, path: str, store: media.assets.Store, fps: u64)
     report.add_all(parsed.findings)
     let nested = web.nest.mounted(parsed.document, path, store)
     report.add_all(nested.findings)
-    if web.sources.has_scripts(nested.document) { return Film.with_scripts(script.Scripted.open(nested.document, path, store.clone(), script.Limits {}), nested.files, fps, mut report) }
+    if web.sources.has_scripts(nested.document) { return Film.with_scripts(script.Scripted.open(nested.document, path, store.clone(), script.Limits { fps }), nested.files, fps, mut report) }
     let sheets = web.sources.sheets(store, nested.document, mut report)
     let found = web.sources.media_files(store, nested.document, mut report)
     let lengths = web.sources.lengths_of(found)
@@ -104,7 +104,6 @@ pub fn Film.from_text(html: str, path: str, store: media.assets.Store, fps: u64)
 }
 
 fn Film.with_scripts(move s: script.Scripted, files: [str], fps: u64, mut report: web.sources.Report) -> Film needs { std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } {
-    s.set_fps(fps)
     let page = s.page.clone()
     let fonts = s.assets.fonts.clone()
     let found = s.assets.media.clone()

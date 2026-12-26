@@ -32,7 +32,6 @@ pub struct Scripted {
     loading: bool
     boards: canvas2d.Boards
     screens: Vec<Screen>
-    fps: u64
 }
 
 pub fn Scripted.open(parsed: web.dom.Document, path: str, move store: media.assets.Store, move limits: Limits) -> Scripted needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper, ScriptHost } {
@@ -55,7 +54,7 @@ pub fn Scripted.open(parsed: web.dom.Document, path: str, move store: media.asse
         assets: Assets { store: move store, fonts: move fonts, faces: count_faces(sheets), shelves: move shelves, media: move found, lengths: move lengths, paths: Map.new<str, str>() }
         page: move page, now: Moment { time: 0.0, styles: .None, tree: .None }, due: Due { styles: .Nothing, sheets: false, media: false }
         watched: Map.new<str, bool>(), seconds: 0.0, report: move report, seen: Set.new<str>(), loading: true
-        boards: canvas2d.Boards.new(), screens: [], fps: 30
+        boards: canvas2d.Boards.new(), screens: []
     }
     s.start_engine()
     s
@@ -114,7 +113,7 @@ fn Scripted.set_up(mut s: Scripted) needs { std.sys.Env, std.sys.Fs, std.sys.Pro
     }
     s.read_lengths()
     s.settle_styles()
-    s.apply(s.call("prime", ""))
+    s.apply(s.call("prime", "${s.engine.limits.fps}"))
     s.keep_paths()
     s.load_sheets()
     s.due.styles = .Everything

@@ -252,19 +252,32 @@ fn paint_letters(s: Scene, mut w: Work, node: u64, frame: web.picture.Rect) need
             if chunks[k].y is .Some(own) { y = own }
             x += chunks[k].dx
             y += chunks[k].dy
-            for run in written[k].runs { ink_letters(s, mut w, run, x, y + shift, frame) }
+            for run in written[k].runs { ink_letters(s, mut w, run, x, y + shift, frame, node) }
             x += written[k].width
         }
         i = end
     }
 }
 
-fn ink_letters(s: Scene, mut w: Work, run: web.box.TextRun, x: f64, y: f64, frame: web.picture.Rect) needs { text.Shaper } {
+fn letters_opacity(s: Scene, letters: u64, holder: u64) -> f64 {
+    let opacity: f64 = 1.0
+    let above = s.document.nodes[letters].parent
+    while above is .Some(at) && at != holder {
+        opacity *= s.styles[at].opacity
+        above = s.document.nodes[at].parent
+    }
+    opacity
+}
+
+fn ink_letters(s: Scene, mut w: Work, run: web.box.TextRun, x: f64, y: f64, frame: web.picture.Rect, holder: u64) needs { text.Shaper } {
     let style = s.styles[run.node]
-    if !style.visible { return }
+    let opacity = if w.clipping { 1.0 } else { letters_opacity(s, run.node, holder) }
+    if !style.visible || opacity <= 0.0 { return }
     if s.fonts.is_colored(run.part) && !w.clipping {
         let ink = if !style.svg_fill_from.is_empty() { web.style.Rgba { a: 1.0 } } else { style.svg_fill ?? web.style.Rgba {} }
+        if opacity < 1.0 { w.open(web.picture.Layer { opacity }) }
         paint_colored(s, mut w, run, x, y, web.style.Rgba { a: ink.a * style.svg_fill_alpha, ..ink })
+        if opacity < 1.0 { w.close() }
         return
     }
     let path: Vec<web.picture.Step> = []
@@ -272,7 +285,9 @@ fn ink_letters(s: Scene, mut w: Work, run: web.box.TextRun, x: f64, y: f64, fram
     if path.is_empty() { return }
     let m = s.fonts.metrics_of(run.part.look, run.part.size)
     let own = web.picture.Rect { x: x + run.x + run.part.x, y: y - m.ascent, w: run.part.width, h: m.ascent + m.descent }
+    if opacity < 1.0 { w.open(web.picture.Layer { opacity }) }
     ink_path(s, mut w, path, style, own, frame, true, .None)
+    if opacity < 1.0 { w.close() }
 }
 
 fn ink_path(s: Scene, mut w: Work, path: [web.picture.Step], style: web.style.Style, own: web.picture.Rect, frame: web.picture.Rect, fills: bool, given: Option<f64>) {

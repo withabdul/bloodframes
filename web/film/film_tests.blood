@@ -66,6 +66,8 @@ test "a film loads its media, reports problems and paints any frame alone" {
         assert clean.render(output)?.is_empty()
         let info = media.video.probe(output)?
         assert info.width == 160 && info.height == 80 && info.has_sound && std.f64.abs(info.duration - 1.0) < 0.05
+        let colors = media.run_tool("ffprobe", ["-v", "error", "-select_streams", "v", "-show_entries", "stream=color_range,color_space,color_transfer,color_primaries", "-of", "csv=p=0", output.clone()], 30, output)?
+        assert colors.trim() == "tv,bt709,bt709,bt709"
         let again = Film.open(path, Options { fps: 10 })?
         assert again.frames == 10
         let shot = dir.join("shot.png")?

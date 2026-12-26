@@ -7,7 +7,9 @@ pub struct Rgba { r: f64 = 0.0, g: f64 = 0.0, b: f64 = 0.0, a: f64 = 0.0 }
 pub enum Fit { Min, Max, Room }
 
 @derive(Copy)
-pub enum Length { Auto, Px(f64), Percent(f64), Calc { px: f64, percent: f64 }, Content(Fit) }
+pub enum Length { Auto, Px(f64), Percent(f64), Calc { px: f64, percent: f64 }, Between { low: f64, high: f64, px: f64, percent: f64 }, Content(Fit) }
+
+pub fn held_between(low: f64, high: f64, v: f64) -> f64 { std.f64.max(low, std.f64.min(high, v)) }
 
 @derive(Copy, Eq, Show)
 pub enum Display { None, Block, Inline, InlineBlock, Flex, Grid }
