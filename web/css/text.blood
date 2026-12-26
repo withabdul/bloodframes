@@ -89,6 +89,18 @@ pub fn closing_paren(text: str, open: u64) -> u64 {
     text.len()
 }
 
+const MOST_PARENS: u64 = 64
+
+fn is_too_deep(text: str) -> bool {
+    if text.count("(") <= MOST_PARENS { return false }
+    let depth: u64 = 0
+    for b in std.bytes.of_str(text) {
+        if b == 40 { depth += 1 } else if b == 41 && depth > 0 { depth -= 1 }
+        if depth > MOST_PARENS { return true }
+    }
+    false
+}
+
 pub fn unquote(text: str) -> str {
     let n = text.len()
     if n < 2 { return text.clone() }
