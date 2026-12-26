@@ -1,0 +1,84 @@
+# Architecture
+
+bloodframes reads one HTML file and writes one MP4 file. It does not use a browser. The program is in Blood. Two C files connect it to QuickJS and to WebGL.
+
+## Folders
+
+A namespace has the same name as its folder. Large folders under `web/` have their own namespace, for example `web.css`. A single file in `web/`, `media/` or `films/art/` can also have its own namespace, for example `media.sound`.
+
+| Folder | Work |
+| --- | --- |
+| `main.blood` | Start of the program. Gives the real services to `command.run` |
+| `command/` | Command line, exit codes, and the start code for films written in Blood |
+| `web/` | HTML parser, CSS cascade, clip times, layout, and the change from boxes to paint marks |
+| `web/film/` | One HTML film: open, check, snapshot and render. `stage.blood` has the frame loop |
+| `script/` | JavaScript. Blood side in `*.blood`, browser objects in `js/`, QuickJS connection in `shim/host.c` |
+| `gl/` | WebGL 2 for scripts. Browser objects in `js/`, ANGLE connection in `shim/webgl.c` |
+| `text/` | Fonts, line breaks, shaping and glyph outlines |
+| `canvas/` | Pixels: paths, coverage, blur, images and NV12 |
+| `media/` | Asset rules and cache, images, video frames, sound mix, ffmpeg calls |
+| `pipeline/` | Codec choice, the ffmpeg encoder, and the frame loops for films written in Blood |
+| `films/` | Films written in Blood. `films/art/` has drawing helpers for them only |
+| `samples/` | HTML films |
+| `bench/` | Speed measurement of the painter |
+
+## From HTML to MP4
+
+1. `command` reads the arguments and calls `web.film.Film.open`.
+2. `web.markup` makes a document tree. `media.assets` finds each file or download.
+3. If the page has scripts, `script.Scripted.open` runs them until the page is ready. If not, `web.cascade` calculates the styles directly.
+4. `Film.sample` tests some frames and collects findings. If there is an error, the render stops here.
+5. For each frame, the film gets its styles at time `t`. With scripts, the script clock moves to `t` first, and the result is a `Shot`: page, styles, images and WebGL frames.
+6. `web.layout` gives boxes. `web.compose` changes them to a `Picture`, a list of paint marks. `web.paint` paints the marks on an image.
+7. The image becomes NV12 and goes to ffmpeg through a pipe. ffmpeg mixes the sound tracks in the same run.
+
+A frame depends only on its time, so frames can be painted in any order.
+
+SVG shapes have one source: `web.compose.shape_steps`. The painter uses it, and `getBBox`, `getTotalLength` and `getPointAtLength` ask for it.
+
+## Threads and runtimes
+
+- One JavaScript runtime makes all shots, in time order, on the main thread. It runs on a fiber, so a script can ask Blood a question and wait for the answer.
+- WebGL calls run on the same thread as the script. A lock lets only one runtime use the GPU at a time. The pixels come back through a ring of three buffers.
+- Workers paint a batch while the main thread sends the last batch to ffmpeg and makes the next shots. Workers only read shots.
+- A batch has 12 frames. With WebGL it can be smaller, because each frame then keeps about four copies of the canvas size. `CANVAS_MEMORY` in `web/film/stage.blood` sets the limit.
+- The `intro` film uses the GPU window code in `pipeline/window.blood`. HTML films do not.
+
+## State of a page with scripts
+
+`Scripted` has these parts:
+
+- `engine`: the runtime, its limits, and if it stopped.
+- `assets`: fonts, images, media and the asset store.
+- `now`: time, styles and layout for the current moment. They are calculated when a script asks for them.
+- `due`: work that a change made necessary. Styles are due for nothing, for some nodes, or for everything.
+
+## Who owns what in C
+
+- `script/shim/host.c` owns the QuickJS runtime, the fiber, the time limits, and the text that goes between JavaScript and Blood.
+- `gl/shim/webgl.c` owns the ANGLE display, the contexts, the GPU memory count and the canvas frames. `host.c` uses it only through `webgl.h`.
+- Blood must release each canvas frame that it gets. `script.Scripted.release` does this.
+
+## Assets and safety
+
+- A film can read files in its own folder only. `--allow-outside` removes this limit. Network paths are not allowed.
+- Only `file`, `data`, `http` and `https` addresses work. A download from `https` cannot continue on `http`.
+- A download can have 256 MB and take 60 seconds. It goes to `bloodframes/assets` in the user's local data folder, with a hash that is checked before each use. `--offline` uses only this cache.
+- Scripts cannot load a new file after the first frame. This keeps each render the same.
+- Scripts have limits: 512 MB of memory, 20 seconds for setup and 10 seconds for each frame call. WebGL has a limit of 2 GB for each runtime.
+- The program looks for the ANGLE files beside the executable. Without them, WebGL films give a finding.
+
+## Tests
+
+You need Blood, ffmpeg, curl and a POSIX shell such as Git Bash.
+
+```sh
+sh setup-tests.sh
+blood check
+blood lint
+blood test
+```
+
+`setup-tests.sh` downloads GSAP, three.js, a test model and ANGLE, and checks their hashes. It also makes the sample assets with ffmpeg. These files are not in git. If a file is missing, the test "all downloaded test files are here" gives its name.
+
+To test one part, use `blood test -k TEXT`.
