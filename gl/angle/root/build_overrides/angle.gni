@@ -1,0 +1,6 @@
+angle_root = "//third_party/angle"
+angle_has_build = false
+angle_sanitize_array_bounds = false
+angle_zlib_compression_utils_dir = "//third_party/zlib"
+angle_spirv_headers_dir = "//absent"
+angle_spirv_tools_dir = "//absent"

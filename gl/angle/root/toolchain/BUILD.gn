@@ -1,0 +1,151 @@
+sdk_include = "$sdk/Include/$sdk_version"
+sdk_lib = "$sdk/Lib/$sdk_version"
+
+config("compiler") {
+  cflags = [
+    "--target=x86_64-pc-windows-msvc",
+    "/X",
+    "/imsvc$msvc/include",
+    "/imsvc$sdk_include/ucrt",
+    "/imsvc$sdk_include/shared",
+    "/imsvc$sdk_include/um",
+    "/imsvc$sdk_include/winrt",
+    "/MT",
+    "/O2",
+    "/Ob2",
+    "/Gw",
+    "/Gy",
+    "/GS",
+    "/guard:cf",
+    "/Zi",
+    "/Zc:inline",
+    "/Zc:__cplusplus",
+    "/utf-8",
+    "/Brepro",
+    "/W3",
+    "-gcodeview-ghash",
+    "-gno-codeview-command-line",
+    "-fdebug-compilation-dir=.",
+    "-fno-ident",
+    "-Wno-nontrivial-memcall",
+    "-Wno-unknown-warning-option",
+  ]
+  cflags_cc = [
+    "/std:c++20",
+    "/GR-",
+    "/EHs-c-",
+  ]
+  defines = [
+    "NDEBUG",
+    "NOMINMAX",
+    "UNICODE",
+    "_UNICODE",
+    "WIN32",
+    "_WINDOWS",
+    "WIN32_LEAN_AND_MEAN",
+    "_WIN32_WINNT=0x0A00",
+    "WINVER=0x0A00",
+    "NTDDI_VERSION=NTDDI_WIN10_RS2",
+    "_HAS_EXCEPTIONS=0",
+    "_CRT_SECURE_NO_WARNINGS",
+    "_CRT_NONSTDC_NO_WARNINGS",
+  ]
+}
+
+config("linker") {
+  ldflags = [
+    "/libpath:$msvc/lib/x64",
+    "/libpath:$sdk_lib/ucrt/x64",
+    "/libpath:$sdk_lib/um/x64",
+    "/MACHINE:X64",
+    "/DEBUG:GHASH",
+    "/PDBALTPATH:%_PDB%",
+    "/PDBSOURCEPATH:.",
+    "/OPT:REF",
+    "/OPT:ICF",
+    "/INCREMENTAL:NO",
+    "/DYNAMICBASE",
+    "/HIGHENTROPYVA",
+    "/NXCOMPAT",
+    "/guard:cf",
+    "/Brepro",
+  ]
+  libs = [
+    "kernel32.lib",
+    "user32.lib",
+    "advapi32.lib",
+    "ole32.lib",
+  ]
+}
+
+toolchain("clang_cl") {
+  tool("cc") {
+    depsformat = "msvc"
+    command = "\"$llvm/bin/clang-cl.exe\" /nologo /showIncludes:user {{defines}} {{include_dirs}} {{cflags}} {{cflags_c}} /c {{source}} /Fo{{output}}"
+    description = "CC {{source_name_part}}"
+    outputs = [ "{{source_out_dir}}/{{label_name}}/{{source_name_part}}.obj" ]
+  }
+
+  tool("cxx") {
+    depsformat = "msvc"
+    command = "\"$llvm/bin/clang-cl.exe\" /nologo /showIncludes:user {{defines}} {{include_dirs}} {{cflags}} {{cflags_cc}} /c {{source}} /Fo{{output}}"
+    description = "CXX {{source_name_part}}"
+    outputs = [ "{{source_out_dir}}/{{label_name}}/{{source_name_part}}.obj" ]
+  }
+
+  tool("rc") {
+    command = "\"$llvm/bin/llvm-rc.exe\" /nologo {{defines}} {{include_dirs}} /I\"$sdk_include/um\" /I\"$sdk_include/shared\" /I\"$sdk_include/ucrt\" /I\"$msvc/include\" /FO{{output}} {{source}}"
+    description = "RC {{source_name_part}}"
+    outputs = [ "{{source_out_dir}}/{{label_name}}/{{source_name_part}}.res" ]
+  }
+
+  tool("alink") {
+    command = "\"$llvm/bin/lld-link.exe\" /lib /nologo /llvmlibthin /out:{{output}} @{{output}}.rsp"
+    rspfile = "{{output}}.rsp"
+    rspfile_content = "{{inputs_newline}}"
+    description = "LIB {{target_output_name}}"
+    outputs = [ "{{target_out_dir}}/{{target_output_name}}{{output_extension}}" ]
+    default_output_extension = ".lib"
+  }
+
+  tool("solink") {
+    dll = "{{root_out_dir}}/{{target_output_name}}{{output_extension}}"
+    command = "\"$llvm/bin/lld-link.exe\" /nologo /dll /out:$dll /implib:$dll.lib /pdb:$dll.pdb @$dll.rsp"
+    rspfile = "$dll.rsp"
+    rspfile_content = "{{inputs_newline}} {{ldflags}} {{solibs}} {{libs}}"
+    description = "LINK $dll"
+    lib_switch = ""
+    lib_dir_switch = "/libpath:"
+    outputs = [
+      dll,
+      "$dll.lib",
+      "$dll.pdb",
+    ]
+    link_output = "$dll.lib"
+    depend_output = "$dll.lib"
+    runtime_outputs = [ dll ]
+    default_output_extension = ".dll"
+    restat = false
+  }
+
+  tool("link") {
+    exe = "{{root_out_dir}}/{{target_output_name}}.exe"
+    command = "\"$llvm/bin/lld-link.exe\" /nologo /out:$exe @$exe.rsp"
+    rspfile = "$exe.rsp"
+    rspfile_content = "{{inputs_newline}} {{ldflags}} {{solibs}} {{libs}}"
+    description = "LINK $exe"
+    lib_switch = ""
+    lib_dir_switch = "/libpath:"
+    outputs = [ exe ]
+  }
+
+  tool("stamp") {
+    command = "cmd /c type nul > \"{{output}}\""
+    description = "STAMP {{output}}"
+  }
+
+  tool("copy") {
+    command = "cmd /c copy /y \"{{source}}\" \"{{output}}\""
+    description = "COPY {{source}}"
+  }
+}

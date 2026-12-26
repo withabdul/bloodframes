@@ -1,0 +1,11 @@
+angle_standalone = false
+angle_enable_abseil = false
+angle_enable_cl = false
+angle_enable_d3d11 = true
+angle_enable_essl = false
+angle_enable_gl = false
+angle_enable_glsl = false
+angle_enable_null = false
+angle_enable_vulkan = false
+angle_enable_wgpu = false
+angle_has_frame_capture = false
