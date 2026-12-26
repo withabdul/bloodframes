@@ -20,6 +20,7 @@ A test reads the tables on this page. Each value under "Works" is accepted by th
 | Inline | `span` `a` `b` `strong` `i` `em` `u` `ins` `s` `del` `strike` `small` `mark` `code` `kbd` `samp` `var` `sub` `sup` `q` `cite` `dfn` `abbr` `time` `label` `br` `wbr` `button` |
 | Media | `img` `picture` `source` `video` `audio` `canvas` |
 | SVG | `svg` `g` `path` `rect` `circle` `ellipse` `line` `polyline` `polygon` `text` `tspan` `defs` `use` `symbol` `linearGradient` `radialGradient` `stop` `clipPath` `mask` `desc` |
+| SVG filters | `filter` `feGaussianBlur` `feColorMatrix` `feOffset` `feMerge` `feMergeNode` `feBlend` `feComposite` `feFlood` `feDropShadow` `feTurbulence` `feDisplacementMap` `feComponentTransfer` `feFuncR` `feFuncG` `feFuncB` `feFuncA` `feMorphology` |
 | Not drawn | `html` `head` `body` `meta` `title` `link` `style` `script` `template` `noscript` `base` |
 
 - These elements give the error `unsupported-tag`: `table` `thead` `tbody` `tfoot` `tr` `td` `th` `caption` `form` `input` `select` `textarea` `progress` `meter` `iframe` `object` `embed` `dialog` `details` `summary` `ruby` `math`. Build a table with grid.
@@ -187,8 +188,8 @@ Use `font-weight` for variable fonts. Other axes cannot be set.
 | `perspective-origin` | `50% 20%` | |
 | `backface-visibility` | `hidden` `visible` | |
 | `opacity` | `0.5` `50%` | |
-| `filter` | `blur(8px)` `brightness(1.2)` `contrast(120%)` `saturate(0)` `grayscale(1)` `sepia(1)` `invert(1)` `hue-rotate(90deg)` `opacity(0.5)` `drop-shadow(0 4px 8px black)` | `url(#glow)` |
-| `backdrop-filter` | `blur(12px) saturate(1.4)` | |
+| `filter` | `blur(8px)` `brightness(1.2)` `contrast(120%)` `saturate(0)` `grayscale(1)` `sepia(1)` `invert(1)` `hue-rotate(90deg)` `opacity(0.5)` `drop-shadow(0 4px 8px black)` `url(#glow) blur(2px)` | `url(looks.svg#glow)` |
+| `backdrop-filter` | `blur(12px) saturate(1.4)` | `url(#glow)` |
 | `mix-blend-mode` | `multiply` `screen` `overlay` `difference` `soft-light` `plus-lighter` | `plus-darker` |
 | `clip-path` | `inset(10% round 20px)` `circle(40%)` `ellipse(40% 20%)` `polygon(0 0, 100% 0, 50% 100%)` `path("M0 0 H100 V100 Z")` `url(#cut)` `none` | `rect(0 10px 10px 0)` |
 | `mask` | `linear-gradient(black, transparent)` `url(photo.png) center / contain no-repeat` | |
@@ -237,7 +238,9 @@ These properties work in CSS and as attributes of an SVG element.
 | `stroke-linecap` | `round` `butt` `square` | |
 | `stroke-linejoin` | `round` `miter` `bevel` | `arcs` |
 | `stroke-miterlimit` | `6` | |
-| `stop-color` | `red` | |
+| `stop-color` `flood-color` | `red` | |
+| `flood-opacity` | `0.5` | |
+| `color-interpolation-filters` | `linearRGB` `sRGB` | |
 | `paint-order` | `stroke` | |
 | `vector-effect` | `non-scaling-stroke` | |
 | `transform-box` | `fill-box` `view-box` | |
@@ -291,6 +294,29 @@ SVG works inside the HTML. An SVG file in `<img>` or `background-image` does not
 - Paint: `linearGradient` and `radialGradient`, with `gradientUnits`, `gradientTransform` and `spreadMethod`.
 - Cuts: `clipPath` and `mask`.
 - Text: `text` and `tspan` with `x`, `y`, `dx`, `dy` and `text-anchor`. `textLength`, `lengthAdjust` and `rotate` do not work.
-- These elements give the error `unsupported-tag`: `filter` `pattern` `textPath` `marker` `image` `foreignObject` `animate`. Use the CSS property `filter`, and GSAP or `@keyframes` for movement.
+- These elements give the error `unsupported-tag`: `pattern` `textPath` `marker` `image` `foreignObject` `animate`. Use GSAP or `@keyframes` for movement.
 
 To draw a line slowly, set `pathLength="1"` and `stroke-dasharray: 1`, and animate `stroke-dashoffset` from 1 to 0.
+
+### SVG filters
+
+Put a `<filter>` with an `id` in the page. Use it with `filter: url(#id)` on an HTML or SVG element, or with the attribute `filter` on an SVG element. This example makes a moving grain:
+
+```html
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.15.1/dist/gsap.min.js"></script>
+<svg width="0" height="0"><filter id="grain"><feTurbulence id="noise" type="fractalNoise" baseFrequency="0.8" numOctaves="2" stitchTiles="stitch"/><feColorMatrix type="saturate" values="0"/></filter></svg>
+<div style="position: absolute; inset: 0; filter: url(#grain); opacity: 0.2"></div>
+<script>
+const tl = gsap.timeline({ paused: true });
+tl.to("#noise", { attr: { seed: 60 }, duration: 5, ease: "none" }, 0);
+window.__timelines = { main: tl };
+</script>
+```
+
+- `in`, `in2`, `result`, `SourceGraphic`, `SourceAlpha`, `filterUnits`, `primitiveUnits`, and `x`, `y`, `width` and `height` of the filter and of each step work as in a browser.
+- The colours are mixed in `linearRGB`. Set `color-interpolation-filters="sRGB"` for the values that you see in CSS. It is also faster.
+- Scripts can change each attribute in each frame, for example `scale`, `baseFrequency` and `stdDeviation`.
+- `feImage`, `feTile`, `feConvolveMatrix` and the lighting steps give the error `unsupported-filter`.
+- A name in `url(#name)` that is not there gives a warning, and the element has no filter. A `<filter>` with no steps hides the element.
+- A filter can have 200 steps. `numOctaves` stops at 10.
+- Noise costs the most. Noise that does not change is made one time for the film. Small filter regions are faster.

@@ -38,6 +38,7 @@ pub fn Boards.add_picture(mut b: Boards, id: u64, move source: web.paint.Source)
 
 pub fn Boards.add_filters(mut b: Boards, value: str) -> Option<u64> {
     let list = web.css.filters(value, web.css.Units { em: 10.0 }, web.style.Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }) ?? return .None
+    if web.css.has_link(list) { return .None }
     if list.is_empty() { return .Some(0) }
     b.held += list.len() * FILTER_BYTES
     b.book.filters.push(move list)

@@ -1,0 +1,254 @@
+namespace web.paint
+
+const CURVE_LAST: f64 = 4080.0
+
+fn trim_image(mut img: canvas.Image, area: canvas.Region) {
+    if area.x0 == 0 && area.y0 == 0 && area.x1 == img.w && area.y1 == img.h { return }
+    let stride = img.w * 4
+    for y in 0..img.h {
+        let line = img.px.slice_mut(y * stride, (y + 1) * stride)
+        if y < area.y0 || y >= area.y1 || no_area(area) {
+            for i in 0..line.len() { line[i] = 0 }
+            continue
+        }
+        for i in 0..area.x0 * 4 { line[i] = 0 }
+        for i in area.x1 * 4..stride { line[i] = 0 }
+    }
+}
+
+fn shifted_image(img: canvas.Image, dx: f64, dy: f64) -> canvas.Image {
+    let out = canvas.Image.blank(img.w, img.h)
+    let left = std.f64.floor(dx + 0.002)
+    let up = std.f64.floor(dy + 0.002)
+    let kx = (std.f64.max(dx - left, 0.0) * 256.0).to_u64()
+    let ky = (std.f64.max(dy - up, 0.0) * 256.0).to_u64()
+    let sx = left.to_i64()
+    let sy = up.to_i64()
+    let whole_step = kx == 0 && ky == 0
+    let x0 = std.num.clamp(sx, 0, img.w.to_i64()).to_u64()
+    let x1 = std.num.clamp(img.w.to_i64() + sx + 1, 0, img.w.to_i64()).to_u64()
+    for y in 0..img.h {
+        let from = y.to_i64() - sy
+        if from < 0 || from > img.h.to_i64() { continue }
+        for x in x0..x1 {
+            let at = x.to_i64() - sx
+            let p = if whole_step { pick(img, at, from) } else { canvas.blend_pixel(pick(img, at, from), pick(img, at - 1, from), pick(img, at, from - 1), pick(img, at - 1, from - 1), kx, ky) }
+            if p != 0 { out.px.put_u32_le((y * img.w + x) * 4, p) }
+        }
+    }
+    out
+}
+
+fn lay_over(mut under: canvas.Image, top: canvas.Image, linear: bool, t: Tone) {
+    let shares: [f32] = if linear { t.lights } else { t.shares }
+    let codes: [u8] = if linear { t.codes } else { t.plain }
+    for i in 0..under.w * under.h {
+        let p = std.bytes.load_u32_le(top.px, i * 4)
+        if p == 0 { continue }
+        let q = std.bytes.load_u32_le(under.px, i * 4)
+        if q == 0 || p >= 0xff000000 {
+            under.px.put_u32_le(i * 4, p)
+            continue
+        }
+        if !linear {
+            under.px.put_u32_le(i * 4, canvas.over(p, q, 256))
+            continue
+        }
+        let s = load_color(shares, p)
+        let k = std.simd.f32x4.splat(1.0 - std.simd.f32x4.lane(s, 3))
+        under.px.put_u32_le(i * 4, store_color(codes, linear, std.simd.f32x4.add(s, std.simd.f32x4.mul(load_color(shares, q), k))))
+    }
+}
+
+fn operator_shares(op: web.picture.Operator) -> ([f32; 2], [f32; 2]) {
+    match op {
+        .Over => ([1.0, 0.0], [1.0, -1.0])
+        .In => ([0.0, 1.0], [0.0, 0.0])
+        .Out => ([1.0, -1.0], [0.0, 0.0])
+        .Atop => ([0.0, 1.0], [1.0, -1.0])
+        .Xor => ([1.0, -1.0], [1.0, -1.0])
+        .Lighter => ([1.0, 0.0], [1.0, 0.0])
+    }
+}
+
+fn composite_images(mut under: canvas.Image, top: canvas.Image, op: web.picture.Operator, linear: bool, t: Tone) {
+    let shares: [f32] = if linear { t.lights } else { t.shares }
+    let codes: [u8] = if linear { t.codes } else { t.plain }
+    let (over, below) = operator_shares(op)
+    for i in 0..under.w * under.h {
+        let p = std.bytes.load_u32_le(top.px, i * 4)
+        let q = std.bytes.load_u32_le(under.px, i * 4)
+        if p == 0 && q == 0 { continue }
+        let s = load_color(shares, p)
+        let d = load_color(shares, q)
+        let ks = std.simd.f32x4.splat(over[0] + over[1] * std.simd.f32x4.lane(d, 3))
+        let kd = std.simd.f32x4.splat(below[0] + below[1] * std.simd.f32x4.lane(s, 3))
+        under.px.put_u32_le(i * 4, store_color(codes, linear, std.simd.f32x4.add(std.simd.f32x4.mul(s, ks), std.simd.f32x4.mul(d, kd))))
+    }
+}
+
+fn arithmetic_images(mut under: canvas.Image, top: canvas.Image, k: [f64; 4], linear: bool, t: Tone) {
+    let shares: [f32] = if linear { t.lights } else { t.shares }
+    let codes: [u8] = if linear { t.codes } else { t.plain }
+    let k1 = std.simd.f32x4.splat(k[0].to_f32())
+    let k2 = std.simd.f32x4.splat(k[1].to_f32())
+    let k3 = std.simd.f32x4.splat(k[2].to_f32())
+    let k4 = std.simd.f32x4.splat(k[3].to_f32())
+    for i in 0..under.w * under.h {
+        let s = load_color(shares, std.bytes.load_u32_le(top.px, i * 4))
+        let d = load_color(shares, std.bytes.load_u32_le(under.px, i * 4))
+        let both = std.simd.f32x4.mul(std.simd.f32x4.mul(s, d), k1)
+        let each = std.simd.f32x4.add(std.simd.f32x4.mul(s, k2), std.simd.f32x4.mul(d, k3))
+        under.px.put_u32_le(i * 4, store_color(codes, linear, std.simd.f32x4.add(std.simd.f32x4.add(both, each), k4)))
+    }
+}
+
+fn blend_values(mode: web.style.Blend, s: [f32; 4], d: [f32; 4]) -> [f32; 4] {
+    let sa = s[3].to_f64()
+    let da = d[3].to_f64()
+    let plus = mode == .PlusLighter
+    let out: [f32; 4] = [0.0, 0.0, 0.0, (if plus { sa + da } else { sa + da - sa * da }).to_f32()]
+    if plus || sa <= 0.0 || da <= 0.0 {
+        for i in 0..3u64 { out[i] = s[i] + d[i] }
+        return out
+    }
+    let top: [f64; 3] = [0.0, 0.0, 0.0]
+    let under: [f64; 3] = [0.0, 0.0, 0.0]
+    for i in 0..3u64 {
+        top[i] = std.f64.min(s[2 - i].to_f64() / sa, 1.0)
+        under[i] = std.f64.min(d[2 - i].to_f64() / da, 1.0)
+    }
+    let mixed = top
+    if mode is .Hue | .Saturation | .Color | .Luminosity { mixed = blend_look(mode, top, under) } else { for i in 0..3u64 { mixed[i] = blend_channel(mode, under[i], top[i]) } }
+    for i in 0..3u64 { out[2 - i] = (s[2 - i].to_f64() * (1.0 - da) + d[2 - i].to_f64() * (1.0 - sa) + sa * da * mixed[i]).to_f32() }
+    out
+}
+
+fn blend_images(mut under: canvas.Image, top: canvas.Image, mode: web.style.Blend, linear: bool, t: Tone) {
+    let shares: [f32] = if linear { t.lights } else { t.shares }
+    let codes: [u8] = if linear { t.codes } else { t.plain }
+    for i in 0..under.w * under.h {
+        let p = std.bytes.load_u32_le(top.px, i * 4)
+        if p == 0 { continue }
+        let q = std.bytes.load_u32_le(under.px, i * 4)
+        if q == 0 {
+            under.px.put_u32_le(i * 4, p)
+            continue
+        }
+        let mixed = blend_values(mode, std.simd.f32x4.to_array(load_color(shares, p)), std.simd.f32x4.to_array(load_color(shares, q)))
+        under.px.put_u32_le(i * 4, store_color(codes, linear, std.simd.f32x4.from_array(mixed)))
+    }
+}
+
+@inline(always)
+fn whole_color(table: [f32], p: u32) -> simd<f32, 4> {
+    let c = load_color(table, p)
+    if p >= 0xff000000 || p < 0x01000000 { return c }
+    let k = 255.0 / (p >> 24).to_f32()
+    std.simd.f32x4.mul(c, std.simd.f32x4.from_array([k, k, k, 1.0]))
+}
+
+fn matrix_column(v: [f64], index: u64) -> simd<f32, 4> { std.simd.f32x4.from_array([v[10 + index].to_f32(), v[5 + index].to_f32(), v[index].to_f32(), v[15 + index].to_f32()]) }
+
+fn matrix_image(mut img: canvas.Image, v: [f64], linear: bool, t: Tone) {
+    let shares: [f32] = if linear { t.lights } else { t.shares }
+    let codes: [u8] = if linear { t.codes } else { t.plain }
+    let red = matrix_column(v, 0)
+    let green = matrix_column(v, 1)
+    let blue = matrix_column(v, 2)
+    let alpha = matrix_column(v, 3)
+    let base = matrix_column(v, 4)
+    let last: u32 = 0
+    let answer = store_whole(codes, linear, base)
+    for i in 0..img.w * img.h {
+        let p = std.bytes.load_u32_le(img.px, i * 4)
+        if p != last {
+            let c = whole_color(shares, p)
+            let left = std.simd.f32x4.add(std.simd.f32x4.mul(red, std.simd.f32x4.splat(std.simd.f32x4.lane(c, 2))), std.simd.f32x4.mul(green, std.simd.f32x4.splat(std.simd.f32x4.lane(c, 1))))
+            let right = std.simd.f32x4.add(std.simd.f32x4.mul(blue, std.simd.f32x4.splat(std.simd.f32x4.lane(c, 0))), std.simd.f32x4.mul(alpha, std.simd.f32x4.splat(std.simd.f32x4.lane(c, 3))))
+            answer = store_whole(codes, linear, std.simd.f32x4.add(std.simd.f32x4.add(left, right), base))
+            last = p
+        }
+        if answer != p { img.px.put_u32_le(i * 4, answer) }
+    }
+}
+
+fn curve_value(c: web.picture.Curve, v: f64) -> f64 {
+    match c {
+        .Identity => v
+        .Table(table) => {
+            let n = table.len() - 1
+            let k = std.num.min((v * n.to_f64()).to_u64(), n)
+            if k == n { table[n] } else { table[k] + (v * n.to_f64() - k.to_f64()) * (table[k + 1] - table[k]) }
+        }
+        .Discrete(table) => table[std.num.min((v * table.len().to_f64()).to_u64(), table.len() - 1)]
+        .Linear { slope, intercept } => slope * v + intercept
+        .Gamma { amplitude, exponent, offset } => if v == 0.0 && exponent < 0.0 { 1.0 } else { amplitude * std.f64.pow(v, exponent) + offset }
+    }
+}
+
+fn curve_table(c: web.picture.Curve) -> Vec<f32> { [std.f64.clamp(curve_value(c, i.to_f64() / CURVE_LAST), 0.0, 1.0).to_f32() for i in 0..CURVE_LAST.to_u64() + 1] }
+
+fn transfer_image(mut img: canvas.Image, curves: [web.picture.Curve], linear: bool, t: Tone) {
+    let shares: [f32] = if linear { t.lights } else { t.shares }
+    let codes: [u8] = if linear { t.codes } else { t.plain }
+    let tables = [curve_table(c) for c in curves]
+    let blue: [f32] = tables[0]
+    let green: [f32] = tables[1]
+    let red: [f32] = tables[2]
+    let alpha: [f32] = tables[3]
+    let last: u32 = 0
+    let answer = store_whole(codes, linear, std.simd.f32x4.from_array([blue[0], green[0], red[0], alpha[0]]))
+    for i in 0..img.w * img.h {
+        let p = std.bytes.load_u32_le(img.px, i * 4)
+        if p != last {
+            let at = std.simd.i32x4.to_array(std.simd.f32x4.to_i32(std.simd.f32x4.add(std.simd.f32x4.mul(std.simd.f32x4.clamp(whole_color(shares, p), 0.0, 1.0), std.simd.f32x4.splat(4080.0)), std.simd.f32x4.splat(0.5))))
+            answer = store_whole(codes, linear, std.simd.f32x4.from_array([
+                blue[at[0].to_u64()], green[at[1].to_u64()], red[at[2].to_u64()], alpha[at[3].to_u64()]
+            ]))
+            last = p
+        }
+        if answer != p { img.px.put_u32_le(i * 4, answer) }
+    }
+}
+
+fn flood_image(mut img: canvas.Image, color: u32) { for i in 0..img.w * img.h { img.px.put_u32_le(i * 4, color) } }
+
+fn tinted_image(img: canvas.Image, color: web.style.Rgba, linear: bool, t: Tone) -> canvas.Image {
+    let shades = [t.flat(web.style.Rgba { a: color.a * i.to_f64() / 255.0, ..color }, linear) for i in 0..256u64]
+    let out = canvas.Image.blank(img.w, img.h)
+    for i in 0..img.w * img.h {
+        let a = img.px[i * 4 + 3]
+        if a != 0 { out.px.put_u32_le(i * 4, shades[a.to_u64()]) }
+    }
+    out
+}
+
+fn shift_table(shares: [f32], index: u64) -> Vec<f64> { [(if index == 3 { i.to_f64() / 255.0 } else { shares[i].to_f64() }) - 0.5 for i in 0..256u64] }
+
+fn displaced_image(img: canvas.Image, map: canvas.Image, work: (f64, f64, u64, u64), m: canvas.Affine, area: canvas.Region, linear: bool, t: Tone) -> canvas.Image {
+    let shares: [f32] = if linear { t.lights } else { t.shares }
+    let (x, y, across, down) = work
+    let first = shift_table(shares, across)
+    let second = shift_table(shares, down)
+    let out = canvas.Image.blank(img.w, img.h)
+    let stride = img.w * 4
+    for row in area.y0..area.y1 {
+        for column in area.x0..area.x1 {
+            let at = row * stride + column * 4
+            let own_x = first[map.px[at + across].to_u64()]
+            let own_y = second[map.px[at + down].to_u64()]
+            let a = map.px[at + 3]
+            if a != 255 && a != 0 {
+                let k = 255.0 / a.to_f64()
+                if across != 3 { own_x = std.f64.min((own_x + 0.5) * k, 1.0) - 0.5 }
+                if down != 3 { own_y = std.f64.min((own_y + 0.5) * k, 1.0) - 0.5 }
+            }
+            let dx = own_x * x
+            let dy = own_y * y
+            let p = warp_pixel(img, column.to_f64() + 0.5 + m.a * dx + m.c * dy, row.to_f64() + 0.5 + m.b * dx + m.d * dy)
+            if p != 0 { out.px.put_u32_le(at, p) }
+        }
+    }
+    out
+}

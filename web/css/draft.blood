@@ -79,6 +79,7 @@ pub fn Draft.child(parent: Draft) -> Draft {
     d.style.svg_stroke_first = from.svg_stroke_first
     d.style.svg_anchor = from.svg_anchor
     d.style.svg_cut_even_odd = from.svg_cut_even_odd
+    d.style.filters_in_srgb = from.filters_in_srgb
     d.style.wrapping = from.wrapping
     d.style.balanced = from.balanced
     d.style.tab = from.tab
@@ -96,7 +97,7 @@ pub fn inherits(name: str) -> bool {
         "visibility" | "color" | "font-family" | "font-size" | "font-weight" | "font-style" | "line-height" => true
         "letter-spacing" | "text-align" | "white-space" | "text-transform" | "text-shadow" | "list-style" => true
         "list-style-type" | "fill" | "stroke" | "stroke-width" | "stroke-dasharray" | "stroke-dashoffset" | "fill-rule" | "stroke-linecap" => true
-        "stroke-linejoin" | "stroke-miterlimit" | "fill-opacity" | "stroke-opacity" | "paint-order" | "text-anchor" | "clip-rule" => true
+        "stroke-linejoin" | "stroke-miterlimit" | "fill-opacity" | "stroke-opacity" | "paint-order" | "text-anchor" | "clip-rule" | "color-interpolation-filters" => true
         "overflow-wrap" | "word-wrap" | "word-break" | "tab-size" | "font-variant-numeric" | "font-variant-ligatures" | "font-feature-settings" | "-webkit-text-stroke-width" | "-webkit-text-stroke-color" => true
         "text-wrap" | "text-wrap-style" | "text-wrap-mode" => true
         _ => false

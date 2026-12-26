@@ -1,0 +1,99 @@
+namespace web.paint
+
+fn put_numbers(mut out: Vec<u8>, all: [f64]) {
+    for v in all { out.push_u64_le(v.to_bits()) }
+}
+
+fn put_curve(mut out: Vec<u8>, c: web.picture.Curve) {
+    match c {
+        .Identity => out.push(0)
+        .Table(v) | .Discrete(v) => {
+            out.push(if c is .Table(_) { 1 } else { 2 })
+            out.push_u64_le(v.len())
+            put_numbers(mut out, v)
+        }
+        .Linear { slope, intercept } => {
+            out.push(3)
+            put_numbers(mut out, [slope, intercept])
+        }
+        .Gamma { amplitude, exponent, offset } => {
+            out.push(4)
+            put_numbers(mut out, [amplitude, exponent, offset])
+        }
+    }
+}
+
+fn put_color(mut out: Vec<u8>, c: web.style.Rgba) { put_numbers(mut out, [c.r, c.g, c.b, c.a]) }
+
+fn put_work(mut out: Vec<u8>, work: web.picture.Work) {
+    match work {
+        .Pass => out.push(0)
+        .Merge => out.push(1)
+        .Blur { x, y } => {
+            out.push(2)
+            put_numbers(mut out, [x, y])
+        }
+        .Matrix(v) => {
+            out.push(3)
+            put_numbers(mut out, v)
+        }
+        .Offset { x, y } => {
+            out.push(4)
+            put_numbers(mut out, [x, y])
+        }
+        .Blend(mode) => {
+            out.push(5)
+            for b in std.bytes.of_str("$mode ") { out.push(b) }
+        }
+        .Composite(op) => {
+            out.push(6)
+            for b in std.bytes.of_str("$op ") { out.push(b) }
+        }
+        .Arithmetic(k) => {
+            out.push(7)
+            put_numbers(mut out, k)
+        }
+        .Flood(color) => {
+            out.push(8)
+            put_color(mut out, color)
+        }
+        .Shadow { dx, dy, x, y, color } => {
+            out.push(9)
+            put_numbers(mut out, [dx, dy, x, y])
+            put_color(mut out, color)
+        }
+        .Noise(n) => {
+            out.push(10)
+            put_numbers(mut out, [n.x, n.y, n.octaves.to_f64(), n.seed, if n.fractal { 1.0 } else { 0.0 }, if n.stitch { 1.0 } else { 0.0 }])
+        }
+        .Displace { x, y, across, down } => {
+            out.push(11)
+            put_numbers(mut out, [x, y, across.to_f64(), down.to_f64()])
+        }
+        .Transfer(curves) => {
+            out.push(12)
+            for c in curves { put_curve(mut out, c) }
+        }
+        .Grow { x, y, erodes } => {
+            out.push(if erodes { 13 } else { 14 })
+            put_numbers(mut out, [x, y])
+        }
+    }
+}
+
+fn Lab.key(lab: Lab, graph: web.picture.Graph, target: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let m = lab.m
+    put_numbers(mut out, [m.a, m.b, m.c, m.d, m.e, m.f, lab.corner.x, lab.corner.y, lab.room.x1.to_f64(), lab.room.y1.to_f64()])
+    let used = web.filter.wanted_for([step.feeds.clone() for step in graph.steps], target)
+    for i in 0..target + 1 {
+        if !used[i] { continue }
+        let step = graph.steps[i]
+        out.push_u64_le(i)
+        put_work(mut out, step.work)
+        put_numbers(mut out, [step.area.x, step.area.y, step.area.w, step.area.h])
+        out.push(if step.linear { 1 } else { 0 })
+        for feed in step.feeds { out.push_u64_le(if feed is .Wire(from) { from } else { std.u64.MAX }) }
+    }
+    out
+}

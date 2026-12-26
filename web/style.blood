@@ -174,8 +174,7 @@ pub enum Transform {
     Space(canvas.Space)
 }
 
-@derive(Copy)
-pub enum Filter { Blur(f64), Brightness(f64), Contrast(f64), Saturate(f64), Grayscale(f64), HueRotate(f64), Sepia(f64), Invert(f64), Opacity(f64), Shadow(Shadow) }
+pub enum Filter { Blur(f64), Brightness(f64), Contrast(f64), Saturate(f64), Grayscale(f64), HueRotate(f64), Sepia(f64), Invert(f64), Opacity(f64), Shadow(Shadow), Link(str) }
 
 pub struct Style {
     display: Display = .Inline
@@ -299,4 +298,7 @@ pub struct Style {
     svg_shape: Vec<(str, Length)> = []
     stop_color: Rgba = Rgba { a: 1.0 }
     stop_alpha: f64 = 1.0
+    flood_color: Rgba = Rgba { a: 1.0 }
+    flood_alpha: f64 = 1.0
+    filters_in_srgb: bool = false
 }

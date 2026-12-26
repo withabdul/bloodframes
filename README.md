@@ -66,7 +66,7 @@ More films are in [`skills/bloodframes/examples`](skills/bloodframes/examples) a
 | Layout | Block, inline, flex, grid, absolute positions, container units |
 | CSS | Variables, nesting, `@keyframes`, `@media`, filters, blend modes, masks, clip paths, 3D transforms |
 | Text | Four bundled font families, web fonts, colour emoji, Arabic, Hebrew, Devanagari, Thai |
-| SVG | Shapes, gradients, masks, text. No SVG filters or patterns |
+| SVG | Shapes, gradients, masks, text, filters such as `feTurbulence` and `feDisplacementMap`. No patterns |
 | Scripts | GSAP, anime.js, Lottie, three.js, D3 |
 | Canvas | 2D, WebGL 1 and WebGL 2. No WebGPU |
 | Media | Pictures, video with transparency, sound with volume and fades, speed ramps |

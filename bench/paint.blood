@@ -89,7 +89,7 @@ fn effects() -> web.picture.Picture {
     marks.push(.Fill { path: rounded(0.0, 0.0, 1920.0, 1080.0, 0.0), even_odd: false, paint: .Color(color(0xe9e4d8, 1.0)) })
     for i in 0..6u64 {
         let x = 40.0 + i.to_f64() * 312.0
-        marks.push(.Open(web.picture.Layer { filter: [filters[i]], clip: if i == 0 { [] } else { rounded(x, 40.0, 280.0, 190.0, 30.0) } }))
+        marks.push(.Open(web.picture.Layer { filter: [filters[i].clone()], clip: if i == 0 { [] } else { rounded(x, 40.0, 280.0, 190.0, 30.0) } }))
         marks.push(.Image { source: i % 3, from: web.picture.Rect { x: 0.0, y: 0.0, w: 1200.0, h: 800.0 }, to: web.picture.Rect { x, y: 40.0, w: 280.0, h: 190.0 } })
         marks.push(.Close)
         marks.push(.Image { source: 1, from: web.picture.Rect { x: 100.0, y: 100.0, w: 300.0, h: 200.0 }, to: web.picture.Rect { x, y: 270.0, w: 280.0, h: 190.0 } })

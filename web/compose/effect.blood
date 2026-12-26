@@ -131,6 +131,7 @@ fn open_layers(s: Scene, mut w: Work, at: u64, place: canvas.Space, placed: bool
     }
     let moves: Option<canvas.Affine> = if !placed { .Some(canvas.Affine {}) } else { place.plane().affine() }
     let isolate = w.blends || (w.glass && has_shape)
+    let chain = chain_of(s, mut w, style.filter, Field { own: r, corner: canvas.pt(r.x, r.y), wide: r.w, high: r.h })
     let layered = placed || style.opacity < 1.0 || !style.filter.is_empty() || style.blend != .Normal || w.blends || has_shape || !style.backdrop.is_empty()
     if !layered { return 0 }
     let backdrop: Vec<web.picture.Effect> = []
@@ -141,13 +142,13 @@ fn open_layers(s: Scene, mut w: Work, at: u64, place: canvas.Space, placed: bool
     }
     if moves is .Some(transform) {
         for effect in effects { backdrop.push(effect.clone()) }
-        w.open(web.picture.Layer { transform, opacity: style.opacity, clip, even_odd, filter: style.filter.clone(), blend: style.blend, isolate, effects: move backdrop })
+        w.open(web.picture.Layer { transform, opacity: style.opacity, clip, even_odd, filter: move chain.filters, graphs: move chain.graphs, blend: style.blend, isolate, effects: move backdrop })
         return 1
     }
     backdrop.push(.Warp(place.plane()))
     w.open(web.picture.Layer { opacity: style.opacity, blend: style.blend, isolate, effects: move backdrop })
     if !has_shape && style.filter.is_empty() { return 1 }
-    w.open(web.picture.Layer { clip, even_odd, filter: style.filter.clone(), effects: move effects })
+    w.open(web.picture.Layer { clip, even_odd, filter: move chain.filters, graphs: move chain.graphs, effects: move effects })
     2
 }
 

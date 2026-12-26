@@ -134,6 +134,7 @@ fn Draft.set_more(mut d: Draft, name: str, value: str, units: Units) -> Option<b
         }
         "backdrop-filter" => {
             let .Some(found) = filters(value, units, d.style.color) else { return .Some(false) }
+            if has_link(found) { return .Some(false) }
             d.style.backdrop = move found
         }
         "perspective" => {

@@ -1,0 +1,77 @@
+namespace web.paint
+
+const STORE_BYTES: u64 = 268435456
+const STORE_SLOTS: u64 = 64
+const NAP: u64 = 1000000
+
+struct Kept { key: Vec<u8>, img: Option<canvas.Image>, used: u64 }
+
+pub struct Store { kept: Vec<Kept>, clock: u64, bytes: u64 }
+
+enum Found { Ready(canvas.Image), Busy, Absent }
+
+pub fn new_store() -> std.sync.Mutex<Store> { std.sync.Mutex.new(Store { kept: [], clock: 0, bytes: 0 }) }
+
+pub fn close_store(move store: std.sync.Mutex<Store>) { let _ = store.into_inner() }
+
+fn Store.find(shelf: Store, key: [u8]) -> Option<u64> {
+    for i in 0..shelf.kept.len() { if shelf.kept[i].key.view_of() == key { return .Some(i) } }
+    .None
+}
+
+fn copied(img: canvas.Image) -> canvas.Image { canvas.Image { w: img.w, h: img.h, px: img.px.clone(), top: img.top, solid: img.solid } }
+
+fn Store.ask(mut shelf: Store, key: [u8]) -> Found {
+    shelf.clock += 1
+    let .Some(i) = shelf.find(key) else {
+        shelf.kept.push(Kept { key: key.to_vec(), img: .None, used: shelf.clock })
+        return .Absent
+    }
+    shelf.kept[i].used = shelf.clock
+    if shelf.kept[i].img is .Some(img) { .Ready(copied(img)) } else { .Busy }
+}
+
+fn Store.drop_oldest(mut shelf: Store) -> bool {
+    let oldest: Option<u64> = .None
+    for i in 0..shelf.kept.len() {
+        if shelf.kept[i].img.is_none() { continue }
+        if oldest is .Some(best) && shelf.kept[best].used <= shelf.kept[i].used { continue }
+        oldest = .Some(i)
+    }
+    let .Some(i) = oldest else { return false }
+    shelf.bytes -= if shelf.kept[i].img is .Some(img) { img.px.len() } else { 0 }
+    let _ = try shelf.kept.swap_remove(i)
+    true
+}
+
+fn Store.keep(mut shelf: Store, key: [u8], move img: canvas.Image) {
+    let .Some(i) = shelf.find(key) else { return }
+    let size = img.px.len()
+    if size > STORE_BYTES / 4 {
+        let _ = try shelf.kept.swap_remove(i)
+        return
+    }
+    while shelf.bytes + size > STORE_BYTES || shelf.kept.len() > STORE_SLOTS { if !shelf.drop_oldest() { break } }
+    let .Some(at) = shelf.find(key) else { return }
+    shelf.bytes += size
+    shelf.kept[at].img = .Some(move img)
+}
+
+fn recall(store: std.sync.Mutex<Store>, key: [u8]) -> Option<canvas.Image> {
+    loop {
+        match (store.with { mut shelf => shelf.ask(key) }) {
+            .Ready(img) => return .Some(img)
+            .Absent => return .None
+            .Busy => {
+                let bell = std.sync.WaitFlag.new()
+                let _ = bell.wait_timeout(NAP)
+                bell.close()
+            }
+        }
+    }
+}
+
+fn keep(store: std.sync.Mutex<Store>, key: [u8], img: canvas.Image) {
+    let copy = copied(img)
+    store.with { mut shelf => shelf.keep(key, move copy) }
+}

@@ -33,12 +33,48 @@ pub enum Effect {
     Warp(canvas.Plane)
 }
 
+@derive(Copy, Eq, Show)
+pub enum Operator { Over, In, Out, Atop, Xor, Lighter }
+
+pub enum Curve {
+    Identity
+    Table(Vec<f64>)
+    Discrete(Vec<f64>)
+    Linear { slope: f64, intercept: f64 }
+    Gamma { amplitude: f64, exponent: f64, offset: f64 }
+}
+
+@derive(Copy)
+pub struct Turbulence { x: f64, y: f64, octaves: u64, seed: f64, fractal: bool, stitch: bool }
+
+pub enum Work {
+    Pass
+    Blur { x: f64, y: f64 }
+    Matrix(Vec<f64>)
+    Offset { x: f64, y: f64 }
+    Merge
+    Blend(web.style.Blend)
+    Composite(Operator)
+    Arithmetic([f64; 4])
+    Flood(web.style.Rgba)
+    Shadow { dx: f64, dy: f64, x: f64, y: f64, color: web.style.Rgba }
+    Noise(Turbulence)
+    Displace { x: f64, y: f64, across: u64, down: u64 }
+    Transfer(Vec<Curve>)
+    Grow { x: f64, y: f64, erodes: bool }
+}
+
+pub struct Primitive { work: Work, feeds: Vec<web.filter.Feed>, area: Rect, linear: bool }
+
+pub struct Graph { room: Rect, corner: canvas.Pt, steps: Vec<Primitive> }
+
 pub struct Layer {
     transform: canvas.Affine = canvas.Affine {}
     opacity: f64 = 1.0
     clip: Vec<Step> = []
     even_odd: bool = false
     filter: Vec<web.style.Filter> = []
+    graphs: Vec<Graph> = []
     blend: web.style.Blend = .Normal
     isolate: bool = false
     effects: Vec<Effect> = []

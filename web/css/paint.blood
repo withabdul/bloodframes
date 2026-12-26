@@ -340,6 +340,11 @@ fn transforms(text: str, units: Units) -> Option<Vec<web.style.Transform>> {
     .Some(out)
 }
 
+fn has_link(all: [web.style.Filter]) -> bool {
+    for f in all { if f is .Link(_) { return true } }
+    false
+}
+
 fn filters(text: str, units: Units, current: web.style.Rgba) -> Option<Vec<web.style.Filter>> {
     let .Some(list) = calls(text) else { return .None }
     let out: Vec<web.style.Filter> = []
@@ -358,6 +363,12 @@ fn filters(text: str, units: Units, current: web.style.Rgba) -> Option<Vec<web.s
             let .Some(found) = shadows(call.args, units, current) else { return .None }
             if found.len() != 1 || found[0].inset || found[0].spread != 0.0 { return .None }
             out.push(.Shadow(found[0]))
+            continue
+        }
+        if call.name == "url" {
+            let address = unquote(call.args.trim())
+            if !address.starts_with("#") || address.len() < 2 { return .None }
+            out.push(.Link(address[1..address.len()].clone()))
             continue
         }
         let .Some(v) = fraction(if call.args.is_empty() { "1" } else { call.args.clone() }) else { return .None }

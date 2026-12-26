@@ -1,0 +1,90 @@
+namespace web.paint
+
+const TONE_LAST: f32 = 4095.0
+const TONE_SIZE: u64 = 4096
+
+struct Tone { lights: Vec<f32>, shares: Vec<f32>, codes: Vec<u8>, plain: Vec<u8>, to_light: Vec<u8>, to_code: Vec<u8> }
+
+fn Tone.new() -> Tone {
+    let t = Tone { lights: [], shares: [], codes: [], plain: [], to_light: Vec.filled<u8>(65536, 0), to_code: Vec.filled<u8>(65536, 0) }
+    let light_of_code: Vec<f32> = []
+    let code_of_light: Vec<f32> = []
+    for i in 0..256u64 {
+        t.shares.push((i.to_f64() / 255.0).to_f32())
+        t.lights.push(web.css.linear_light(i.to_f64() / 255.0).to_f32())
+    }
+    for i in 0..TONE_SIZE {
+        let v = i.to_f64() / TONE_LAST.to_f64()
+        t.plain.push((v * 255.0 + 0.5).to_u8())
+        t.codes.push((web.css.screen_light(v * v) * 255.0 + 0.5).to_u8())
+        light_of_code.push(web.css.linear_light(v).to_f32())
+        code_of_light.push(web.css.screen_light(v * v).to_f32())
+    }
+    for i in 256..65536u64 {
+        let a = t.shares[i >> 8]
+        let code = i & 255
+        t.to_light[i] = t.codes[tone_index(std.f32.sqrt(light_of_code[tone_index(t.shares[code] / a)] * a))]
+        t.to_code[i] = (code_of_light[tone_index(std.f32.sqrt(t.lights[code] / a))] * a * 255.0 + 0.5).to_u8()
+    }
+    t
+}
+
+@inline(always)
+@overflow(wrap)
+fn load_color(table: [f32], p: u32) -> simd<f32, 4> {
+    std.simd.f32x4.from_array([table[(p & 255).to_u64()], table[((p >> 8) & 255).to_u64()], table[((p >> 16) & 255).to_u64()], (p >> 24).to_f32() * 0.003921569])
+}
+
+@inline(always)
+@overflow(wrap)
+fn packed(table: [u8], linear: bool, held: simd<f32, 4>, a: f32) -> u32 {
+    let scaled = if linear { std.simd.f32x4.sqrt(held) } else { held }
+    let at = std.simd.i32x4.to_array(std.simd.f32x4.to_i32(std.simd.f32x4.add(std.simd.f32x4.mul(scaled, std.simd.f32x4.splat(TONE_LAST)), std.simd.f32x4.splat(0.5))))
+    let b = table[(at[0] & 4095).to_u64()].to_u32()
+    let g = table[(at[1] & 4095).to_u64()].to_u32()
+    let r = table[(at[2] & 4095).to_u64()].to_u32()
+    ((a * 255.0 + 0.5).to_u32() << 24) | (r << 16) | (g << 8) | b
+}
+
+@inline(always)
+fn store_color(table: [u8], linear: bool, given: simd<f32, 4>) -> u32 {
+    let zero = std.simd.f32x4.splat(0.0)
+    let a = std.f32.min(std.f32.max(std.simd.f32x4.lane(given, 3), 0.0), 1.0)
+    packed(table, linear, std.simd.f32x4.min(std.simd.f32x4.max(given, zero), std.simd.f32x4.splat(a)), a)
+}
+
+@inline(always)
+fn store_whole(table: [u8], linear: bool, given: simd<f32, 4>) -> u32 {
+    let held = std.simd.f32x4.min(std.simd.f32x4.max(given, std.simd.f32x4.splat(0.0)), std.simd.f32x4.splat(1.0))
+    let a = std.simd.f32x4.lane(held, 3)
+    packed(table, linear, std.simd.f32x4.mul(held, std.simd.f32x4.splat(a)), a)
+}
+
+fn tone_index(v: f32) -> u64 { (std.f32.clamp(v, 0.0, 1.0) * TONE_LAST + 0.5).to_u64() }
+
+@inline(always)
+@overflow(wrap)
+fn moved(table: [u8], p: u32) -> u32 {
+    let row = ((p >> 24) << 8).to_u64()
+    let b = table[row + (p & 255).to_u64()].to_u32()
+    let g = table[row + ((p >> 8) & 255).to_u64()].to_u32()
+    let r = table[row + ((p >> 16) & 255).to_u64()].to_u32()
+    (p & 0xff000000) | (r << 16) | (g << 8) | b
+}
+
+fn Tone.flat(t: Tone, c: web.style.Rgba, linear: bool) -> u32 { if linear { moved(t.to_light, pack(c)) } else { pack(c) } }
+
+struct Sheet { img: canvas.Image, linear: bool }
+
+fn Sheet.settle(mut sheet: Sheet, t: Tone, linear: bool) {
+    if sheet.linear == linear { return }
+    sheet.linear = linear
+    let table: [u8] = if linear { t.to_light } else { t.to_code }
+    for i in 0..(sheet.img.w * sheet.img.h) {
+        let p = std.bytes.load_u32_le(sheet.img.px, i * 4)
+        if p == 0 || p >= 0xff000000 { continue }
+        sheet.img.px.put_u32_le(i * 4, moved(table, p))
+    }
+}
+
+fn Sheet.twin(sheet: Sheet) -> Sheet { Sheet { img: copied(sheet.img), linear: sheet.linear } }
