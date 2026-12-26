@@ -1,5 +1,6 @@
 (() => {
   const bf = globalThis.__bf;
+  const { Error, Event, Math, Number, Object, Promise, Set, String, TypeError, parseInt } = globalThis;
   const dom = bf.dom;
   bf.loadedImages = new Set();
   const { safe, ask, throwing, HTMLElement, DocumentFragment, CLASSES } = dom;

@@ -1,0 +1,110 @@
+namespace web.film
+
+fn write_film(dir: std.r#test.TempDir, body: str, code: str) -> str needs { std.sys.Fs, script.ScriptHost } {
+    script.ScriptHost.prefer_gl(std.bytes.of_str(std.path.resolve("gl/vendor/win-x64") ?? "").view_of(), 0)
+    let path = dir.join("film.html") ?? "film.html"
+    let html = "<html><body style=\"margin:0\"><div id=\"r\" data-composition-id=\"r\" data-no-timeline data-width=\"64\" data-height=\"64\" data-duration=\"2\" style=\"width:64px;height:64px;background:#000\">$body</div>\n<script>const paint = (v) => { document.getElementById('r').style.background = 'rgb(' + [v, v, v].join() + ')'; };\n$code</script></body></html>"
+    let _ = try std.sys.write_text(path, html)
+    path
+}
+
+fn off(a: u8, b: u64) -> bool { std.num.max(a.to_u64(), b) - std.num.min(a.to_u64(), b) > 4 }
+
+const COUNTERS: [(str, u64, u64); 6] = [
+    ("let n = 0; setInterval(() => paint(++n * 12), 100);", 120, 228)
+    ("let n = 0; const f = () => { paint(++n * 12); requestAnimationFrame(f); }; requestAnimationFrame(f);", 132, 240)
+    ("let n = 0; addEventListener('hf-seek', () => paint(++n * 12));", 132, 240)
+    ("let last = 0, x = 0; const f = (now) => { x += Math.min(50, now - last); last = now; paint(x / 5); requestAnimationFrame(f); }; requestAnimationFrame(f);", 100, 190)
+    ("setTimeout(() => paint(200), 1000);", 200, 200)
+    ("addEventListener('hf-seek', (e) => paint(e.detail.time * 100));", 100, 190)
+]
+
+test "render and snapshot show the same picture when a film counts frames or timers" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let wrong: Vec<str> = []
+        for i in 0..COUNTERS.len() {
+            let (code, middle, last) = COUNTERS[i]
+            let dir = std.r#test.TempDir.with_prefix("bfcount")?
+            defer dir.close_quiet()
+            let path = write_film(dir, "", code)
+            let film = Film.open(path, Options { fps: 10 })?
+            assert web.advice.as_text(film.findings) == "0 errors, 0 warnings"
+            for each in [(1.9f64, last), (1.0, middle), (1.9, last), (1.0, middle)] {
+                let img = film.draw_at(each.0)?
+                if off(img.px[0], each.1) { wrong.push("snapshot $i at ${each.0}: ${img.px[0]} is not ${each.1}") }
+            }
+            assert film.render(dir.join("film.mp4")?)?.is_empty()
+            for each in [(10u64, middle), (19, last)] {
+                make(["-i", dir.join("film.mp4")?, "-vf", "select=eq(n\\,${each.0})", "-frames:v", "1", dir.join("shot.png")?])?
+                let seen = level(media.images.decode(dir.join("shot.png")?)?, 32, 32).0
+                if off(seen, each.1) { wrong.push("render $i at frame ${each.0}: $seen is not ${each.1}") }
+            }
+        }
+        assert wrong == []
+    }
+}
+
+test "films that depend only on time are not stepped" {
+    provide { std.sys.Host, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfpure")?
+        defer dir.close_quiet()
+        for each in [(COUNTERS[1].0, true), (COUNTERS[5].0, false), ("const f = (now) => { paint(now / 10); requestAnimationFrame(f); }; requestAnimationFrame(f);", false)] {
+            let film = Film.open(write_film(dir, "", each.0), Options {})?
+            assert film.pace.steps == each.1
+            film.close()
+        }
+        for name in ["mercusuar", "angin", "candi"] {
+            let film = Film.open("samples/$name/film.html", Options {})?
+            assert !film.pace.steps && film.findings.is_empty()
+            film.close()
+        }
+    }
+}
+
+test "a WebGL picture that a later frame changes is right again at an early time" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfglstate")?
+        defer dir.close_quiet()
+        let code = "const gl = document.getElementById('c').getContext('webgl2'); const fill = (r, b) => { gl.clearColor(r, 0, b, 1); gl.clear(gl.COLOR_BUFFER_BIT); };\nfill(1, 0); addEventListener('hf-seek', (e) => { if (e.detail.time >= 1) fill(0, 1); });"
+        let film = Film.open(write_film(dir, "<canvas id=\"c\" width=\"64\" height=\"64\"></canvas>", code), Options { fps: 10 })?
+        assert film.pace.steps
+        for t in [0.0f64, 1.5, 0.5] {
+            let seen = level(film.draw_at(t)?, 32, 32)
+            assert if t < 1.0 { seen.0 > 250 && seen.2 < 5 } else { seen.0 < 5 && seen.2 > 250 }
+        }
+        assert film.render(dir.join("film.mp4")?)?.is_empty()
+        make(["-i", dir.join("film.mp4")?, "-frames:v", "1", dir.join("shot.png")?])?
+        assert level(media.images.decode(dir.join("shot.png")?)?, 32, 32).0 > 240
+    }
+}
+
+test "a state that the check cannot find gives a finding after the render" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfkept")?
+        defer dir.close_quiet()
+        let code = "let on = false; addEventListener('hf-seek', (e) => { if (Math.abs(e.detail.time - 0.4) < 0.01) on = true; paint(on ? 200 : 0); });"
+        let film = Film.open(write_film(dir, "", code), Options {})?
+        assert !film.pace.steps
+        let late = film.render(dir.join("film.mp4")?)?
+        assert late.len() == 1 && late[0].code == "kept-state"
+    }
+}
+
+test "a video that grows keeps enough pixels" {
+    provide { std.sys.Host, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfgrow")?
+        defer dir.close_quiet()
+        make(["-f", "lavfi", "-i", "color=c=blue:s=320x320:r=10:d=2", "-c:v", "libx264", "-pix_fmt", "yuv420p", dir.join("blue.mp4")?])?
+        let video = "<video id=\"v\" src=\"blue.mp4\" muted data-start=\"0\" style=\"width:32px;height:32px\"></video>"
+        let grows = "addEventListener('hf-seek', (e) => { document.getElementById('v').style.transform = 'scale(' + (1 + e.detail.time * 5) + ')'; });"
+        for each in [("", 48u64), (grows, 320)] {
+            let film = Film.open(write_film(dir, video, each.0), Options { fps: 10 })?
+            assert film.clips[0].width == each.1
+            film.close()
+        }
+        std.sys.write_text(dir.join("css.html")?, "<html><head><style>@keyframes grow { from { transform: scale(1) } to { transform: scale(10) } } #v { width: 32px; height: 32px; animation: grow 2s linear both }</style></head><body><div data-composition-id=\"r\" data-width=\"64\" data-height=\"64\" data-duration=\"2\">$video</div></body></html>".replace(" style=\"width:32px;height:32px\"", ""))?
+        let film = Film.open(dir.join("css.html")?, Options { fps: 10 })?
+        assert film.clips[0].width == 320
+        film.close()
+    }
+}

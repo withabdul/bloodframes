@@ -1,5 +1,6 @@
 (() => {
   const bf = globalThis.__bf;
+  const { Array, Math, Number, Object, Reflect, TypeError, Uint8Array } = globalThis;
   const OriginalDate = Date;
   let seed = 0;
   const next = () => {
@@ -9,6 +10,11 @@
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
   const reseed = (ms) => { seed = (Math.imul(Math.floor(ms) | 0, -1640531527) + 0x9e3779b9) | 0; };
+  let seededAt = -1;
+  const reseedTimer = (due) => {
+    if (due !== seededAt) seed = (Math.imul(Math.floor(due * 1000) | 0, 0x5bd1e995) + 0x2545f491) | 0;
+    seededAt = due;
+  };
   reseed(0);
   Math.random = () => next();
   function VirtualDate(...args) {
@@ -84,14 +90,15 @@
   };
   bf.flushFrames = flushFrames;
   bf.pendingFrames = () => frames.length > 0;
-  bf.dropFinishedTimers = () => { timers = timers.map((t) => ({ ...t, due: Math.max(t.every, 0) })); };
+  bf.startTimers = () => { timers = timers.map((t) => ({ ...t, due: t.every || t.due })); };
   bf.moveClock = (ms) => {
-    reseed(ms);
     for (let timer = earliest(); timer && timer.due <= ms + 0.000001; timer = earliest()) {
       bf.setNow(timer.due);
+      reseedTimer(timer.due);
       fire(timer);
     }
     bf.setNow(ms);
+    reseed(ms);
     flushFrames(ms);
   };
   bf.saveClock = () => ({ timers: timers.map((t) => ({ ...t })), frames: frames.slice() });
@@ -99,5 +106,6 @@
     timers = saved.timers.map((t) => ({ ...t }));
     frames = saved.frames.slice();
     bf.setNow(0);
+    seededAt = -1;
   };
 })();

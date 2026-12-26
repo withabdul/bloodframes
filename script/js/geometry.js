@@ -1,5 +1,6 @@
 (() => {
   const bf = globalThis.__bf;
+  const { Math, Object, parseFloat } = globalThis;
   const dom = bf.dom;
 
   class DOMRect {

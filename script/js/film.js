@@ -1,5 +1,6 @@
 (() => {
   const bf = globalThis.__bf;
+  const { Array, CustomEvent, Event, Math, Number, Object, Set, String, document } = globalThis;
   let compositions = [];
   let baseline = null;
   let filmTime = -1;
@@ -46,8 +47,9 @@
     const known = registry();
     return [...document.querySelectorAll("[data-composition-id]")].filter((node) => !node.hasAttribute("data-no-timeline") && !isTimeline(known[node.getAttribute("data-composition-id")]));
   };
+  const mayRegister = () => Object.keys(registry()).length > 0 || document.getElementsByTagName("script").some((s) => s.hasAttribute("src") || /timeline|gsap/.test(s.textContent));
   bf.settled = () => {
-    if (missing().length === 0) return "ready";
+    if (missing().length === 0 || !mayRegister()) return "ready";
     if (bf.pendingFrames()) {
       bf.flushFrames(0);
       return "more";
@@ -114,7 +116,7 @@
       bf.report("warning", "unregistered-animation", `${lost.length} GSAP animation(s) are not in a timeline on \`window.__timelines\`, so seeking does not control them`, "");
     }
     bf.setNow(0);
-    bf.dropFinishedTimers();
+    bf.startTimers();
     baseline = { nodes: bf.saveDocument(), clock: bf.saveClock() };
     filmTime = -1;
     return bf.flush();
@@ -152,4 +154,5 @@
     if (t > filmTime) show(t);
     return bf.flush();
   };
+  bf.fingerprint = () => bf.printOf(document);
 })();

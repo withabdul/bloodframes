@@ -27,12 +27,24 @@ A namespace has the same name as its folder. Large folders under `web/` have the
 1. `command` reads the arguments and calls `web.film.Film.open`.
 2. `web.markup` makes a document tree. `media.assets` finds each file or download.
 3. If the page has scripts, `script.Scripted.open` runs them until the page is ready. If not, `web.cascade` calculates the styles directly.
-4. `Film.sample` tests some frames and collects findings. If there is an error, the render stops here.
+4. `Film.sample` tests some frames and collects findings. It also finds out if the scripts keep a state. If there is an error, the render stops here.
 5. For each frame, the film gets its styles at time `t`. With scripts, the script clock moves to `t` first, and the result is a `Shot`: page, styles, images and WebGL frames.
 6. `web.layout` gives boxes. `web.compose` changes them to a `Picture`, a list of paint marks. `web.paint` paints the marks on an image.
 7. The image becomes NV12 and goes to ffmpeg through a pipe. ffmpeg mixes the sound tracks in the same run.
 
-A frame depends only on its time, so frames can be painted in any order.
+Frames can be painted in any order, because each one has its own `Shot`.
+
+## Films that keep a state
+
+The correct picture for frame `n` is the picture after a new start of the page and frames 0 to `n` in order. Render, snapshot and lint use this rule.
+
+- `Film.sample` visits some frames in time order, then goes back to three of them. A print of the document and the canvases shows if the picture is the same again.
+- If it is the same, the film depends only on time. A snapshot jumps to its frame, which is fast.
+- If it is not the same, the film counts frames, uses an old value, or keeps a WebGL picture. Then `Film.go_to` steps through each frame up to the wanted one. Lint does the same.
+- A runtime that `Film.sample` used does not make pictures. `Scripted.restart` starts the page again with the same assets. It uses the same list of allowed web files, and only from the cache.
+- The render compares its frames with the three prints. A difference gives the finding `kept-state`: the MP4 is correct, but a snapshot can be different.
+
+Timers fire at their own time during a jump, and `Math.random` gets its seed from that time.
 
 SVG shapes have one source: `web.compose.shape_steps`. The painter uses it, and `getBBox`, `getTotalLength` and `getPointAtLength` ask for it.
 
@@ -49,6 +61,7 @@ SVG shapes have one source: `web.compose.shape_steps`. The painter uses it, and 
 `Scripted` has these parts:
 
 - `engine`: the runtime, its limits, and if it stopped.
+- `origin`: the page and findings before the first script, for a restart.
 - `assets`: fonts, images, media and the asset store.
 - `now`: time, styles and layout for the current moment. They are calculated when a script asks for them.
 - `due`: work that a change made necessary. Styles are due for nothing, for some nodes, or for everything.
@@ -56,7 +69,10 @@ SVG shapes have one source: `web.compose.shape_steps`. The painter uses it, and 
 ## Who owns what in C
 
 - `script/shim/host.c` owns the QuickJS runtime, the fiber, the time limits, and the text that goes between JavaScript and Blood.
+- A C function that film code can reach must read all numbers and names first, and take a pointer into a buffer last. Reading a value can run film code that frees the buffer or selects another canvas.
+- The files in `js/` take the built-ins that they use when the runtime starts, so a film cannot replace them.
 - `gl/shim/webgl.c` owns the ANGLE display, the contexts, the GPU memory count and the canvas frames. `host.c` uses it only through `webgl.h`.
+- ANGLE keeps compiled programs in memory, so a restarted page does not compile its shaders again.
 - Blood must release each canvas frame that it gets. `script.Scripted.release` does this.
 
 ## Assets and safety
@@ -69,7 +85,7 @@ SVG shapes have one source: `web.compose.shape_steps`. The painter uses it, and 
 - A render or a snapshot writes to a `.part-NUMBER` file in the output folder. It gets the final name only after success, so a failure keeps the old file.
 - If a video file is damaged or cut off, and the film needs the missing part, the render stops with an error. A video that is only shorter than its clip keeps its last picture.
 - Scripts cannot load a new file after the first frame. This keeps each render the same.
-- Scripts have limits: 512 MB of memory, 20 seconds for setup and 10 seconds for each frame call. WebGL has a limit of 2 GB for each runtime.
+- Scripts have limits: 512 MB of memory with the files that they load, 512 levels of nested elements, 20 seconds for setup and 10 seconds for each frame call. WebGL has a limit of 2 GB for each runtime.
 - The program looks for the ANGLE files beside the executable. Without them, WebGL films give a finding.
 
 ## Tests

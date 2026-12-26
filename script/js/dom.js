@@ -1,7 +1,8 @@
 (() => {
   const bf = globalThis.__bf;
+  const { Array, Error, Event, EventTarget, Map, Math, Number, Object, Proxy, Set, String, Symbol, TypeError, getComputedStyle } = globalThis;
   const dom = bf.dom;
-  const { all, dirty, safe, op, ask, asked, throwing, camel, dashed, CSSStyleDeclaration, DOMRect } = dom;
+  const { all, dirty, safe, op, ask, asked, throwing, camel, dashed, valuesOf, CSSStyleDeclaration, DOMRect } = dom;
 
   class NodeList extends Array {
     static get [Symbol.species]() { return Array; }
@@ -9,6 +10,24 @@
     namedItem(id) { return this.find((n) => n.id === id) ?? null; }
   }
   const list = (items) => { const out = new NodeList(); for (const item of items) out.push(item); return out; };
+
+  const MOST_LEVELS = 512;
+  const levelOf = (node) => {
+    let level = 0;
+    for (let at = node; at; at = at._parent) if (at instanceof Element) level++;
+    return level;
+  };
+  const fits = (node, room) => {
+    if (node instanceof Element) room--;
+    if (room < 0) return false;
+    for (const kid of node._kids) if (!fits(kid, room)) return false;
+    return true;
+  };
+  const tooDeep = () => {
+    const error = new TypeError(`Elements can be nested ${MOST_LEVELS} levels deep at most. Put this element higher in the document`);
+    error.bfCode = "too-deep";
+    return error;
+  };
 
   class Node extends EventTarget {
     constructor() { super(); this._parent = null; this._kids = []; }
@@ -33,6 +52,7 @@
       if (!(child instanceof Node)) throw new TypeError("the new child is not a node");
       if (child.contains(this)) throw new TypeError("a node cannot be put inside itself");
       if (before && before._parent !== this) throw new TypeError("the reference node is not a child of this node");
+      if (!fits(child, MOST_LEVELS - levelOf(this))) throw tooDeep();
       const items = child instanceof DocumentFragment ? child._kids.slice() : [child];
       for (const item of items) item._detach();
       const at = before ? this._kids.indexOf(before) : this._kids.length;
@@ -170,6 +190,17 @@
     let attrs = "";
     for (const name of node.getAttributeNames()) attrs += ` ${name}="${escaped(node.getAttribute(name)).replace(/"/g, "&quot;")}"`;
     return VOID.has(node._tag) ? `<${node._tag}${attrs}>` : `<${node._tag}${attrs}>${node._kids.map(htmlOf).join("")}</${node._tag}>`;
+  };
+  const styleParts = (node) => [...(node._style?._values ?? valuesOf(node._attrs.get("style")))].map(([name, value]) => `${name}:${value}`).sort().join(";");
+  bf.printOf = (node) => {
+    if (node instanceof Text) return node._data;
+    if (node._tag === "script") return "";
+    let out = node._tag ?? "";
+    if (node instanceof Element) {
+      for (const name of node.getAttributeNames().sort()) out += `\x1f${name}=${name === "style" ? styleParts(node) : node.getAttribute(name)}`;
+    }
+    for (const kid of node._kids) out += `\x1e${bf.printOf(kid)}`;
+    return `${out}\x1d`;
   };
   const SVG = "http://www.w3.org/2000/svg";
   const build = (rows, fresh) => {
