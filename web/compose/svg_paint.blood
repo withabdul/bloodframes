@@ -137,8 +137,9 @@ fn use_shift(d: web.dom.Document, node: u64, frame: web.picture.Rect) -> canvas.
     if d.tag(node) == "use" { canvas.Affine { e: measure(d, node, "x", frame.w), f: measure(d, node, "y", frame.h) } } else { canvas.Affine {} }
 }
 
-fn shape_box(s: Scene, node: u64, frame: web.picture.Rect) -> Option<web.picture.Rect> {
+fn shape_box(s: Scene, node: u64, frame: web.picture.Rect) -> Option<web.picture.Rect> needs { text.Shaper } {
     if !s.document.is_element(node) || s.styles[node].display == .None { return .None }
+    if s.document.tag(node) == "text" { return letters_box(s, node, frame) }
     if !is_group(s.document.tag(node)) { return steps_rect(shape_steps(s.document, node, s.styles[node], frame) ?? []) }
     let out: Option<web.picture.Rect> = .None
     let shift = use_shift(s.document, node, frame)
@@ -233,7 +234,25 @@ fn line_shift(s: Scene, node: u64) -> f64 needs { text.Shaper } {
     }
 }
 
+struct Placed { run: web.box.TextRun, x: f64, y: f64 }
+
 fn paint_letters(s: Scene, mut w: Work, node: u64, frame: web.picture.Rect) needs { text.Shaper } {
+    for p in place_letters(s, node, frame) { ink_letters(s, mut w, p.run, p.x, p.y, frame, node) }
+}
+
+fn letters_rect(s: Scene, p: Placed) -> web.picture.Rect needs { text.Shaper } {
+    let m = s.fonts.metrics_of(p.run.part.look, p.run.part.size)
+    web.picture.Rect { x: p.x + p.run.x + p.run.part.x, y: p.y - m.ascent, w: p.run.part.width, h: m.ascent + m.descent }
+}
+
+fn letters_box(s: Scene, node: u64, frame: web.picture.Rect) -> Option<web.picture.Rect> needs { text.Shaper } {
+    let out: Option<web.picture.Rect> = .None
+    for p in place_letters(s, node, frame) { out = joined_rects(out, .Some(letters_rect(s, p))) }
+    out
+}
+
+fn place_letters(s: Scene, node: u64, frame: web.picture.Rect) -> Vec<Placed> needs { text.Shaper } {
+    let out: Vec<Placed> = []
     let chunks: Vec<Chunk> = []
     collect_letters(s, node, frame, mut chunks)
     let shift = line_shift(s, node)
@@ -252,11 +271,12 @@ fn paint_letters(s: Scene, mut w: Work, node: u64, frame: web.picture.Rect) need
             if chunks[k].y is .Some(own) { y = own }
             x += chunks[k].dx
             y += chunks[k].dy
-            for run in written[k].runs { ink_letters(s, mut w, run, x, y + shift, frame, node) }
+            for run in written[k].runs { out.push(Placed { run: run.clone(), x, y: y + shift }) }
             x += written[k].width
         }
         i = end
     }
+    out
 }
 
 fn letters_opacity(s: Scene, letters: u64, holder: u64) -> f64 {
@@ -283,8 +303,7 @@ fn ink_letters(s: Scene, mut w: Work, run: web.box.TextRun, x: f64, y: f64, fram
     let path: Vec<web.picture.Step> = []
     text_path(s, mut w, run, x, y, mut path)
     if path.is_empty() { return }
-    let m = s.fonts.metrics_of(run.part.look, run.part.size)
-    let own = web.picture.Rect { x: x + run.x + run.part.x, y: y - m.ascent, w: run.part.width, h: m.ascent + m.descent }
+    let own = letters_rect(s, Placed { run: run.clone(), x, y })
     if opacity < 1.0 { w.open(web.picture.Layer { opacity }) }
     ink_path(s, mut w, path, style, own, frame, true, .None)
     if opacity < 1.0 { w.close() }

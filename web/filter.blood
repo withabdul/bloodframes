@@ -1,0 +1,238 @@
+namespace web.filter
+
+pub const MOST_PRIMITIVES: u64 = 200
+pub const MOST_HELD: u64 = 16
+const MOST_FEEDS: u64 = 1000
+const FARTHEST: f64 = 10000000.0
+
+@derive(Copy, Eq, Show)
+pub enum Feed { Source, SourceAlpha, Blank, Wire(u64) }
+
+pub struct Wire { node: u64, feeds: Vec<Feed> }
+
+pub fn is_primitive(tag: str) -> bool {
+    match tag {
+        "fegaussianblur" | "fecolormatrix" | "feoffset" | "femerge" | "feblend" | "fecomposite" | "feflood" => true
+        "fedropshadow" | "feturbulence" | "fedisplacementmap" | "fecomponenttransfer" | "femorphology" => true
+        _ => false
+    }
+}
+
+pub fn is_part(tag: str) -> bool { is_primitive(tag) || (tag is "filter" | "femergenode" | "fefuncr" | "fefuncg" | "fefuncb" | "fefunca") }
+
+pub fn missing_name(tag: str) -> Option<str> {
+    .Some(match tag {
+        "feimage" => "feImage"
+        "fetile" => "feTile"
+        "feconvolvematrix" => "feConvolveMatrix"
+        "fediffuselighting" => "feDiffuseLighting"
+        "fespecularlighting" => "feSpecularLighting"
+        "fedistantlight" => "feDistantLight"
+        "fepointlight" => "fePointLight"
+        "fespotlight" => "feSpotLight"
+        _ => return .None
+    })
+}
+
+pub fn bounded(v: f64) -> f64 { std.f64.clamp(v, -FARTHEST, FARTHEST) }
+
+pub fn numbers(text: str) -> Option<Vec<f64>> {
+    let out: Vec<f64> = []
+    for word in web.css.split_top(text.replace(",", " ").trim(), 32) {
+        if word.is_empty() { continue }
+        let .Some(v) = web.css.number(word) else { return .None }
+        out.push(bounded(v))
+    }
+    .Some(out)
+}
+
+fn number_at(d: web.dom.Document, node: u64, name: str) -> Option<f64> {
+    let .Some(text) = d.attr(node, name) else { return .None }
+    let .Some(v) = web.css.number(text.trim()) else { return .None }
+    .Some(bounded(v))
+}
+
+pub fn amount(d: web.dom.Document, node: u64, name: str, otherwise: f64) -> f64 { number_at(d, node, name) ?? otherwise }
+
+pub fn pair(d: web.dom.Document, node: u64, name: str, otherwise: f64) -> (f64, f64) {
+    let .Some(text) = d.attr(node, name) else { return (otherwise, otherwise) }
+    let .Some(v) = numbers(text) else { return (otherwise, otherwise) }
+    if v.len() == 1 { (v[0], v[0]) } else if v.len() == 2 { (v[0], v[1]) } else { (otherwise, otherwise) }
+}
+
+fn feed_named(names: [str], own: Option<str>, count: u64) -> (Feed, bool) {
+    let usual: Feed = if count == 0 { .Source } else { .Wire(count - 1) }
+    let name = (own ?? "").trim()
+    match name {
+        "" => return (usual, true)
+        "SourceGraphic" => return (.Source, true)
+        "SourceAlpha" => return (.SourceAlpha, true)
+        "BackgroundImage" | "BackgroundAlpha" | "FillPaint" | "StrokePaint" => return (.Blank, false)
+        _ => {}
+    }
+    for back in 0..names.len() { if names[names.len() - 1 - back] == name { return (.Wire(names.len() - 1 - back), true) } }
+    (usual, false)
+}
+
+fn inputs(d: web.dom.Document, node: u64) -> Vec<Option<str>> {
+    match d.tag(node) {
+        "feflood" | "feturbulence" => []
+        "feblend" | "fecomposite" | "fedisplacementmap" => [d.attr(node, "in"), d.attr(node, "in2")]
+        "femerge" => [d.attr(child, "in") for child in d.nodes[node].children if d.tag(child) == "femergenode"]
+        _ => [d.attr(node, "in")]
+    }
+}
+
+pub struct Wiring { wires: Vec<Wire>, strangers: Vec<(u64, str)>, fits: bool }
+
+pub fn wiring(d: web.dom.Document, filter: u64) -> Wiring {
+    let out = Wiring { wires: [], strangers: [], fits: true }
+    let names: Vec<str> = []
+    let total: u64 = 0
+    for node in d.nodes[filter].children {
+        if !d.is_element(node) || !is_primitive(d.tag(node)) { continue }
+        let feeds: Vec<Feed> = []
+        for given in inputs(d, node) {
+            let (feed, known) = feed_named(names, given, out.wires.len())
+            if !known { out.strangers.push((node, (given ?? "").clone())) }
+            feeds.push(feed)
+        }
+        total += feeds.len()
+        names.push((d.attr(node, "result") ?? "").trim())
+        out.wires.push(Wire { node, feeds: move feeds })
+        if out.wires.len() > MOST_PRIMITIVES || total > MOST_FEEDS {
+            out.fits = false
+            return out
+        }
+    }
+    out.fits = most_held(out.wires) <= MOST_HELD
+    out
+}
+
+fn wanted_for(feeds: [Vec<Feed>], target: u64) -> Vec<bool> {
+    let out = Vec.filled<bool>(feeds.len(), false)
+    out[target] = true
+    for back in 0..target + 1 {
+        if !out[target - back] { continue }
+        for feed in feeds[target - back] { if feed is .Wire(from) { out[from] = true } }
+    }
+    out
+}
+
+pub fn last_uses(feeds: [Vec<Feed>], order: [u64]) -> Vec<u64> {
+    let out = Vec.filled<u64>(feeds.len(), order.len())
+    for at in 0..order.len() { for feed in feeds[order[at]] { if feed is .Wire(from) { out[from] = at } } }
+    out
+}
+
+fn held_by(feeds: [Vec<Feed>], order: [u64]) -> u64 {
+    let last = last_uses(feeds, order)
+    let ending = Vec.filled<u64>(order.len() + 1, 0)
+    for step in order { ending[last[step]] += 1 }
+    let held: u64 = 0
+    let most: u64 = 0
+    for at in 0..order.len() {
+        held += 1
+        most = std.num.max(most, held)
+        held -= ending[at]
+    }
+    most
+}
+
+fn by_need(feeds: [Feed], needs: [u64]) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for feed in feeds { if feed is .Wire(from) && !out.contains((1000 - needs[from], from)) { out.push((1000 - needs[from], from)) } }
+    out.sort()
+    out
+}
+
+fn visit(feeds: [Vec<Feed>], needs: [u64], step: u64, mut seen: [bool], mut order: Vec<u64>) {
+    if seen[step] { return }
+    seen[step] = true
+    for (_, from) in by_need(feeds[step], needs) { visit(feeds, needs, from, mut seen, mut order) }
+    order.push(step)
+}
+
+pub fn run_order(feeds: [Vec<Feed>], target: u64) -> Vec<u64> {
+    let wanted = wanted_for(feeds, target)
+    let written = [i for i in 0..target + 1 if wanted[i]]
+    let needs: Vec<u64> = []
+    for step in feeds {
+        let need: u64 = 1
+        let before: u64 = 0
+        for (short, _) in by_need(step, needs) {
+            need = std.num.max(need, 1000 - short + before)
+            before += 1
+        }
+        needs.push(std.num.min(std.num.max(need, before + 1), 1000))
+    }
+    let order: Vec<u64> = []
+    let seen = Vec.filled<bool>(feeds.len(), false)
+    visit(feeds, needs, target, mut seen, mut order)
+    if held_by(feeds, order) < held_by(feeds, written) { order } else { written }
+}
+
+fn most_held(wires: [Wire]) -> u64 {
+    if wires.is_empty() { return 0 }
+    let feeds = [wire.feeds.clone() for wire in wires]
+    held_by(feeds, run_order(feeds, wires.len() - 1))
+}
+
+fn is_choice(name: str, value: str) -> bool {
+    match name {
+        "operator" => value is "over" | "in" | "out" | "atop" | "xor" | "lighter" | "arithmetic" | "erode" | "dilate"
+        "stitchtiles" => value is "stitch" | "noStitch"
+        "xchannelselector" | "ychannelselector" => value is "R" | "G" | "B" | "A"
+        "filterunits" | "primitiveunits" => value is "userSpaceOnUse" | "objectBoundingBox"
+        "mode" => web.css.blending(value).is_some()
+        _ => value is "matrix" | "saturate" | "hueRotate" | "luminanceToAlpha" | "turbulence" | "fractalNoise" | "identity" | "table" | "discrete" | "linear" | "gamma"
+    }
+}
+
+fn is_size(text: str) -> bool { web.css.number_with(text, "%").is_some() || web.css.number(text).is_some() || web.css.pixels(text, web.css.Units {}).is_some() }
+
+fn is_good(tag: str, name: str, value: str) -> bool {
+    if name == "mode" && tag != "feblend" { return true }
+    match name {
+        "stddeviation" | "basefrequency" | "radius" => numbers(value) is .Some(v) && (v.len() == 1 || v.len() == 2) && v[0] >= 0.0 && v[v.len() - 1] >= 0.0
+        "values" | "tablevalues" => numbers(value).is_some()
+        "numoctaves" => web.css.number(value) is .Some(v) && v >= 0.0
+        "dx" | "dy" | "scale" | "seed" | "k1" | "k2" | "k3" | "k4" | "slope" | "intercept" | "amplitude" | "exponent" | "offset" => web.css.number(value).is_some()
+        "x" | "y" | "width" | "height" => is_size(value)
+        "operator" | "stitchtiles" | "xchannelselector" | "ychannelselector" | "mode" | "type" | "filterunits" | "primitiveunits" => is_choice(name, value)
+        _ => true
+    }
+}
+
+pub struct Problem { severity: web.dom.Severity, code: str, message: str, node: u64 }
+
+fn problem(severity: web.dom.Severity, code: str, move message: str, node: u64) -> Problem { Problem { severity, code: code.clone(), message, node } }
+
+fn wrong_count(d: web.dom.Document, node: u64) -> bool {
+    if d.tag(node) != "fecolormatrix" { return false }
+    let .Some(v) = numbers(d.attr(node, "values") ?? "") else { return false }
+    if v.is_empty() { return false }
+    match d.attr(node, "type") ?? "matrix" {
+        "saturate" | "hueRotate" => v.len() != 1
+        "luminanceToAlpha" => false
+        _ => v.len() != 20
+    }
+}
+
+pub fn problems(d: web.dom.Document, node: u64) -> Vec<Problem> {
+    let out: Vec<Problem> = []
+    let tag = d.tag(node)
+    if d.nodes[node].kind is .Element { attrs, .. } {
+        for attr in attrs {
+            let value = attr.value.trim()
+            if is_good(tag, attr.name, value) { continue }
+            out.push(problem(.Warning, "filter-value", "`${attr.name}=\"$value\"` is not a correct value in a `<filter>`, so the default is used", node))
+        }
+    }
+    if wrong_count(d, node) { out.push(problem(.Warning, "filter-value", "`values` of `<feColorMatrix>` has a wrong number of entries, so this step changes nothing", node)) }
+    if tag != "filter" { return out }
+    let found = wiring(d, node)
+    for (at, name) in found.strangers { out.push(problem(.Warning, "filter-input", "`$name` is not the `result` of an earlier filter step", at)) }
+    if !found.fits { out.push(problem(.Error, "filter-limit", "This `<filter>` has more than $MOST_PRIMITIVES steps, more than $MOST_FEEDS inputs, or needs more than $MOST_HELD pictures at the same time", node)) }
+    out
+}

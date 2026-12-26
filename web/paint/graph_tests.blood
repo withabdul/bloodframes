@@ -1,0 +1,198 @@
+namespace web.paint
+
+fn grid(w: u64, h: u64) -> canvas.Region { canvas.Region { x0: 0, y0: 0, x1: w, y1: h } }
+
+fn channels(img: canvas.Image, x: u64, y: u64) -> [i64; 4] {
+    let p = pixel(img, x, y).to_i64()
+    [(p >> 16) & 255, (p >> 8) & 255, p & 255, p >> 24]
+}
+
+fn is_close(got: [i64; 4], want: [i64; 4], by: i64) -> bool {
+    for i in 0..4u64 { if !near_to(got[i], want[i], by) { return false } }
+    true
+}
+
+fn work_step(move work: web.picture.Work, move feeds: Vec<web.filter.Feed>, linear: bool) -> web.picture.Primitive {
+    web.picture.Primitive { work, feeds, area: web.picture.Rect { x: 0.0, y: 0.0, w: 60.0, h: 40.0 }, linear }
+}
+
+fn filtered(move marks: Vec<web.picture.Mark>, move steps: Vec<web.picture.Primitive>, turn: canvas.Affine) -> canvas.Image {
+    let graph = web.picture.Graph { room: web.picture.Rect { x: 0.0, y: 0.0, w: 60.0, h: 40.0 }, corner: canvas.pt(0.0, 0.0), steps }
+    let all: Vec<web.picture.Mark> = [.Open(web.picture.Layer { transform: turn, filter: [.Link("f")], graphs: [graph] })]
+    for mark in marks { all.push(mark.clone()) }
+    all.push(.Close)
+    show(60, 40, all)
+}
+
+fn tone_of(color: web.style.Rgba, move work: web.picture.Work, linear: bool) -> [i64; 4] {
+    channels(filtered([block(0.0, 0.0, 60.0, 40.0, color)], [work_step(move work, [.Source], linear)], canvas.Affine {}), 30, 20)
+}
+
+fn mixed(over: web.style.Rgba, under: web.style.Rgba, move work: web.picture.Work, linear: bool) -> [i64; 4] {
+    channels(filtered([], [work_step(.Flood(over), [], linear), work_step(.Flood(under), [], linear), work_step(move work, [.Wire(0), .Wire(1)], linear)], canvas.Affine {}), 30, 20)
+}
+
+test "turbulence gives the numbers of the reference algorithm" {
+    let tone = Tone.new()
+    let cases: [(f64, u64, u64, f64, f64, u64, bool, bool, [i64; 4]); 6] = [
+        (0.0, 7, 5, 0.1, 0.1, 1, true, false, [36, 35, 32, 55])
+        (4.0, 33, 21, 0.05, 0.09, 3, true, false, [62, 63, 32, 129])
+        (-3.0, 12, 40, 0.05, 0.05, 2, false, false, [16, 6, 5, 64])
+        (7.0, 50, 30, 0.13, 0.07, 4, false, false, [41, 60, 43, 106])
+        (4.0, 59, 3, 0.05, 0.09, 2, true, true, [67, 98, 59, 124])
+        (4.0, 1, 39, 0.05, 0.09, 2, true, true, [56, 63, 65, 145])
+    ]
+    let tile = web.picture.Rect { x: 0.0, y: 0.0, w: 60.0, h: 40.0 }
+    for one in cases {
+        let noise = web.picture.Turbulence { x: one.3, y: one.4, octaves: one.5, seed: one.0, fractal: one.6, stitch: one.7 }
+        let img = weave_image(noise, tile, canvas.Affine {}, 60, 48, grid(60, 48), false, tone)
+        assert is_close(channels(img, one.1, one.2), one.8, 1)
+    }
+}
+
+test "turned noise takes the same values at the same places" {
+    let tone = Tone.new()
+    let noise = web.picture.Turbulence { x: 0.05, y: 0.09, octaves: 3, seed: 4.0, fractal: true, stitch: false }
+    let tile = web.picture.Rect { x: 0.0, y: 0.0, w: 60.0, h: 40.0 }
+    let straight = weave_image(noise, tile, canvas.Affine {}, 40, 40, grid(40, 40), true, tone)
+    let turned = weave_image(noise, tile, canvas.Affine { a: 0.0, b: 1.0, c: 1.0, d: 0.0 }, 40, 40, grid(40, 40), true, tone)
+    for y in 0..40u64 { for x in 0..40u64 { assert is_close(channels(straight, x, y), channels(turned, y, x), 1) } }
+}
+
+test "colour steps work in linear light unless the filter says sRGB" {
+    let half: web.picture.Work = .Matrix([0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0])
+    assert is_close(tone_of(WHITE, half.clone(), false), [128, 128, 128, 255], 1)
+    assert is_close(tone_of(WHITE, half.clone(), true), [188, 188, 188, 255], 1)
+    assert is_close(tone_of(fade(WHITE, 0.5), half.clone(), false), [64, 64, 64, 128], 1)
+    assert is_close(tone_of(fade(WHITE, 0.5), half.clone(), true), [94, 94, 94, 128], 2)
+    let light: web.picture.Work = .Matrix([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2126, 0.7152, 0.0722, 0.0, 0.0])
+    assert is_close(tone_of(RED, move light, false), [0, 0, 0, 54], 1)
+    assert is_close(tone_of(RED, .Flood(fade(WHITE, 0.5)), true), [128, 128, 128, 128], 1)
+}
+
+test "each transfer curve follows its formula" {
+    let grey = web.style.Rgba { r: 0.6, g: 0.6, b: 0.6, a: 1.0 }
+    let curves: Vec<(web.picture.Curve, i64)> = [
+        (.Identity, 153), (.Table([0.0, 1.0, 0.0]), 204), (.Discrete([0.0, 0.2, 1.0]), 51), (.Linear { slope: 0.5, intercept: 0.1 }, 102)
+        (.Gamma { amplitude: 1.0, exponent: 2.0, offset: 0.1 }, 117), (.Linear { slope: -5.0, intercept: 0.0 }, 0)
+    ]
+    for one in curves { assert is_close(tone_of(grey, .Transfer([.Identity, .Identity, one.0.clone(), .Identity]), false), [one.1, 153, 153, 255], 1) }
+    assert is_close(tone_of(RED, .Transfer([.Identity, .Identity, .Identity, .Linear { slope: 0.5, intercept: 0.0 }]), false), [128, 0, 0, 128], 1)
+}
+
+test "composite operators and blending join two inputs" {
+    let over = fade(RED, 0.5)
+    let under = fade(BLUE, 0.5)
+    let cases: [(web.picture.Operator, [i64; 4]); 6] = [
+        (.Over, [128, 0, 64, 192]), (.In, [64, 0, 0, 64]), (.Out, [64, 0, 0, 64]), (.Atop, [64, 0, 64, 128]), (.Xor, [64, 0, 64, 128]), (.Lighter, [128, 0, 128, 255])
+    ]
+    for one in cases { assert is_close(mixed(over, under, .Composite(one.0), false), one.1, 1) }
+    assert is_close(mixed(RED, BLUE, .Arithmetic([0.0, 0.5, 0.25, 0.0]), false), [128, 0, 64, 191], 1)
+    assert is_close(mixed(WHITE, WHITE, .Arithmetic([1.0, 0.0, 0.0, -0.5]), false), [128, 128, 128, 128], 1)
+    let grey = web.style.Rgba { r: 0.5, g: 0.5, b: 0.5, a: 1.0 }
+    assert is_close(mixed(grey, grey, .Blend(.Multiply), false), [64, 64, 64, 255], 1)
+    assert is_close(mixed(grey, grey, .Blend(.Screen), false), [191, 191, 191, 255], 1)
+    assert is_close(mixed(over, BLUE, .Blend(.Normal), true), [188, 0, 188, 255], 1)
+}
+
+test "blur, offset, shadow and morphology move edges" {
+    let mark: Vec<web.picture.Mark> = [block(20.0, 10.0, 20.0, 20.0, RED)]
+    let soft = filtered(mark.clone(), [work_step(.Blur { x: 3.0, y: 0.0 }, [.Source], false)], canvas.Affine {})
+    assert near_to(alpha(soft, 20, 20), 144, 6) && near_to(alpha(soft, 19, 20), 111, 6) && alpha(soft, 14, 20) > 2 && alpha(soft, 30, 9) == 0 && alpha(soft, 30, 10) > 250
+    let still = filtered(mark.clone(), [work_step(.Blur { x: 0.0, y: 0.0 }, [.Source], true)], canvas.Affine {})
+    assert pixel(still, 20, 10) == 0xffff0000 && pixel(still, 19, 10) == 0
+    let moved = filtered(mark.clone(), [work_step(.Offset { x: 5.0, y: -4.0 }, [.Source], true)], canvas.Affine {})
+    assert pixel(moved, 25, 6) == 0xffff0000 && pixel(moved, 24, 6) == 0 && pixel(moved, 44, 25) == 0xffff0000 && pixel(moved, 44, 26) == 0
+    let cast = filtered(mark.clone(), [work_step(.Shadow { dx: 8.0, dy: 8.0, x: 0.0, y: 0.0, color: fade(BLUE, 0.5) }, [.Source], true)], canvas.Affine {})
+    assert pixel(cast, 30, 20) == 0xffff0000 && is_close(channels(cast, 45, 35), [0, 0, 128, 128], 1) && pixel(cast, 45, 12) == 0
+    let grown = filtered(mark.clone(), [work_step(.Grow { x: 4.0, y: 2.0, erodes: false }, [.Source], true)], canvas.Affine {})
+    assert pixel(grown, 16, 8) == 0xffff0000 && pixel(grown, 15, 8) == 0 && pixel(grown, 16, 7) == 0 && pixel(grown, 43, 31) == 0xffff0000 && pixel(grown, 44, 31) == 0
+    let eaten = filtered(mark.clone(), [work_step(.Grow { x: 4.0, y: 2.0, erodes: true }, [.Source], true)], canvas.Affine {})
+    assert pixel(eaten, 24, 12) == 0xffff0000 && pixel(eaten, 23, 12) == 0 && pixel(eaten, 24, 11) == 0 && pixel(eaten, 35, 27) == 0xffff0000 && pixel(eaten, 36, 27) == 0
+}
+
+test "displacement reads each pixel from the place that the map gives" {
+    let mark: Vec<web.picture.Mark> = [block(20.0, 10.0, 20.0, 20.0, RED)]
+    let right = web.style.Rgba { r: 1.0, g: 0.0, b: 0.0, a: 1.0 }
+    for linear in [true, false] {
+        let img = filtered(mark.clone(), [work_step(.Flood(right), [], linear), work_step(.Displace { x: 10.0, y: 10.0, across: 2, down: 1 }, [.Source, .Wire(0)], linear)], canvas.Affine {})
+        assert pixel(img, 15, 15) == 0xffff0000 && pixel(img, 14, 15) == 0 && pixel(img, 34, 34) == 0xffff0000 && pixel(img, 35, 34) == 0
+    }
+    let clear = filtered(mark.clone(), [work_step(.Displace { x: 10.0, y: 10.0, across: 3, down: 3 }, [.Source, .Blank], true)], canvas.Affine {})
+    assert pixel(clear, 25, 15) == 0xffff0000 && pixel(clear, 24, 15) == 0
+}
+
+test "filters follow the scale and the turn of the layer" {
+    let mark: Vec<web.picture.Mark> = [block(10.0, 5.0, 10.0, 10.0, RED)]
+    let twice = filtered(mark.clone(), [work_step(.Offset { x: 5.0, y: 0.0 }, [.Source], true)], canvas.Affine { a: 2.0, d: 2.0 })
+    assert pixel(twice, 30, 15) == 0xffff0000 && pixel(twice, 29, 15) == 0 && pixel(twice, 49, 15) == 0xffff0000 && pixel(twice, 50, 15) == 0
+    let turned = filtered(mark.clone(), [work_step(.Offset { x: 5.0, y: 0.0 }, [.Source], true)], canvas.Affine { a: 0.0, b: 1.0, c: -1.0, d: 0.0, e: 40.0 })
+    assert pixel(turned, 30, 20) == 0xffff0000 && pixel(turned, 30, 14) == 0 && pixel(turned, 30, 25) == 0
+}
+
+test "extreme values stop at a limit" {
+    let mark: Vec<web.picture.Mark> = [block(20.0, 10.0, 20.0, 20.0, RED)]
+    let big: f64 = 10000000.0
+    let works: Vec<web.picture.Work> = [
+        .Blur { x: big, y: big }, .Offset { x: big, y: -big }, .Grow { x: big, y: big, erodes: true }, .Grow { x: big, y: big, erodes: false }, .Displace { x: big, y: -big, across: 0, down: 3 }
+        .Shadow { dx: big, dy: big, x: big, y: big, color: BLACK }, .Noise(web.picture.Turbulence { x: big, y: big, octaves: 10, seed: 1e300, fractal: true, stitch: true })
+        .Matrix(Vec.filled<f64>(20, big)), .Transfer([.Gamma { amplitude: big, exponent: -big, offset: big }, .Identity, .Identity, .Identity]), .Arithmetic([big, big, -big, big])
+    ]
+    for work in works {
+        for turn in [canvas.Affine {}, canvas.Affine { a: 300.0, d: 300.0 }, canvas.Affine { a: 0.6, b: 0.8, c: -0.8, d: 0.6 }, canvas.Affine { a: 0.0, d: 0.0 }] {
+            assert filtered(mark.clone(), [work_step(work.clone(), [.Source, .Source], true)], turn).px.len() == 9600
+        }
+    }
+}
+
+fn grain_layer(seed: f64) -> web.picture.Layer {
+    let noise: web.picture.Work = .Noise(web.picture.Turbulence { x: 0.1, y: 0.1, octaves: 2, seed, fractal: true, stitch: false })
+    let graph = web.picture.Graph { room: web.picture.Rect { x: 0.0, y: 0.0, w: 60.0, h: 40.0 }, corner: canvas.pt(0.0, 0.0), steps: [work_step(move noise, [], true)] }
+    web.picture.Layer { filter: [.Link("f")], graphs: [graph] }
+}
+
+test "noise that does not change is made one time" {
+    let store = new_store()
+    defer close_store(move store)
+    let first = paint_views(web.picture.Picture { width: 60, height: 40, marks: [.Open(grain_layer(1.0)), block(0.0, 0.0, 9.0, 9.0, RED), .Close] }, [], store)
+    let again = paint_views(web.picture.Picture { width: 60, height: 40, marks: [.Open(grain_layer(1.0)), block(0.0, 0.0, 20.0, 9.0, BLUE), .Close] }, [], store)
+    assert first.px == again.px && (store.with { mut s => s.kept.len() }) == 1
+    let other = paint_views(web.picture.Picture { width: 60, height: 40, marks: [.Open(grain_layer(2.0)), block(0.0, 0.0, 9.0, 9.0, RED), .Close] }, [], store)
+    assert other.px != first.px && (store.with { mut s => s.kept.len() }) == 2
+}
+
+test "the store drops the oldest pictures first" {
+    let store = Store { kept: [], clock: 0, bytes: 0 }
+    for i in 0..100u64 {
+        let key = [i.to_u8()]
+        assert store.ask(key) is .Absent
+        assert store.ask(key) is .Busy
+        store.keep(key, canvas.Image.blank(1000, 2000))
+    }
+    assert store.bytes <= STORE_BYTES && store.kept.len() == 33 && store.ask([99u8]) is .Ready(_) && store.ask([0u8]) is .Absent
+}
+
+test "an average of many shifted pictures needs little memory" {
+    let feeds: Vec<Vec<web.filter.Feed>> = []
+    let level: Vec<u64> = []
+    for i in 0..64u64 {
+        feeds.push([.Source])
+        level.push(i)
+    }
+    while level.len() > 1 {
+        let next: Vec<u64> = []
+        for i in 0..level.len() / 2 {
+            next.push(feeds.len())
+            feeds.push([.Wire(level[i * 2]), .Wire(level[i * 2 + 1])])
+        }
+        level = move next
+    }
+    let order = web.filter.run_order(feeds, feeds.len() - 1)
+    assert order.len() == 127 && web.filter.held_by(feeds, order) <= 8
+    let chain: Vec<Vec<web.filter.Feed>> = [[.Source]]
+    for i in 0..60u64 {
+        chain.push([])
+        chain.push([.Wire(i * 2 + 1), .Wire(i * 2)])
+    }
+    assert web.filter.held_by(chain, web.filter.run_order(chain, 120)) <= 3
+}

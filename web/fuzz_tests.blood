@@ -17,12 +17,13 @@ const NUMBERS: [str; 26] = [
 
 const UNITS: [str; 16] = ["px", "px", "px", "%", "%", "em", "rem", "vw", "vh", "deg", "turn", "s", "fr", "cqw", "", ""]
 
-const WORDS: [str; 76] = [
+const WORDS: [str; 82] = [
     "auto", "none", "normal", "inherit", "initial", "unset", "block", "inline", "inline-block", "flex", "grid", "static", "relative", "absolute", "hidden", "visible", "row", "column"
     "row-reverse", "column-reverse", "wrap", "center", "stretch", "baseline", "space-between", "space-around", "space-evenly", "flex-end", "multiply", "screen", "plus-lighter", "red", "#0f08"
     "rgba(1,2,3,.5)", "transparent", "currentcolor", "solid", "inset", "text", "cover", "contain", "repeat", "no-repeat", "top", "left", "uppercase", "capitalize", "justify", "pre", "nowrap"
     "pre-wrap", "round", "evenodd", "underline", "infinite", "both", "alternate", "k 1s", "monospace", "\"é😀\"", "bold", "/"
     "span", "inline-grid", "inline-flex", "fixed", "preserve-3d", "inline-size", "size", "dashed", "dotted", "difference", "min-content", "auto-fit", "\"a b\"", "miter"
+    "url(#a)", "url(#a) blur(2px)", "SourceAlpha", "arithmetic", "fractalNoise", "hueRotate"
 ]
 
 const CALLS: [str; 46] = [
@@ -31,9 +32,9 @@ const CALLS: [str; 46] = [
     "repeat(2, ", "repeat(auto-fill, ", "minmax(", "fit-content(", "inset(", "circle(", "polygon(", "path('M0 0H9V9Z'", "conic-gradient(red, ", "repeating-linear-gradient(red, blue ", "rotateY(", "perspective(", "translate3d(", "drop-shadow(", "hue-rotate(", "color-mix(in oklch, red, "
 ]
 
-const TAGS: [str; 29] = ["div", "div", "div", "p", "span", "b", "svg", "g", "path", "rect", "circle", "line", "polygon", "ellipse", "img", "br", "ul", "li", "h1", "table", "canvas", "wbr", "defs", "use", "clippath", "mask", "text", "lineargradient", "button"]
+const TAGS: [str; 45] = ["div", "div", "div", "p", "span", "b", "svg", "g", "path", "rect", "circle", "line", "polygon", "ellipse", "img", "br", "ul", "li", "h1", "table", "canvas", "wbr", "defs", "use", "clippath", "mask", "text", "lineargradient", "button", "filter", "filter", "feGaussianBlur", "feColorMatrix", "feOffset", "feMerge", "feMergeNode", "feBlend", "feComposite", "feFlood", "feDropShadow", "feTurbulence", "feDisplacementMap", "feComponentTransfer", "feFuncR", "feMorphology"]
 
-const ATTRIBUTES: [str; 20] = ["class", "id", "d", "points", "x", "y", "width", "height", "r", "cx", "rx", "x1", "y2", "viewBox", "transform", "pathLength", "preserveAspectRatio", "fill", "stroke", "stroke-width"]
+const ATTRIBUTES: [str; 36] = ["class", "id", "d", "points", "x", "y", "width", "height", "r", "cx", "rx", "x1", "y2", "viewBox", "transform", "pathLength", "preserveAspectRatio", "fill", "stroke", "stroke-width", "filter", "in", "in2", "result", "stdDeviation", "baseFrequency", "numOctaves", "seed", "scale", "radius", "values", "type", "operator", "dx", "k2", "filterUnits"]
 
 const PATHS: [str; 12] = ["M0 0L10 10", "M5 5h20v20z", "M0 0C1 2 3 4 5 6", "A5 5 0 0 1 10 10", "M1 1a9 4 30 1 0 5 5", "Q", "M0 0", "Z", "M1e30 0L-1e30 5", "m1-1.5.5", "M0 0A0 0 0 11 5 5", "T"]
 
@@ -109,6 +110,38 @@ test "random pages render without a trap" (seed: u64) {
             markup(mut r, 3, mut body)
             let html = "<style>${sheet(mut r)}</style><body><div data-composition-id=m data-width=64 data-height=48 data-duration=2>$body</div></body>"
             for t in [0.0f64, 0.7] { assert render(html, t, fonts) == 12288 }
+        }
+        fonts.close()
+    }
+}
+
+fn random_filter(mut r: noise.Rng) -> str {
+    let steps = ["feGaussianBlur", "feColorMatrix", "feOffset", "feBlend", "feComposite", "feFlood", "feDropShadow", "feTurbulence", "feDisplacementMap", "feComponentTransfer", "feMorphology", "feMerge"]
+    let out = "<filter id=a"
+    for name in ["x", "y", "width", "height"] { if r.next() < 0.3 { out.push(" $name='${pick(mut r, NUMBERS)}${pick(mut r, ["", "%"])}'") } }
+    for name in ["filterUnits", "primitiveUnits"] { if r.next() < 0.3 { out.push(" $name=${pick(mut r, ["userSpaceOnUse", "objectBoundingBox", "x"])}") } }
+    out.push(">")
+    for _ in 0..(r.next() * 7.0).to_u64() {
+        let tag = pick(mut r, steps)
+        out.push("<$tag result=${pick(mut r, ["p", "q"])} stdDeviation='${pick(mut r, NUMBERS)} ${pick(mut r, NUMBERS)}'")
+        for name in ["in", "in2"] { if r.next() < 0.6 { out.push(" $name=${pick(mut r, ["p", "q", "SourceGraphic", "SourceAlpha", "none"])}") } }
+        for name in ["dx", "dy", "scale", "radius", "seed", "baseFrequency", "numOctaves", "k1", "k2", "k3", "k4", "values", "x", "width"] { if r.next() < 0.4 { out.push(" $name='${pick(mut r, NUMBERS)}'") } }
+        out.push(" type=${pick(mut r, ["saturate", "hueRotate", "fractalNoise", "matrix"])} operator=${pick(mut r, ["in", "xor", "arithmetic", "dilate", "lighter"])} stitchTiles=${pick(mut r, ["stitch", "noStitch"])} mode=${pick(mut r, ["multiply", "color", "normal"])}>")
+        if tag == "feMerge" { out.push("<feMergeNode in=p /><feMergeNode in=SourceGraphic />") }
+        if tag == "feComponentTransfer" { out.push("<feFuncA type=${pick(mut r, ["gamma", "table", "discrete", "linear"])} tableValues='${pick(mut r, NUMBERS)} ${pick(mut r, NUMBERS)}' exponent='${pick(mut r, NUMBERS)}' slope='${pick(mut r, NUMBERS)}' />") }
+        out.push("</$tag>")
+    }
+    out.push("</filter>")
+    out
+}
+
+test "random filters render without a trap" (seed: u64) {
+    provide { text.Shaper } {
+        let fonts = text.FontSet.bundled()
+        let r = noise.Rng.new(seed.to_u32() + 7)
+        for _ in 0..12u64 {
+            let html = "<body><div data-composition-id=m data-width=64 data-height=48 data-duration=2><svg width=0 height=0>${random_filter(mut r)}</svg><div style='position:absolute;left:9px;top:9px;width:30px;height:20px;background:red;filter:url(#a) blur(1px);transform:${pick(mut r, ["none", "rotate(30deg)", "scale(40)", "perspective(90px) rotateY(40deg)"])}'>x</div></div></body>"
+            assert render(html, 0.0, fonts) == 12288
         }
         fonts.close()
     }

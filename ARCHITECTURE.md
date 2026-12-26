@@ -68,8 +68,10 @@ SVG shapes have one source: `web.compose.shape_steps`. The painter uses it, and 
 - Grid layout is in `web/layout/grid.blood`. The recursive layout functions keep small stack frames, because a page can have 512 levels. They read a style with `Scene.style`, which does not copy it.
 - An element with a 3D transform becomes a `Warp` layer: the painter draws it flat, then casts it with a 3×3 matrix. Elements in one `preserve-3d` space are sorted by the depth of their center. Planes that cut each other are not split.
 - Masks, backdrop filters and warps are effects of a layer. A layer without effects takes the old path and costs nothing more.
+- An SVG `<filter>` becomes a `web.picture.Graph` in its layer. `web/filter.blood` connects the inputs and checks the limits. `web/compose/filter.blood` reads the attributes in each frame. `web/paint/graph.blood` runs the steps on 8-bit pictures. In `linearRGB`, a picture keeps premultiplied linear light in the sRGB curve, so opaque pixels are the same in both colour spaces.
+- `web.paint.Store` keeps noise, and the steps that use only noise, between frames. All paint workers use it. The key is the text of all values that change the picture. It has a limit of 256 MB, and the oldest pictures go first.
 
-What the engine does not know stays a finding. Examples are `@container`, `@property`, `<filter>`, `<pattern>`, `<textPath>`, `zoom`, `ch`, `text-indent` and subgrid.
+What the engine does not know stays a finding. Examples are `@container`, `@property`, `<pattern>`, `<textPath>`, `zoom`, `ch`, `text-indent` and subgrid.
 
 ## Threads and runtimes
 
@@ -121,6 +123,7 @@ What the engine does not know stays a finding. Examples are `@container`, `@prop
 - The limits stop hostile films, but a large film can still take hours. A service that renders films of other people must also set a time limit and use a separate account.
 - `web/rules.blood` sorts CSS rules by id, class and tag, so an element is compared only with rules that can match.
 - `bench/fuzz.blood` changes seed files and gives them to the parsers. Build it with `blood build bench.fuzz.main -o OUT`, then run `OUT TARGET SEED SECONDS FILES`. The targets are `woff`, `pam`, `probe`, `path`, `page` and `css`.
+- `bench/filters.blood` measures each filter step at 1920x1080. Build it with `blood build bench.filters.main -o OUT`.
 - The program looks for the ANGLE files beside the executable. Without them, WebGL films give a finding. ANGLE compiles shaders with `d3dcompiler_47.dll`. Windows 10 and 11 have this file, and the program loads it only from the Windows system folder.
 
 ## Tests

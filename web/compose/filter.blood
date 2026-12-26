@@ -1,0 +1,177 @@
+namespace web.compose
+
+@derive(Copy)
+struct Field { own: web.picture.Rect, corner: canvas.Pt, wide: f64, high: f64 }
+
+struct Chain { filters: Vec<web.style.Filter>, graphs: Vec<web.picture.Graph> }
+
+fn chain_of(s: Scene, mut w: Work, filters: [web.style.Filter], field: Field) -> Chain {
+    let out = Chain { filters: filters.to_vec(), graphs: [] }
+    for f in filters {
+        if f is .Link(name) {
+            let .Some(graph) = graph_of(s, mut w, name, field) else { return Chain { filters: [], graphs: [] } }
+            out.graphs.push(move graph)
+        }
+    }
+    out
+}
+
+fn is_free(d: web.dom.Document, node: u64, name: str, otherwise: bool) -> bool {
+    match d.attr(node, name) ?? "" {
+        "userSpaceOnUse" => true
+        "objectBoundingBox" => false
+        _ => otherwise
+    }
+}
+
+fn Field.size(field: Field, text: str, free: bool, across: bool) -> f64 {
+    let own = if across { field.own.w } else { field.own.h }
+    let whole = if across { field.wide } else { field.high }
+    web.filter.bounded(if free { size_in(text.trim(), whole) } else { size_in(text.trim(), 1.0) * own })
+}
+
+fn Field.start(field: Field, free: bool, across: bool) -> f64 {
+    if free { if across { field.corner.x } else { field.corner.y } } else if across { field.own.x } else { field.own.y }
+}
+
+fn Field.room(field: Field, d: web.dom.Document, node: u64, free: bool, otherwise: Option<web.picture.Rect>) -> web.picture.Rect {
+    let usual = otherwise ?? web.picture.Rect {
+        x: field.start(free, true) + field.size("-10%", free, true), y: field.start(free, false) + field.size("-10%", free, false)
+        w: field.size("120%", free, true), h: field.size("120%", free, false)
+    }
+    web.picture.Rect {
+        x: if d.attr(node, "x") is .Some(v) { field.start(free, true) + field.size(v, free, true) } else { usual.x }
+        y: if d.attr(node, "y") is .Some(v) { field.start(free, false) + field.size(v, free, false) } else { usual.y }
+        w: if d.attr(node, "width") is .Some(v) { field.size(v, free, true) } else { usual.w }
+        h: if d.attr(node, "height") is .Some(v) { field.size(v, free, false) } else { usual.h }
+    }
+}
+
+fn graph_of(s: Scene, mut w: Work, name: str, field: Field) -> Option<web.picture.Graph> {
+    let .Some(node) = w.node_named(s, name) else { return .None }
+    let d = s.document
+    if d.tag(node) != "filter" { return .None }
+    let free = is_free(d, node, "filterunits", false)
+    let steps_free = is_free(d, node, "primitiveunits", true)
+    if is_empty(field.own) && !(free && steps_free) { return .None }
+    let room = field.room(d, node, free, .None)
+    let out = web.picture.Graph { room, corner: field.corner, steps: [] }
+    if is_empty(room) { return .Some(out) }
+    let wiring = web.filter.wiring(d, node)
+    if !wiring.fits { return .None }
+    for wire in wiring.wires {
+        let usual: Option<web.picture.Rect> = .None
+        for feed in wire.feeds {
+            if feed is .Wire(from) { usual = joined_rects(usual, .Some(out.steps[from].area)) } else { usual = .Some(room) }
+            if !(feed is .Wire(_)) { break }
+        }
+        let area = field.room(d, wire.node, steps_free, .Some(usual ?? room))
+        out.steps.push(web.picture.Primitive { work: field.work(s, wire.node, steps_free), feeds: wire.feeds.clone(), area, linear: !s.styles[wire.node].filters_in_srgb })
+    }
+    .Some(out)
+}
+
+fn Field.spread(field: Field, v: (f64, f64), free: bool) -> (f64, f64) {
+    if free { v } else { (web.filter.bounded(v.0 * field.own.w), web.filter.bounded(v.1 * field.own.h)) }
+}
+
+fn channel_index(text: Option<str>) -> u64 {
+    match text ?? "A" {
+        "R" => 2
+        "G" => 1
+        "B" => 0
+        _ => 3
+    }
+}
+
+fn Field.work(field: Field, s: Scene, node: u64, free: bool) -> web.picture.Work {
+    let d = s.document
+    let style = s.styles[node]
+    let flood = faded(style.flood_color, style.flood_alpha)
+    match d.tag(node) {
+        "fegaussianblur" => {
+            let (x, y) = field.spread(web.filter.pair(d, node, "stddeviation", 0.0), free)
+            if x < 0.0 || y < 0.0 { .Pass } else { .Blur { x, y } }
+        }
+        "fecolormatrix" => color_matrix(d, node)
+        "feoffset" => {
+            let (x, y) = field.spread((web.filter.amount(d, node, "dx", 0.0), web.filter.amount(d, node, "dy", 0.0)), free)
+            .Offset { x, y }
+        }
+        "femerge" => .Merge
+        "feblend" => .Blend(web.css.blending(d.attr(node, "mode") ?? "normal") ?? .Normal)
+        "fecomposite" => match d.attr(node, "operator") ?? "over" {
+            "in" => .Composite(.In)
+            "out" => .Composite(.Out)
+            "atop" => .Composite(.Atop)
+            "xor" => .Composite(.Xor)
+            "lighter" => .Composite(.Lighter)
+            "arithmetic" => .Arithmetic([web.filter.amount(d, node, "k1", 0.0), web.filter.amount(d, node, "k2", 0.0), web.filter.amount(d, node, "k3", 0.0), web.filter.amount(d, node, "k4", 0.0)])
+            _ => .Composite(.Over)
+        }
+        "feflood" => .Flood(flood)
+        "fedropshadow" => {
+            let (dx, dy) = field.spread((web.filter.amount(d, node, "dx", 2.0), web.filter.amount(d, node, "dy", 2.0)), free)
+            let (x, y) = field.spread(web.filter.pair(d, node, "stddeviation", 2.0), free)
+            let sharp = x < 0.0 || y < 0.0
+            .Shadow { dx, dy, x: if sharp { 0.0 } else { x }, y: if sharp { 0.0 } else { y }, color: flood }
+        }
+        "feturbulence" => {
+            let (x, y) = web.filter.pair(d, node, "basefrequency", 0.0)
+            .Noise(web.picture.Turbulence {
+                x: std.f64.max(x, 0.0), y: std.f64.max(y, 0.0), octaves: std.f64.clamp(web.filter.amount(d, node, "numoctaves", 1.0), 0.0, 10.0).to_u64(), seed: std.f64.trunc(web.css.number((d.attr(node, "seed") ?? "0").trim()) ?? 0.0)
+                fractal: (d.attr(node, "type") ?? "") == "fractalNoise", stitch: (d.attr(node, "stitchtiles") ?? "") == "stitch"
+            })
+        }
+        "fedisplacementmap" => {
+            let scale = web.filter.amount(d, node, "scale", 0.0)
+            let (x, y) = field.spread((scale, scale), free)
+            .Displace { x, y, across: channel_index(d.attr(node, "xchannelselector")), down: channel_index(d.attr(node, "ychannelselector")) }
+        }
+        "fecomponenttransfer" => .Transfer([curve_of(d, node, name) for name in ["fefuncb", "fefuncg", "fefuncr", "fefunca"]])
+        "femorphology" => {
+            let (x, y) = field.spread(web.filter.pair(d, node, "radius", 0.0), free)
+            if x < 0.0 || y < 0.0 { .Pass } else { .Grow { x, y, erodes: (d.attr(node, "operator") ?? "") != "dilate" } }
+        }
+        _ => .Pass
+    }
+}
+
+fn curve_of(d: web.dom.Document, node: u64, name: str) -> web.picture.Curve {
+    let out: web.picture.Curve = .Identity
+    for child in d.nodes[node].children {
+        if d.tag(child) != name { continue }
+        let table = web.filter.numbers(d.attr(child, "tablevalues") ?? "") ?? []
+        out = match d.attr(child, "type") ?? "" {
+            "table" => if table.is_empty() { .Identity } else { .Table(table) }
+            "discrete" => if table.is_empty() { .Identity } else { .Discrete(table) }
+            "linear" => .Linear { slope: web.filter.amount(d, child, "slope", 1.0), intercept: web.filter.amount(d, child, "intercept", 0.0) }
+            "gamma" => .Gamma { amplitude: web.filter.amount(d, child, "amplitude", 1.0), exponent: web.filter.amount(d, child, "exponent", 1.0), offset: web.filter.amount(d, child, "offset", 0.0) }
+            _ => .Identity
+        }
+    }
+    out
+}
+
+fn with_rows(rows: [f64; 9]) -> web.picture.Work {
+    .Matrix([rows[0], rows[1], rows[2], 0.0, 0.0, rows[3], rows[4], rows[5], 0.0, 0.0, rows[6], rows[7], rows[8], 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0])
+}
+
+fn color_matrix(d: web.dom.Document, node: u64) -> web.picture.Work {
+    let kind = d.attr(node, "type") ?? "matrix"
+    if kind == "luminanceToAlpha" { return .Matrix([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2126, 0.7152, 0.0722, 0.0, 0.0]) }
+    let v = web.filter.numbers(d.attr(node, "values") ?? "") ?? []
+    let single = kind == "saturate" || kind == "hueRotate"
+    if v.len() != (if single { 1 } else { 20 }) { return .Pass }
+    if !single { return .Matrix(v) }
+    if kind == "saturate" {
+        let k = v[0]
+        return with_rows([0.213 + 0.787 * k, 0.715 - 0.715 * k, 0.072 - 0.072 * k, 0.213 - 0.213 * k, 0.715 + 0.285 * k, 0.072 - 0.072 * k, 0.213 - 0.213 * k, 0.715 - 0.715 * k, 0.072 + 0.928 * k])
+    }
+    let (sin, cos) = std.f64.sin_cos(v[0] * std.f64.PI / 180.0)
+    with_rows([
+        0.213 + cos * 0.787 - sin * 0.213, 0.715 - cos * 0.715 - sin * 0.715, 0.072 - cos * 0.072 + sin * 0.928
+        0.213 - cos * 0.213 + sin * 0.143, 0.715 + cos * 0.285 + sin * 0.140, 0.072 - cos * 0.072 - sin * 0.283
+        0.213 - cos * 0.213 - sin * 0.787, 0.715 - cos * 0.715 + sin * 0.715, 0.072 + cos * 0.928 + sin * 0.072
+    ])
+}

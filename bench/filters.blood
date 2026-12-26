@@ -1,0 +1,66 @@
+namespace bench.filters
+
+const WIDTH: u64 = 1920
+const HEIGHT: u64 = 1080
+
+fn step(move work: web.picture.Work, move feeds: Vec<web.filter.Feed>, linear: bool) -> web.picture.Primitive {
+    web.picture.Primitive { work, feeds, area: web.picture.Rect { x: 0.0, y: 0.0, w: 1920.0, h: 1080.0 }, linear }
+}
+
+fn noise_of(seed: f64, octaves: u64, rate: f64) -> web.picture.Work { .Noise(web.picture.Turbulence { x: rate, y: rate, octaves, seed, fractal: true, stitch: false }) }
+
+fn picture(move steps: Vec<web.picture.Primitive>) -> web.picture.Picture {
+    let room = web.picture.Rect { x: 0.0, y: 0.0, w: 1920.0, h: 1080.0 }
+    let path: Vec<web.picture.Step> = [.Move { x: 0.0, y: 0.0 }, .Line { x: 1920.0, y: 0.0 }, .Line { x: 1920.0, y: 1080.0 }, .Line { x: 0.0, y: 1080.0 }, .Close]
+    let paint: web.picture.Paint = .Linear { x0: 0.0, y0: 0.0, x1: 1920.0, y1: 1080.0, spread: .Pad, stops: [
+        web.style.Stop { at: 0.0, color: web.style.Rgba { r: 0.1, g: 0.05, b: 0.2, a: 1.0 } }, web.style.Stop { at: 1.0, color: web.style.Rgba { r: 0.9, g: 0.6, b: 0.2, a: 0.7 } },
+    ] }
+    let layer = if steps.is_empty() { web.picture.Layer { opacity: 0.99 } } else { web.picture.Layer { filter: [.Link("f")], graphs: [web.picture.Graph { room, corner: canvas.pt(0.0, 0.0), steps }] } }
+    web.picture.Picture { width: WIDTH, height: HEIGHT, marks: [.Open(layer), .Fill { path, paint, even_odd: false }, .Close] }
+}
+
+fn ms_since(from: u64) -> f64 { (std.perf.now_ns() - from).to_f64() / 1000000.0 }
+
+fn part(name: str, one: web.picture.Picture) needs { std.sys.Stdio } {
+    let best: f64 = 1000000.0
+    for _ in 0..12u64 {
+        let start = std.perf.now_ns()
+        let img = web.paint.paint(one, [])
+        best = std.f64.min(best, ms_since(start))
+        let _ = img.px.len().black_box()
+    }
+    std.sys.Stdio.eprintln("$name $best ms")
+}
+
+fn film(name: str, moving: bool, count: u64) needs { std.sys.Stdio, std.tasks.Tasks } {
+    let store = web.paint.new_store()
+    let start = std.perf.now_ns()
+    let sums = std.tasks.par_map_dynamic([i for i in 0..count], 1, { i =>
+        web.paint.paint_views(picture([step(noise_of(if moving { i.to_f64() } else { 3.0 }, 3, 0.8), [], true)]), [], store).px[4000].to_u64()
+    })
+    std.sys.Stdio.eprintln("$name ${ms_since(start) / count.to_f64()} ms per frame, ${sums.len()} frames")
+    web.paint.close_store(move store)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        part("layer without a filter", picture([]))
+        for linear in [true, false] {
+            let way = if linear { "linearRGB" } else { "sRGB" }
+            part("$way pass", picture([step(.Pass, [.Source], linear)]))
+            part("$way turbulence, 1 octave", picture([step(noise_of(3.0, 1, 0.8), [], linear)]))
+            part("$way turbulence, 3 octaves", picture([step(noise_of(3.0, 3, 0.8), [], linear)]))
+            part("$way turbulence, 5 slow octaves", picture([step(noise_of(3.0, 5, 0.01), [], linear)]))
+            for size in [2.0f64, 8.0, 40.0] { part("$way blur $size", picture([step(.Blur { x: size, y: size }, [.Source], linear)])) }
+            part("$way displacement and 2 octaves", picture([step(noise_of(3.0, 2, 0.01), [], linear), step(.Displace { x: 60.0, y: 60.0, across: 2, down: 1 }, [.Source, .Wire(0)], linear)]))
+            part("$way displacement by itself", picture([step(.Displace { x: 60.0, y: 60.0, across: 2, down: 1 }, [.Source, .Source], linear)]))
+            part("$way color matrix", picture([step(.Matrix([0.3, 0.6, 0.1, 0.0, 0.0, 0.3, 0.6, 0.1, 0.0, 0.0, 0.3, 0.6, 0.1, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]), [.Source], linear)]))
+            part("$way morphology 6", picture([step(.Grow { x: 6.0, y: 6.0, erodes: false }, [.Source], linear)]))
+            part("$way drop shadow 18", picture([step(.Shadow { dx: 10.0, dy: 10.0, x: 18.0, y: 18.0, color: web.style.Rgba { a: 1.0 } }, [.Source], linear)]))
+            part("$way blend", picture([step(.Blend(.Multiply), [.Source, .Source], linear)]))
+        }
+        if std.os.args().len() == 0 { film("still grain on all cores", false, 96) }
+        if std.os.args().len() == 0 { film("moving grain on all cores", true, 96) }
+        0
+    }
+}

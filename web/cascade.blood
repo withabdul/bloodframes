@@ -34,10 +34,10 @@ svg, symbol { overflow: hidden }
 g, path, rect, circle, ellipse, line, polyline, polygon, text, tspan, use, symbol, lineargradient, radialgradient, clippath { transform-origin: 0 0 }
 "#
 
-const SVG_HINTS: [str; 32] = [
+const SVG_HINTS: [str; 35] = [
     "fill", "stroke", "stroke-width", "stroke-dasharray", "stroke-dashoffset", "fill-rule", "opacity", "color", "stroke-linecap", "stroke-linejoin", "fill-opacity", "stroke-opacity"
     "stroke-miterlimit", "clip-path", "clip-rule", "mask", "filter", "paint-order", "vector-effect", "text-anchor", "dominant-baseline", "font-size", "font-family", "font-weight", "font-style"
-    "letter-spacing", "display", "visibility", "stop-color", "stop-opacity", "marker-start", "marker-end"
+    "letter-spacing", "display", "visibility", "stop-color", "stop-opacity", "marker-start", "marker-end", "flood-color", "flood-opacity", "color-interpolation-filters"
 ]
 
 const BROWSER: u64 = 0
@@ -352,7 +352,7 @@ fn is_known_tag(tag: str) -> bool {
         "svg" | "g" | "path" | "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon" | "desc" | "::before" | "::after" => true
         "defs" | "lineargradient" | "radialgradient" | "stop" | "clippath" | "mask" | "use" | "symbol" | "text" | "tspan" => true
         "s" | "del" | "strike" | "sub" | "sup" | "button" => true
-        _ => false
+        _ => web.filter.is_part(tag)
     }
 }
 
@@ -384,6 +384,10 @@ fn Page.check_tags(mut page: Page) {
         }
         if tag.is_empty() || is_known_tag(tag) { continue }
         let line = page.document.nodes[node].line
+        if web.filter.missing_name(tag) is .Some(name) {
+            page.add_finding(finding(.Error, "unsupported-filter", "`<$name>` is not supported in a `<filter>`", page.file, line))
+            continue
+        }
         if is_drawn_tag(tag) || inside_svg(page.document, node) {
             page.add_finding(finding(.Error, "unsupported-tag", "`<$tag>` is not supported", page.file, line))
         } else { page.add_finding(finding(.Warning, "unknown-tag", "`<$tag>` is not a known tag and is drawn like `<span>`", page.file, line)) }
@@ -533,6 +537,29 @@ fn Page.style_nodes(mut page: Page, nodes: [u64]) {
         }
         page.styles[node] = fitted(draft.finish(), above)
         page.drafts[node] = move draft
+    }
+    page.check_filters(nodes)
+}
+
+fn Page.check_filters(mut page: Page, nodes: [u64]) {
+    let linked: Vec<u64> = []
+    let graphs: Vec<u64> = []
+    for node in nodes {
+        if web.css.has_link(page.styles[node].filter) { linked.push(node) }
+        if page.document.is_element(node) && web.filter.is_part(page.document.tag(node)) { graphs.push(node) }
+    }
+    for node in graphs {
+        for p in web.filter.problems(page.document, node) { page.add_finding(finding(p.severity, p.code, p.message, page.file, page.document.nodes[p.node].line)) }
+    }
+    if linked.is_empty() { return }
+    let names = Map.new<str, bool>()
+    for node in page.order {
+        if page.document.attr(node, "id") is .Some(id) && !names.contains(id) { names.insert(id, page.document.tag(node) == "filter") }
+    }
+    for node in linked {
+        for f in page.styles[node].filter {
+            if f is .Link(name) && !(names.lookup(name) ?? false) { page.add_finding(finding(.Warning, "unknown-filter", "No `<filter id=\"$name\">` exists, so the element has no filter", page.file, page.document.nodes[node].line)) }
+        }
     }
 }
 

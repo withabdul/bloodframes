@@ -246,6 +246,7 @@ fn apply_filter(mut img: canvas.Image, filter: web.style.Filter, m: canvas.Affin
         .Invert(k) => tint_image(mut img, gain(1.0 - 2.0 * channel(k), channel(k)))
         .Opacity(k) => fade_image(mut img, k)
         .Shadow(shadow) => drop_shadow(mut img, shadow, m)
+        .Link(_) => {}
     }
 }
 
@@ -255,7 +256,7 @@ fn merged_blurs(filters: [web.style.Filter], scale: f64) -> Vec<web.style.Filter
     for filter in filters {
         if filter is .Blur(next) && !out.is_empty() && out[out.len() - 1] is .Blur(last) {
             out[out.len() - 1] = .Blur(std.f64.hypot(std.f64.min(last, most), std.f64.min(next, most)))
-        } else { out.push(filter) }
+        } else { out.push(filter.clone()) }
     }
     out
 }

@@ -1,0 +1,232 @@
+namespace web.paint
+
+const LATTICE: u64 = 256
+const RANDOM_LAST: i64 = 2147483647
+const LIFT: f64 = 4096.0
+const FARTHEST_CELL: f64 = 1.0e12
+
+struct Lattice { spots: Vec<u64>, across: Vec<f32>, down: Vec<f32> }
+
+struct Weave { x: f64, y: f64, wide: i64, high: i64, wrap_x: i64, wrap_y: i64, stitch: bool }
+
+struct Track { weave: Weave, share: f32, spots: Vec<u64>, left: Vec<u32>, along: Vec<f32>, bend: Vec<f32> }
+
+fn first_seed(seed: f64) -> i64 {
+    let v = std.f64.clamp(seed, -1.0e18, 1.0e18).to_i64()
+    if v <= 0 { v = -(v % (RANDOM_LAST - 1)) + 1 }
+    std.num.min(v, RANDOM_LAST - 1)
+}
+
+fn next_random(seed: i64) -> i64 {
+    let v = 16807 * (seed % 127773) - 2836 * (seed / 127773)
+    if v <= 0 { v + RANDOM_LAST } else { v }
+}
+
+fn Lattice.new(seed: f64) -> Lattice {
+    let out = Lattice { spots: [i % LATTICE for i in 0..LATTICE * 2 + 2], across: Vec.filled<f32>((LATTICE * 2 + 2) * 4, 0.0), down: Vec.filled<f32>((LATTICE * 2 + 2) * 4, 0.0) }
+    let state = first_seed(seed)
+    for channel in 0..4u64 {
+        let slot = if channel == 3 { 3 } else { 2 - channel }
+        let i: u64 = 0
+        while i < LATTICE {
+            state = next_random(state)
+            let x = (state % 512 - 256).to_f64() / 256.0
+            state = next_random(state)
+            let y = (state % 512 - 256).to_f64() / 256.0
+            let size = std.f64.sqrt(x * x + y * y)
+            if size == 0.0 || size > 1.0 { continue }
+            out.across[i * 4 + slot] = (x / size).to_f32()
+            out.down[i * 4 + slot] = (y / size).to_f32()
+            i += 1
+        }
+    }
+    for back in 1..LATTICE {
+        let i = LATTICE - back
+        state = next_random(state)
+        let j = (state % 256).to_u64()
+        let held = out.spots[i]
+        out.spots[i] = out.spots[j]
+        out.spots[j] = held
+    }
+    for i in 0..LATTICE + 2 {
+        out.spots[LATTICE + i] = out.spots[i]
+        for k in 0..4u64 {
+            out.across[(LATTICE + i) * 4 + k] = out.across[i * 4 + k]
+            out.down[(LATTICE + i) * 4 + k] = out.down[i * 4 + k]
+        }
+    }
+    out
+}
+
+fn stitched_rate(rate: f64, size: f64) -> f64 {
+    if rate == 0.0 || size <= 0.0 { return rate }
+    let low = std.f64.floor(size * rate) / size
+    let high = std.f64.ceil(size * rate) / size
+    if low > 0.0 && rate / low < high / rate { low } else { high }
+}
+
+fn weave_of(n: web.picture.Turbulence, tile: web.picture.Rect) -> Weave {
+    let out = Weave { x: n.x, y: n.y, wide: 0, high: 0, wrap_x: 0, wrap_y: 0, stitch: n.stitch }
+    if !n.stitch { return out }
+    out.x = stitched_rate(n.x, tile.w)
+    out.y = stitched_rate(n.y, tile.h)
+    out.wide = whole_cell(tile.w * out.x + 0.5)
+    out.high = whole_cell(tile.h * out.y + 0.5)
+    out.wrap_x = whole_cell(tile.x * out.x + LIFT + out.wide.to_f64())
+    out.wrap_y = whole_cell(tile.y * out.y + LIFT + out.high.to_f64())
+    out
+}
+
+fn Weave.twin(w: Weave) -> Weave { Weave { x: w.x, y: w.y, wide: w.wide, high: w.high, wrap_x: w.wrap_x, wrap_y: w.wrap_y, stitch: w.stitch } }
+
+fn whole_cell(v: f64) -> i64 { std.f64.clamp(std.f64.floor(v), -FARTHEST_CELL, FARTHEST_CELL).to_i64() }
+
+fn Weave.doubled(mut w: Weave) {
+    w.x *= 2.0
+    w.y *= 2.0
+    w.wide *= 2
+    w.high *= 2
+    w.wrap_x = 2 * w.wrap_x - 4096
+    w.wrap_y = 2 * w.wrap_y - 4096
+}
+
+@inline(always)
+fn wrapped(cell: i64, wrap: i64, size: i64, stitch: bool) -> u64 { ((if stitch && cell >= wrap { cell - size } else { cell }) & 255).to_u64() }
+
+@inline(always)
+fn curve(t: f32) -> f32 { t * t * (3.0 - 2.0 * t) }
+
+@inline(always)
+fn blended(a: simd<f32, 4>, b: simd<f32, 4>, k: simd<f32, 4>) -> simd<f32, 4> { std.simd.f32x4.add(a, std.simd.f32x4.mul(std.simd.f32x4.sub(b, a), k)) }
+
+fn track_of(l: Lattice, w: Weave, share: f32, start: f64, step: f64, count: u64) -> Track {
+    let t = Track { weave: w.twin(), share, spots: [], left: Vec.with_capacity<u32>(count), along: Vec.with_capacity<f32>(count), bend: Vec.with_capacity<f32>(count) }
+    let from = start * w.x + LIFT
+    let rate = step * w.x
+    let held: i64 = std.i64.MIN
+    for i in 0..count {
+        let tx = std.f64.clamp(from + rate * i.to_f64(), -FARTHEST_CELL, FARTHEST_CELL)
+        let cell = std.f64.floor(tx)
+        let own = cell.to_i64()
+        if own != held {
+            if t.spots.is_empty() || own != held + 1 || w.stitch { t.spots.push(l.spots[wrapped(own, w.wrap_x, w.wide, w.stitch)]) }
+            t.spots.push(l.spots[wrapped(own + 1, w.wrap_x, w.wide, w.stitch)])
+            held = own
+        }
+        let rx = (tx - cell).to_f32()
+        t.left.push(((t.spots.len() - 2) * 8).to_u32())
+        t.along.push(rx)
+        t.bend.push(curve(rx))
+    }
+    t
+}
+
+fn tracks_of(l: Lattice, n: web.picture.Turbulence, given: Weave, start: f64, step: f64, count: u64) -> Vec<Track> {
+    let out: Vec<Track> = []
+    let w = given.twin()
+    let share: f32 = 1.0
+    for _ in 0..n.octaves {
+        out.push(track_of(l, w, share, start, step, count))
+        w.doubled()
+        share *= 0.5
+    }
+    out
+}
+
+@overflow(wrap)
+fn Lattice.columns(l: Lattice, spots: [u64], by0: u64, by1: u64, ry: f32, mut silk: [f32]) {
+    let sy = std.simd.f32x4.splat(curve(ry))
+    let high = std.simd.f32x4.splat(ry)
+    let low = std.simd.f32x4.splat(ry - 1.0)
+    for i in 0..spots.len() {
+        let top = l.spots[spots[i] + by0] * 4
+        let under = l.spots[spots[i] + by1] * 4
+        std.simd.f32x4.store_slice(blended(std.simd.f32x4.load_slice(l.across, top), std.simd.f32x4.load_slice(l.across, under), sy), mut silk, i * 8)
+        std.simd.f32x4.store_slice(blended(std.simd.f32x4.mul(std.simd.f32x4.load_slice(l.down, top), high), std.simd.f32x4.mul(std.simd.f32x4.load_slice(l.down, under), low), sy), mut silk, i * 8 + 4)
+    }
+}
+
+@overflow(wrap)
+fn Track.add(t: Track, silk: [f32], fractal: bool, mut sums: [f32]) {
+    let count = sums.len() / 4
+    let left = t.left[0..count]
+    let along = t.along[0..count]
+    let bend = t.bend[0..count]
+    let weight = std.simd.f32x4.splat(t.share)
+    for i in 0..count {
+        let at = left[i].to_u64()
+        let own = silk[at..at + 16]
+        let near = std.simd.f32x4.fma(std.simd.f32x4.load_slice(own, 0), std.simd.f32x4.splat(along[i]), std.simd.f32x4.load_slice(own, 4))
+        let far = std.simd.f32x4.fma(std.simd.f32x4.load_slice(own, 8), std.simd.f32x4.splat(along[i] - 1.0), std.simd.f32x4.load_slice(own, 12))
+        let found = blended(near, far, std.simd.f32x4.splat(bend[i]))
+        std.simd.f32x4.store_slice(std.simd.f32x4.fma(if fractal { found } else { std.simd.f32x4.abs(found) }, weight, std.simd.f32x4.load_slice(sums, i * 4)), mut sums, i * 4)
+    }
+}
+
+fn Lattice.add_row(l: Lattice, t: Track, y: f64, fractal: bool, mut silk: Vec<f32>, mut sums: [f32]) {
+    let w: view Weave = t.weave
+    let ty = std.f64.clamp(y * w.y + LIFT, -FARTHEST_CELL, FARTHEST_CELL)
+    let cell = std.f64.floor(ty)
+    let own = cell.to_i64()
+    if silk.len() < t.spots.len() * 8 { silk = Vec.filled<f32>(t.spots.len() * 8, 0.0) }
+    l.columns(t.spots, wrapped(own, w.wrap_y, w.high, w.stitch), wrapped(own + 1, w.wrap_y, w.high, w.stitch), (ty - cell).to_f32(), mut silk)
+    t.add(silk, fractal, mut sums)
+}
+
+fn weave_image(n: web.picture.Turbulence, tile: web.picture.Rect, back: canvas.Affine, w: u64, h: u64, area: canvas.Region, linear: bool, t: Tone) -> canvas.Image {
+    let img = canvas.Image.blank(w, h)
+    if no_area(area) { return img }
+    let l = Lattice.new(n.seed)
+    let weave = weave_of(n, tile)
+    let count = area.x1 - area.x0
+    let sums = Vec.filled<f32>(count * 4, 0.0)
+    let silk: Vec<f32> = []
+    let table: [u8] = if linear { t.codes } else { t.plain }
+    let half = std.simd.f32x4.splat(if n.fractal { 0.5 } else { 0.0 })
+    let gain = std.simd.f32x4.splat(if n.fractal { 0.5 } else { 1.0 })
+    let flat = back.b == 0.0 && back.c == 0.0
+    let tracks = tracks_of(l, n, weave, back.apply(canvas.pt(area.x0.to_f64(), 0.0)).x, back.a, if flat { count } else { 0 })
+    for y in area.y0..area.y1 {
+        for v in mut sums { v = 0.0 }
+        if flat { for track in tracks { l.add_row(track, back.d * y.to_f64() + back.f, n.fractal, mut silk, mut sums) } } else {
+            for i in 0..count {
+                let p = back.apply(canvas.pt((area.x0 + i).to_f64(), y.to_f64()))
+                let sum = std.simd.f32x4.splat(0.0)
+                for track in tracks {
+                    let found = l.spot(track.weave, p)
+                    sum = std.simd.f32x4.fma(if n.fractal { found } else { std.simd.f32x4.abs(found) }, std.simd.f32x4.splat(track.share), sum)
+                }
+                std.simd.f32x4.store_slice(sum, mut sums, i * 4)
+            }
+        }
+        weave_row(mut img.px[(y * w + area.x0) * 4..(y * w + area.x1) * 4], sums, gain, half, table, linear)
+    }
+    img
+}
+
+@inline(always)
+@overflow(wrap)
+fn Lattice.corner(l: Lattice, spot: u64, x: f32, y: f32) -> simd<f32, 4> {
+    std.simd.f32x4.add(std.simd.f32x4.mul(std.simd.f32x4.load_slice(l.across, spot * 4), std.simd.f32x4.splat(x)), std.simd.f32x4.mul(std.simd.f32x4.load_slice(l.down, spot * 4), std.simd.f32x4.splat(y)))
+}
+
+fn Lattice.spot(l: Lattice, w: Weave, p: canvas.Pt) -> simd<f32, 4> {
+    let tx = std.f64.clamp(p.x * w.x + LIFT, -FARTHEST_CELL, FARTHEST_CELL)
+    let ty = std.f64.clamp(p.y * w.y + LIFT, -FARTHEST_CELL, FARTHEST_CELL)
+    let cx = std.f64.floor(tx).to_i64()
+    let cy = std.f64.floor(ty).to_i64()
+    let rx = (tx - cx.to_f64()).to_f32()
+    let ry = (ty - cy.to_f64()).to_f32()
+    let i = l.spots[wrapped(cx, w.wrap_x, w.wide, w.stitch)]
+    let j = l.spots[wrapped(cx + 1, w.wrap_x, w.wide, w.stitch)]
+    let by0 = wrapped(cy, w.wrap_y, w.high, w.stitch)
+    let by1 = wrapped(cy + 1, w.wrap_y, w.high, w.stitch)
+    let sx = std.simd.f32x4.splat(curve(rx))
+    let top = blended(l.corner(l.spots[i + by0], rx, ry), l.corner(l.spots[j + by0], rx - 1.0, ry), sx)
+    let low = blended(l.corner(l.spots[i + by1], rx, ry - 1.0), l.corner(l.spots[j + by1], rx - 1.0, ry - 1.0), sx)
+    blended(top, low, std.simd.f32x4.splat(curve(ry)))
+}
+
+fn weave_row(mut line: [u8], sums: [f32], gain: simd<f32, 4>, half: simd<f32, 4>, table: [u8], linear: bool) {
+    for i in 0..sums.len() / 4 { std.bytes.store_u32_le_slice(mut line, i * 4, store_whole(table, linear, std.simd.f32x4.fma(std.simd.f32x4.load_slice(sums, i * 4), gain, half))) }
+}

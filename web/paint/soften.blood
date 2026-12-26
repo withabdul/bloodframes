@@ -1,0 +1,164 @@
+namespace web.paint
+
+const STRIP: u64 = 16
+
+struct Cloth { w: u64, h: u64, px: Vec<f32> }
+
+@inline(always)
+fn put_lanes(mut out: [f32], src: [f32], at: u64, lane: u64, sum: [f32], near: Option<u64>, far: Option<u64>, k: Kernel) {
+    for i in 0..lane { out[at + i] = sum[i] * k.scale }
+    let edge = k.edge * k.scale
+    if near is .Some(from) { for i in 0..lane { out[at + i] += src[from + i] * edge } }
+    if far is .Some(from) { for i in 0..lane { out[at + i] += src[from + i] * edge } }
+}
+
+fn smear_lanes(src: [f32], count: u64, lane: u64, k: Kernel, mut out: [f32], mut sum: [f32]) {
+    for i in 0..lane { sum[i] = 0.0 }
+    for y in 0..std.num.min(k.reach, count) { for i in 0..lane { sum[i] += src[y * lane + i] } }
+    for y in 0..count {
+        let ahead = y + k.reach
+        if ahead < count {
+            let from = src[ahead * lane..(ahead + 1) * lane]
+            for i in 0..lane { sum[i] += from[i] }
+        }
+        put_lanes(mut out, src, y * lane, lane, sum, if y > k.reach { .Some((y - k.reach - 1) * lane) } else { .None }, if ahead + 1 < count { .Some((ahead + 1) * lane) } else { .None }, k)
+        if y >= k.reach {
+            let from = src[(y - k.reach) * lane..(y - k.reach + 1) * lane]
+            for i in 0..lane { sum[i] -= from[i] }
+        }
+    }
+}
+
+fn smear_pixels(src: [f32], k: Kernel, mut out: [f32]) {
+    let count = src.len() / 4
+    let zero = std.simd.f32x4.splat(0.0)
+    let edge = std.simd.f32x4.splat(k.edge)
+    let scale = std.simd.f32x4.splat(k.scale)
+    let sum = zero
+    for x in 0..std.num.min(k.reach, count) { sum = std.simd.f32x4.add(sum, std.simd.f32x4.load_slice(src, x * 4)) }
+    for x in 0..count {
+        let ahead = x + k.reach
+        if ahead < count { sum = std.simd.f32x4.add(sum, std.simd.f32x4.load_slice(src, ahead * 4)) }
+        let sides = if ahead + 1 < count { std.simd.f32x4.load_slice(src, ahead * 4 + 4) } else { zero }
+        if x > k.reach { sides = std.simd.f32x4.add(sides, std.simd.f32x4.load_slice(src, (x - k.reach - 1) * 4)) }
+        std.simd.f32x4.store_slice(std.simd.f32x4.mul(std.simd.f32x4.add(sum, std.simd.f32x4.mul(sides, edge)), scale), mut out, x * 4)
+        if x >= k.reach { sum = std.simd.f32x4.sub(sum, std.simd.f32x4.load_slice(src, (x - k.reach) * 4)) }
+    }
+}
+
+fn is_still(k: Kernel) -> bool { k.reach == 0 && k.edge <= 0.0 }
+
+fn Cloth.soften_rows(mut c: Cloth, k: Kernel) {
+    if is_still(k) { return }
+    let stride = c.w * 4
+    let first = Vec.filled<f32>(stride, 0.0)
+    let second = Vec.filled<f32>(stride, 0.0)
+    for y in 0..c.h {
+        smear_pixels(c.px[y * stride..(y + 1) * stride], k, mut first)
+        smear_pixels(first, k, mut second)
+        smear_pixels(second, k, mut c.px[y * stride..(y + 1) * stride])
+    }
+}
+
+fn Cloth.soften_columns(mut c: Cloth, k: Kernel) {
+    if is_still(k) { return }
+    let first = Vec.filled<f32>(c.h * STRIP * 4, 0.0)
+    let second = Vec.filled<f32>(c.h * STRIP * 4, 0.0)
+    let sum = Vec.filled<f32>(STRIP * 4, 0.0)
+    let x: u64 = 0
+    while x < c.w {
+        let lane = std.num.min(STRIP, c.w - x) * 4
+        let size = c.h * lane
+        for y in 0..c.h {
+            let at = (y * c.w + x) * 4
+            for i in 0..lane { first[y * lane + i] = c.px[at + i] }
+        }
+        smear_lanes(first[0..size], c.h, lane, k, mut second[0..size], mut sum[0..lane])
+        smear_lanes(second[0..size], c.h, lane, k, mut first[0..size], mut sum[0..lane])
+        smear_lanes(first[0..size], c.h, lane, k, mut second[0..size], mut sum[0..lane])
+        for y in 0..c.h {
+            let at = (y * c.w + x) * 4
+            for i in 0..lane { c.px[at + i] = second[y * lane + i] }
+        }
+        x += STRIP
+    }
+}
+
+fn cloth_of(img: canvas.Image, table: [f32], shrink_x: u64, shrink_y: u64) -> Cloth {
+    let w = (img.w + shrink_x - 1) / shrink_x
+    let h = (img.h + shrink_y - 1) / shrink_y
+    let c = Cloth { w, h, px: Vec.filled<f32>(w * h * 4, 0.0) }
+    let share = std.simd.f32x4.splat(1.0 / (shrink_x * shrink_y).to_f32())
+    for y in 0..img.h {
+        let base = y / shrink_y * w
+        let line = img.px[y * img.w * 4..(y + 1) * img.w * 4]
+        for cell in 0..w {
+            let sum = std.simd.f32x4.splat(0.0)
+            for x in cell * shrink_x..std.num.min((cell + 1) * shrink_x, img.w) {
+                let p = std.bytes.load_u32_le(line, x * 4)
+                if p != 0 { sum = std.simd.f32x4.add(sum, load_color(table, p)) }
+            }
+            let at = (base + cell) * 4
+            std.simd.f32x4.store_slice(std.simd.f32x4.add(std.simd.f32x4.load_slice(c.px, at), std.simd.f32x4.mul(sum, share)), mut c.px, at)
+        }
+    }
+    c
+}
+
+@derive(Copy)
+struct Lerp { low: u64, high: u64, k: f32 }
+
+fn lerps(count: u64, size: u64, shrink: u64) -> Vec<Lerp> {
+    let out = Vec.with_capacity<Lerp>(count)
+    let last = size.to_f64() - 1.0
+    for i in 0..count {
+        let at = (i.to_f64() + 0.5) / shrink.to_f64() - 0.5
+        let low = std.f64.floor(at)
+        out.push(Lerp { low: std.f64.clamp(low, 0.0, last).to_u64(), high: std.f64.clamp(low + 1.0, 0.0, last).to_u64(), k: (at - low).to_f32() })
+    }
+    out
+}
+
+fn Cloth.lay(c: Cloth, mut img: canvas.Image, table: [u8], linear: bool, shrink_x: u64, shrink_y: u64) {
+    let across = lerps(img.w, c.w, shrink_x)
+    let down = lerps(img.h, c.h, shrink_y)
+    let row = Vec.filled<f32>(c.w * 4, 0.0)
+    let stride = c.w * 4
+    for y in 0..img.h {
+        let v = down[y]
+        between_rows(c.px[v.low * stride..(v.low + 1) * stride], c.px[v.high * stride..(v.high + 1) * stride], v.k, mut row)
+        lay_cloth(mut img.px[y * img.w * 4..(y + 1) * img.w * 4], row, across, table, linear, shrink_x == 1)
+    }
+}
+
+fn between_rows(low: [f32], high: [f32], k: f32, mut out: [f32]) {
+    let count = out.len()
+    let a = low[0..count]
+    let b = high[0..count]
+    for i in 0..count { out[i] = a[i] + (b[i] - a[i]) * k }
+}
+
+@overflow(wrap)
+fn lay_cloth(mut line: [u8], row: [f32], across: [Lerp], table: [u8], linear: bool, direct: bool) {
+    for x in 0..line.len() / 4 {
+        let color = if direct { std.simd.f32x4.load_slice(row, x * 4) } else {
+            let u = across[x]
+            blended(std.simd.f32x4.load_slice(row, u.low * 4), std.simd.f32x4.load_slice(row, u.high * 4), std.simd.f32x4.splat(u.k))
+        }
+        std.bytes.store_u32_le_slice(mut line, x * 4, store_color(table, linear, color))
+    }
+}
+
+fn Sheet.soften(mut sheet: Sheet, x: f64, y: f64, t: Tone) {
+    let across = if x > 0.05 { std.f64.min(x, MOST_SIGMA) } else { 0.0 }
+    let down = if y > 0.05 { std.f64.min(y, MOST_SIGMA) } else { 0.0 }
+    if (across == 0.0 && down == 0.0) || sheet.img.w == 0 || sheet.img.h == 0 { return }
+    let shrink_x = shrink_for(across)
+    let shrink_y = shrink_for(down)
+    let shares: [f32] = if sheet.linear { t.lights } else { t.shares }
+    let c = cloth_of(sheet.img, shares, shrink_x, shrink_y)
+    if across > 0.0 { c.soften_rows(kernel_for(across, shrink_x)) }
+    if down > 0.0 { c.soften_columns(kernel_for(down, shrink_y)) }
+    let table: [u8] = if sheet.linear { t.codes } else { t.plain }
+    c.lay(mut sheet.img, table, sheet.linear, shrink_x, shrink_y)
+}

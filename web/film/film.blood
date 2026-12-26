@@ -309,9 +309,9 @@ fn Film.compose(film: Film, page: web.cascade.Page, styles: Vec<web.style.Style>
     web.compose.compose(scene, film.width, film.height, mut outlines)
 }
 
-pub fn Film.paint(film: Film, batch: media.video.Batch, frame: u64) -> canvas.Image needs { text.Shaper } {
+pub fn Film.paint(film: Film, batch: media.video.Batch, frame: u64, store: std.sync.Mutex<web.paint.Store>) -> canvas.Image needs { text.Shaper } {
     let outlines = text.Outlines.new()
-    film.paint_picture(film.picture(frame.to_f64() / film.fps.to_f64(), mut outlines), batch, frame, [])
+    film.paint_picture(film.picture(frame.to_f64() / film.fps.to_f64(), mut outlines), batch, frame, [], store)
 }
 
 fn is_reduced(picture: web.picture.Picture, source: u64) -> bool {
@@ -329,16 +329,16 @@ fn canvas_source(picture: web.picture.Picture, source: u64, frame: u64) -> web.p
     if is_reduced(picture, source) { web.paint.Source.new(move img) } else { web.paint.Source.flat(move img) }
 }
 
-fn Film.paint_shot(film: Film, shot: script.Shot, batch: media.video.Batch, frame: u64) -> canvas.Image needs { text.Shaper, script.ScriptHost } {
+fn Film.paint_shot(film: Film, shot: script.Shot, batch: media.video.Batch, frame: u64, store: std.sync.Mutex<web.paint.Store>) -> canvas.Image needs { text.Shaper, script.ScriptHost } {
     let outlines = text.Outlines.new()
     let picture = film.compose(shot.page, shot.styles, shot.shelf, mut outlines)
     let first = film.stills.len() + film.clips.len()
     let drawn: Vec<web.paint.Source> = []
     for i in 0..shot.frames.len() { drawn.push(canvas_source(picture, first + i, shot.frames[i])) }
-    film.paint_picture(picture, batch, frame, drawn)
+    film.paint_picture(picture, batch, frame, drawn, store)
 }
 
-fn Film.paint_picture(film: Film, picture: web.picture.Picture, batch: media.video.Batch, frame: u64, drawn: Vec<web.paint.Source>) -> canvas.Image {
+fn Film.paint_picture(film: Film, picture: web.picture.Picture, batch: media.video.Batch, frame: u64, drawn: Vec<web.paint.Source>, store: std.sync.Mutex<web.paint.Store>) -> canvas.Image {
     let live: Vec<web.paint.Source> = []
     for i in 0..film.clips.len() {
         live.push(if batch.image(i, frame) is .Some(img) { web.paint.Source.flat(img.to_owned()) } else { web.paint.Source { levels: [] } })
@@ -356,12 +356,14 @@ fn Film.paint_picture(film: Film, picture: web.picture.Picture, batch: media.vid
         let canvas_view: view web.paint.Source = drawn[i]
         shown.push(canvas_view)
     }
-    web.paint.paint_views(picture, shown)
+    web.paint.paint_views(picture, shown, store)
 }
 
 pub layer FilmPainter(move film: Film): Painter needs { text.Shaper, script.ScriptHost } {
+    let store: std.sync.Mutex<web.paint.Store> = web.paint.new_store()
+    defer web.paint.close_store(move store)
     fn paint(batch: media.video.Batch, shots: [script.Shot], first: u64, frame: u64) -> canvas.Image {
-        if shots.is_empty() { film.paint(batch, frame) } else { film.paint_shot(shots[frame - first], batch, frame) }
+        if shots.is_empty() { film.paint(batch, frame, store) } else { film.paint_shot(shots[frame - first], batch, frame, store) }
     }
 }
 
@@ -414,7 +416,9 @@ fn Film.draw_from(mut film: Film, mut reel: media.video.Reel, frame: u64) -> can
         shots.push(s.shoot(frame.to_f64() / film.fps.to_f64()))
         s.settle()
     }
-    let img = if shots.is_empty() { film.paint(batch, frame) } else { film.paint_shot(shots[0], batch, frame) }
+    let store = web.paint.new_store()
+    let img = if shots.is_empty() { film.paint(batch, frame, store) } else { film.paint_shot(shots[0], batch, frame, store) }
+    web.paint.close_store(move store)
     for s in film.scripted { s.release(shots) }
     img
 }

@@ -119,6 +119,15 @@ fn with_spread(c: [f64; 3], spread: f64) -> [f64; 3] {
     out
 }
 
+fn blend_look(mode: web.style.Blend, top: [f64; 3], under: [f64; 3]) -> [f64; 3] {
+    match mode {
+        .Hue => with_light(with_spread(top, spread_of(under)), light_of(under))
+        .Saturation => with_light(with_spread(under, spread_of(top)), light_of(under))
+        .Color => with_light(top, light_of(under))
+        _ => with_light(under, light_of(top))
+    }
+}
+
 fn blend_whole(mode: web.style.Blend, src: u32, dst: u32, k: f64) -> u32 {
     let sa = part(src, 24)
     let da = part(dst, 24)
@@ -129,12 +138,7 @@ fn blend_whole(mode: web.style.Blend, src: u32, dst: u32, k: f64) -> u32 {
         top[i] = std.f64.min(part(src, shift) / sa, 1.0)
         under[i] = std.f64.min(part(dst, shift) / da, 1.0)
     }
-    let mixed = match mode {
-        .Hue => with_light(with_spread(top, spread_of(under)), light_of(under))
-        .Saturation => with_light(with_spread(under, spread_of(top)), light_of(under))
-        .Color => with_light(top, light_of(under))
-        _ => with_light(under, light_of(top))
-    }
+    let mixed = blend_look(mode, top, under)
     let a = sa * k
     let out = byte(a + da - a * da) << 24
     for i in 0..3u64 { out = out | (byte(top[i] * a * (1.0 - da) + under[i] * da * (1.0 - a) + a * da * mixed[i]) << (16 - i.to_u32() * 8)) }

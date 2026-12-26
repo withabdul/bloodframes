@@ -67,7 +67,7 @@ fn paint_shape(s: Scene, mut w: Work, node: u64, frame: web.picture.Rect) needs 
     let layered = !style.transform.is_empty() || style.opacity < 1.0 || !style.filter.is_empty() || style.blend != .Normal || has_shape
     let scale = w.steady
     if layered {
-        let own = if style.svg_own_box || has_shape { shape_box(s, node, frame) ?? frame } else { frame }
+        let own = if style.svg_own_box || has_shape || web.css.has_link(style.filter) { shape_box(s, node, frame) ?? frame } else { frame }
         let base = if style.svg_own_box { own } else { frame }
         let transform = matrix(style, base, base)
         w.steady *= transform.size()
@@ -81,7 +81,8 @@ fn paint_shape(s: Scene, mut w: Work, node: u64, frame: web.picture.Rect) needs 
                 even_odd = is_even_odd(cut)
             }
         }
-        w.open(web.picture.Layer { transform, opacity: if w.clipping { 1.0 } else { style.opacity }, filter: if w.clipping { [] } else { style.filter.clone() }, blend: if w.clipping { .Normal } else { style.blend }, clip, even_odd, effects })
+        let chain = chain_of(s, mut w, if w.clipping { web.style.Style {}.filter } else { style.filter }, Field { own, corner: canvas.pt(0.0, 0.0), wide: frame.w, high: frame.h })
+        w.open(web.picture.Layer { transform, opacity: if w.clipping { 1.0 } else { style.opacity }, filter: move chain.filters, graphs: move chain.graphs, blend: if w.clipping { .Normal } else { style.blend }, clip, even_odd, effects })
     }
     let tag = s.document.tag(node)
     if is_group(tag) { paint_group(s, mut w, node, tag, frame) } else if tag == "text" { paint_letters(s, mut w, node, frame) } else if style.visible { ink_shape(s, mut w, node, style, frame) }

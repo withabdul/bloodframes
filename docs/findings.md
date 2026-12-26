@@ -64,6 +64,11 @@ A test compares this table with the codes in the source.
 | `animation-jumps` | warning | Two keyframes cannot be mixed, so the value jumps in the middle | Use the same functions in the same order in each keyframe |
 | `no-transition` | warning | `transition` does not run | Use `@keyframes` or a GSAP tween |
 | `no-effect` | warning | The property or attribute does nothing in a video, for example `cursor`, `onclick`, or `data-automation` on an element that is not a video or a sound | Remove it, or ignore the message |
+| `unsupported-filter` | error | A step of an SVG `<filter>` is not supported, for example `feImage` | See [css.md](css.md#svg-filters) for the steps that work |
+| `unknown-filter` | warning | `filter: url(#name)` names a `<filter>` that is not there. The element has no filter | Add the `<filter>`, or correct the name |
+| `filter-value` | warning | An attribute in a `<filter>` has a wrong value. The default is used | Correct the value |
+| `filter-input` | warning | `in` or `in2` names a `result` that is not above this step | Use `SourceGraphic`, `SourceAlpha` or an earlier `result` |
+| `filter-limit` | error | A `<filter>` has more than 200 steps or 1000 inputs, or needs more than 16 pictures at the same time | Use fewer steps, or put a second filter on a parent element |
 
 ## Fonts and files
 

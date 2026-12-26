@@ -34,7 +34,7 @@ If `lint` gives no findings, look at some snapshots before the render. The pictu
 ## What does not work
 
 - `data-color-grading`, `data-hf-audio-fx`, and the lanes `volume` and `fx.*` in `data-automation`. `lint` gives `unsupported-attribute`.
-- CSS such as `@container`, `@layer`, `position: sticky`, vertical text, and SVG `<filter>`, `<pattern>` and `<textPath>`. See [css.md](css.md).
+- CSS such as `@container`, `@layer`, `position: sticky`, vertical text, and SVG `<pattern>` and `<textPath>`. In an SVG `<filter>`, `feImage`, `feTile`, `feConvolveMatrix` and lighting do not work. See [css.md](css.md).
 - Browser parts such as web workers, WebAssembly, WebGPU and `Intl.DateTimeFormat`. See [scripts.md](scripts.md#what-is-not-there).
 - Output other than MP4, and transparent video.
 - Values for variables on the command line.

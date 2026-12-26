@@ -88,6 +88,7 @@ fn mix_filter(a: web.style.Filter, b: web.style.Filter, k: f64) -> Option<web.st
         (.Invert(x), .Invert(y)) => .Some(.Invert(std.f64.clamp(blend(x, y, k), 0.0, 1.0)))
         (.Opacity(x), .Opacity(y)) => .Some(.Opacity(std.f64.clamp(blend(x, y, k), 0.0, 1.0)))
         (.Shadow(x), .Shadow(y)) => .Some(.Shadow(mix_shadows([x], [y], k)[0]))
+        (.Link(x), .Link(y)) => if x == y { .Some(.Link(x.clone())) } else { .None }
         _ => .None
     }
 }
@@ -104,11 +105,14 @@ fn no_filter(like: web.style.Filter) -> web.style.Filter {
         .Invert(_) => .Invert(0.0)
         .Opacity(_) => .Opacity(1.0)
         .Shadow(_) => .Shadow(web.style.Shadow { x: 0.0, y: 0.0, blur: 0.0, spread: 0.0, color: web.style.Rgba {} })
+        .Link(name) => .Link(name.clone())
     }
 }
 
 pub fn filters_match(a: [web.style.Filter], b: [web.style.Filter]) -> bool {
     for i in 0..std.num.min(a.len(), b.len()) { if mix_filter(a[i], b[i], 0.0).is_none() { return false } }
+    for i in b.len()..a.len() { if a[i] is .Link(_) { return false } }
+    for i in a.len()..b.len() { if b[i] is .Link(_) { return false } }
     true
 }
 
@@ -116,8 +120,8 @@ fn mix_filters(a: [web.style.Filter], b: [web.style.Filter], k: f64) -> Vec<web.
     if !filters_match(a, b) { return if k < 0.5 { a.to_vec() } else { b.to_vec() } }
     let out: Vec<web.style.Filter> = []
     for i in 0..std.num.max(a.len(), b.len()) {
-        let from = if i < a.len() { a[i] } else { no_filter(b[i]) }
-        let to = if i < b.len() { b[i] } else { no_filter(a[i]) }
+        let from = if i < a.len() { a[i].clone() } else { no_filter(b[i]) }
+        let to = if i < b.len() { b[i].clone() } else { no_filter(a[i]) }
         if mix_filter(from, to, k) is .Some(f) { out.push(f) }
     }
     out
@@ -406,6 +410,8 @@ fn Draft.mix_number(mut d: Draft, a: Draft, b: Draft, name: str, k: f64) -> bool
         "stroke-opacity" => { d.style.svg_stroke_alpha = blend(x.svg_stroke_alpha, y.svg_stroke_alpha, k) }
         "stop-opacity" => { d.style.stop_alpha = blend(x.stop_alpha, y.stop_alpha, k) }
         "stop-color" => { d.style.stop_color = mix_color(x.stop_color, y.stop_color, k) }
+        "flood-opacity" => { d.style.flood_alpha = blend(x.flood_alpha, y.flood_alpha, k) }
+        "flood-color" => { d.style.flood_color = mix_color(x.flood_color, y.flood_color, k) }
         "outline-width" => { d.style.outline_width = std.f64.max(blend(x.outline_width, y.outline_width, k), 0.0) }
         "outline-offset" => { d.style.outline_offset = blend(x.outline_offset, y.outline_offset, k) }
         "outline-color" => {
@@ -581,6 +587,7 @@ fn Draft.copy_choice(mut d: Draft, from: Draft, name: str) {
         "stroke-linecap" => { d.style.svg_cap = s.svg_cap }
         "stroke-linejoin" => { d.style.svg_join = s.svg_join }
         "clip-rule" => { d.style.svg_cut_even_odd = s.svg_cut_even_odd }
+        "color-interpolation-filters" => { d.style.filters_in_srgb = s.filters_in_srgb }
         "paint-order" => { d.style.svg_stroke_first = s.svg_stroke_first }
         "transform-box" => { d.style.svg_own_box = s.svg_own_box }
         "vector-effect" => { d.style.svg_steady = s.svg_steady }
