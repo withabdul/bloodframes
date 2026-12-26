@@ -6,9 +6,14 @@ pub struct Shelves { shelf: web.compose.Shelf, stills: Vec<web.paint.Source>, by
 
 pub struct Report { file: str, findings: Vec<web.dom.Finding> }
 
+const LONGEST_MESSAGE: u64 = 600
+
+fn shortened(message: str) -> str { if message.len() <= LONGEST_MESSAGE { message.clone() } else { "${message[0..message.floor_char_boundary(LONGEST_MESSAGE)]}..." } }
+
 pub fn Report.add(mut r: Report, severity: web.dom.Severity, code: str, message: str, file: str, line: u64) {
-    for known in r.findings { if known.line == line && known.code == code && known.message == message && known.file == file { return } }
-    r.findings.push(web.dom.Finding { severity, code: code.clone(), message: message.clone(), file: file.clone(), line })
+    let short = shortened(message)
+    for known in r.findings { if known.line == line && known.code == code && known.message == short && known.file == file { return } }
+    r.findings.push(web.dom.Finding { severity, code: code.clone(), message: move short, file: file.clone(), line })
 }
 
 pub fn Report.add_all(mut r: Report, more: [web.dom.Finding]) { for f in more { r.add(f.severity, f.code, f.message, f.file, f.line) } }

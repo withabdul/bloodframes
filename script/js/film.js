@@ -121,6 +121,7 @@
     baseline = { nodes: bf.saveDocument(), clock: bf.saveClock(), extras: bf.saveExtras() };
     bf.primed = true;
     filmTime = -1;
+    bf.flushPens();
     return bf.flush();
   };
 
@@ -157,6 +158,7 @@
       show(0);
     }
     if (t > filmTime) show(t);
+    bf.flushPens();
     const changes = bf.flush();
     return bf.isDrawing() ? `${changes}${changes ? "\x1e" : ""}w\x1f` : changes;
   };

@@ -452,6 +452,7 @@
   bf.isDrawing = () => frameWork > 0;
   const takeReports = bf.takeReports;
   bf.takeReports = () => {
+    bf.flushPens();
     if (frameWork > 0) bf.report("error", "slow-frame", "The work that `hf-seek` waits for does not end without a timer or the network", "");
     frameWork = 0;
     return takeReports();

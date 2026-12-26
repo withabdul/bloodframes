@@ -1,0 +1,108 @@
+namespace canvas2d
+
+const ALIGN_LEFT: u64 = 0
+const ALIGN_RIGHT: u64 = 1
+const ALIGN_CENTER: u64 = 2
+const TOP: u64 = 1
+const HANGING: u64 = 2
+const MIDDLE: u64 = 3
+const IDEOGRAPHIC: u64 = 4
+const BOTTOM: u64 = 5
+const HANGING_PART: f64 = 0.8
+
+struct Words { width: f64, steps: Vec<web.picture.Step>, notices: Vec<text.Notice> }
+
+@derive(Copy)
+struct Lines { ascent: f64, descent: f64 }
+
+fn set_words(value: str, style: text.TextStyle, spacing: f64, fonts: text.FontSet, mut outlines: text.Outlines) -> Words needs { text.Shaper } {
+    let own = text.TextStyle { letter_spacing: spacing, white_space: .Some(.Pre), ..style.clone() }
+    let paragraph = text.Paragraph.new(fonts, [.Text { value: value.clone(), style: move own }], .Pre)
+    let steps: Vec<web.picture.Step> = []
+    let pen: f64 = 0.0
+    for run in paragraph.runs {
+        let glyphs = Vec.with_capacity<text.Glyph>(run.glyphs.len())
+        let start = pen
+        for g in run.glyphs {
+            glyphs.push(text.Glyph { id: g.id, x: pen - start + g.dx, y: g.dy, advance: g.advance, at: g.at, space: false })
+            pen += g.advance
+        }
+        let part = text.Part { item: 0, look: run.look, size: run.size, x: start, width: pen - start, start: 0, end: 0, is_box: false, glyphs: move glyphs }
+        outlines.append(fonts, part, 0.0, 0.0, mut steps)
+    }
+    Words { width: pen, steps: move steps, notices: paragraph.notices.clone() }
+}
+
+fn lines_of(style: text.TextStyle, fonts: text.FontSet) -> Lines needs { text.Shaper } {
+    let m = fonts.metrics(style)
+    Lines { ascent: m.ascent, descent: std.f64.abs(m.descent) }
+}
+
+fn Lines.shift(lines: Lines, baseline: u64, size: f64) -> f64 {
+    let whole = std.f64.max(lines.ascent + lines.descent, 0.000001)
+    let up = lines.ascent / whole * size
+    let down = lines.descent / whole * size
+    match baseline {
+        TOP => up
+        HANGING => lines.ascent * HANGING_PART
+        MIDDLE => (up - down) * 0.5
+        IDEOGRAPHIC => -lines.descent
+        BOTTOM => -down
+        _ => 0.0
+    }
+}
+
+fn aligned(width: f64, align: u64) -> f64 {
+    match align {
+        ALIGN_RIGHT => -width
+        ALIGN_CENTER => -width * 0.5
+        _ => 0.0
+    }
+}
+
+fn Words.box(w: Words) -> web.paint.Box { web.paint.steps_box(w.steps, canvas.Affine {}) }
+
+fn measured(w: Words, style: text.TextStyle, state: State, fonts: text.FontSet) -> str needs { text.Shaper } {
+    let lines = lines_of(style, fonts)
+    let shift = lines.shift(state.baseline, style.size)
+    let left = aligned(w.width, state.align)
+    let box = w.box()
+    let ink = if box.is_empty() { web.paint.Box { x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0 } } else { box }
+    let em = lines.shift(TOP, style.size)
+    let rows = [w.width, -(ink.x0 + left), ink.x1 + left, -(ink.y0 + shift), ink.y1 + shift, lines.ascent - shift, lines.descent + shift,
+        em - shift, style.size - em + shift, lines.ascent * HANGING_PART - shift, -shift, -lines.descent - shift]
+    std.text.join(["${if v == 0.0 { 0.0 } else { v }}" for v in rows], " ")
+}
+
+fn font_from(value: str) -> Option<text.TextStyle> {
+    let draft = web.css.Draft.new()
+    draft.style.font_size = 10.0
+    let known = draft.set("font", value, web.css.Units { em: 10.0 })
+    if !(known is .Applied | .Approximate) || draft.style.font_family.is_empty() || !(draft.style.font_size >= 0.0) { return .None }
+    .Some(text.TextStyle { families: draft.style.font_family.clone(), size: draft.style.font_size, weight: draft.style.font_weight, italic: draft.style.italic })
+}
+
+fn family_name(name: str) -> str {
+    for b in std.bytes.of_str(name) { if !(web.css.is_letter(b) || b == '-') { return "\"$name\"" } }
+    name.clone()
+}
+
+fn font_text(style: text.TextStyle) -> str {
+    let families = std.text.join([family_name(name) for name in style.families], ", ")
+    let slant = if style.italic { "italic " } else { "" }
+    let weight = if style.weight == 400 { "" } else if style.weight == 700 { "bold " } else { "${style.weight} " }
+    "$slant$weight${plain_number(style.size)}px $families"
+}
+
+fn notice_text(notice: text.Notice) -> str {
+    match notice {
+        .MissingFamily { family } => "missing-font\u{1f}The font `$family` is not loaded, so the next font in the list is used"
+        .MissingGlyph { codepoint } => "missing-glyph\u{1f}No loaded font has the character U+${std.text.fmt_hex_u64_upper(codepoint.to_u64(), 4)}"
+        .ColorGlyph { codepoint } => "color-glyph\u{1f}The color character U+${std.text.fmt_hex_u64_upper(codepoint.to_u64(), 4)} is not drawn in color"
+    }
+}
+
+fn plain_number(v: f64) -> str {
+    let text = "$v"
+    if text.ends_with(".0") { text[0..text.len() - 2].clone() } else { text }
+}

@@ -1,0 +1,251 @@
+namespace canvas2d
+
+const MOST_DASHES: f64 = 100000.0
+const NEARLY_STRAIGHT: f64 = 0.9999
+const GENTLE: f64 = 0.8
+
+@derive(Copy, Eq)
+enum Cap { Butt, Round, Square }
+
+@derive(Copy, Eq)
+enum Join { Miter, Round, Bevel }
+
+struct Nib { radius: f64, cap: Cap, join: Join, miter: f64, dash: Vec<f64>, dash_from: f64, scale: f64 }
+
+struct Leg { pts: Vec<canvas.Pt>, smooth: Vec<bool>, closed: bool }
+
+fn direction(a: canvas.Pt, b: canvas.Pt) -> canvas.Pt {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let size = std.f64.sqrt(dx * dx + dy * dy)
+    canvas.pt(dx / size, dy / size)
+}
+
+fn same_place(a: canvas.Pt, b: canvas.Pt) -> bool { std.f64.abs(a.x - b.x) + std.f64.abs(a.y - b.y) < 0.0000001 }
+
+fn side_point(p: canvas.Pt, way: canvas.Pt, by: f64) -> canvas.Pt { canvas.pt(p.x + way.y * by, p.y - way.x * by) }
+
+fn Leg.new(closed: bool) -> Leg { Leg { pts: [], smooth: [], closed } }
+
+fn Leg.add(mut leg: Leg, p: canvas.Pt, smooth: bool) {
+    if !leg.pts.is_empty() && same_place(leg.pts[leg.pts.len() - 1], p) {
+        if !smooth { leg.smooth[leg.smooth.len() - 1] = false }
+        return
+    }
+    leg.pts.push(p)
+    leg.smooth.push(smooth)
+}
+
+fn Trail.leg(t: Trail, part: u64, back: canvas.Affine) -> Leg {
+    let leg = Leg.new(t.closed[part])
+    for i in t.path.starts[part]..t.end_of(part) { leg.add(back.apply(t.path.pts[i]), t.smooth[i]) }
+    if leg.closed && leg.pts.len() > 1 && same_place(leg.pts[0], leg.pts[leg.pts.len() - 1]) {
+        leg.pts.truncate(leg.pts.len() - 1)
+        leg.smooth.truncate(leg.smooth.len() - 1)
+        leg.smooth[0] = leg.is_round_at_start()
+    }
+    leg
+}
+
+fn Leg.is_round_at_start(leg: Leg) -> bool {
+    let n = leg.pts.len()
+    if n < 4 || !leg.smooth[1] || !leg.smooth[n - 1] { return false }
+    let before = direction(leg.pts[n - 1], leg.pts[0])
+    let after = direction(leg.pts[0], leg.pts[1])
+    before.x * after.x + before.y * after.y > GENTLE
+}
+
+fn tangent(way: canvas.Pt, next: canvas.Pt) -> canvas.Pt {
+    let x = way.x * 3.0 - next.x
+    let y = way.y * 3.0 - next.y
+    let size = std.f64.sqrt(x * x + y * y)
+    canvas.pt(x / size, y / size)
+}
+
+fn Nib.turn(nib: Nib, mut out: Vec<canvas.Pt>, at: canvas.Pt, from: canvas.Pt, sweep: f64) {
+    let steps = arc_steps(nib.radius * nib.scale, sweep)
+    let start = std.f64.atan2(from.y, from.x)
+    for i in 1..steps {
+        let (sin, cos) = std.f64.sin_cos(start + sweep * i.to_f64() / steps.to_f64())
+        out.push(canvas.pt(at.x + cos * nib.radius, at.y + sin * nib.radius))
+    }
+}
+
+fn Nib.corner(nib: Nib, mut out: Vec<canvas.Pt>, at: canvas.Pt, before: canvas.Pt, after: canvas.Pt, smooth: bool, room: f64) {
+    let cos = before.x * after.x + before.y * after.y
+    let cross = before.x * after.y - before.y * after.x
+    let first = side_point(at, before, nib.radius)
+    let second = side_point(at, after, nib.radius)
+    if cos > NEARLY_STRAIGHT {
+        out.push(first)
+        out.push(second)
+        return
+    }
+    if cross < 0.0 {
+        if nib.radius * -cross <= (1.0 + cos) * room * 0.5 {
+            let long = nib.radius / (1.0 + cos)
+            out.push(canvas.pt(at.x + (before.y + after.y) * long, at.y - (before.x + after.x) * long))
+            return
+        }
+        out.push(first)
+        out.push(at)
+        out.push(second)
+        return
+    }
+    out.push(first)
+    if smooth || nib.join == .Round {
+        nib.turn(mut out, at, canvas.pt(before.y, -before.x), std.f64.atan2(cross, cos))
+    } else if nib.join == .Miter {
+        let half = std.f64.sqrt(std.f64.max((1.0 + cos) * 0.5, 0.0))
+        if half > 0.000001 && 1.0 / half <= nib.miter {
+            let long = nib.radius / (1.0 + cos)
+            out.push(canvas.pt(at.x + (before.y + after.y) * long, at.y - (before.x + after.x) * long))
+        }
+    }
+    out.push(second)
+}
+
+fn Nib.finish(nib: Nib, mut out: Vec<canvas.Pt>, at: canvas.Pt, way: canvas.Pt) {
+    let left = side_point(at, way, nib.radius)
+    let right = side_point(at, way, -nib.radius)
+    match nib.cap {
+        .Butt => {
+            out.push(left)
+            out.push(right)
+        }
+        .Square => {
+            out.push(canvas.pt(left.x + way.x * nib.radius, left.y + way.y * nib.radius))
+            out.push(canvas.pt(right.x + way.x * nib.radius, right.y + way.y * nib.radius))
+        }
+        .Round => {
+            out.push(left)
+            nib.turn(mut out, at, canvas.pt(way.y, -way.x), std.f64.PI)
+            out.push(right)
+        }
+    }
+}
+
+fn put_ring(mut out: canvas.Path, ring: [canvas.Pt], m: canvas.Affine) {
+    out.starts.push(out.pts.len())
+    for p in ring { out.pts.push(within_reach(m.apply(p))) }
+}
+
+fn turned(p: canvas.Pt) -> canvas.Pt { canvas.pt(-p.x, -p.y) }
+
+fn Nib.dot(nib: Nib, mut out: canvas.Path, at: canvas.Pt, way: canvas.Pt, m: canvas.Affine) {
+    if nib.cap == .Butt { return }
+    let ring: Vec<canvas.Pt> = []
+    nib.finish(mut ring, at, way)
+    nib.finish(mut ring, at, turned(way))
+    put_ring(mut out, ring, m)
+}
+
+fn Nib.draw(nib: Nib, mut out: canvas.Path, leg: Leg, m: canvas.Affine) {
+    let n = leg.pts.len()
+    if n == 0 { return }
+    if n == 1 {
+        nib.dot(mut out, leg.pts[0], canvas.pt(1.0, 0.0), m)
+        return
+    }
+    let edges = if leg.closed && n > 2 { n } else { n - 1 }
+    let ways = Vec.with_capacity<canvas.Pt>(edges)
+    for i in 0..edges { ways.push(direction(leg.pts[i], leg.pts[(i + 1) % n])) }
+    let sizes = [std.f64.hypot(leg.pts[(i + 1) % n].x - leg.pts[i].x, leg.pts[(i + 1) % n].y - leg.pts[i].y) for i in 0..edges]
+    let ring = Vec.with_capacity<canvas.Pt>(n * 4 + 8)
+    if leg.closed && n > 2 {
+        for i in 0..n { nib.corner(mut ring, leg.pts[i], ways[(i + n - 1) % n], ways[i], leg.smooth[i], std.f64.min(sizes[(i + n - 1) % n], sizes[i])) }
+        put_ring(mut out, ring, m)
+        ring.clear()
+        for k in 0..n {
+            let i = n - 1 - k
+            nib.corner(mut ring, leg.pts[i], turned(ways[i]), turned(ways[(i + n - 1) % n]), leg.smooth[i], std.f64.min(sizes[(i + n - 1) % n], sizes[i]))
+        }
+        put_ring(mut out, ring, m)
+        return
+    }
+    if leg.closed {
+        nib.corner(mut ring, leg.pts[1], ways[0], turned(ways[0]), false, 0.0)
+        nib.corner(mut ring, leg.pts[0], turned(ways[0]), ways[0], false, 0.0)
+        put_ring(mut out, ring, m)
+        return
+    }
+    for i in 1..edges { nib.corner(mut ring, leg.pts[i], ways[i - 1], ways[i], leg.smooth[i], std.f64.min(sizes[i - 1], sizes[i])) }
+    let bent = edges > 1 && leg.smooth[edges - 1]
+    nib.finish(mut ring, leg.pts[n - 1], if bent { tangent(ways[edges - 1], ways[edges - 2]) } else { ways[edges - 1] })
+    for k in 1..edges {
+        let i = edges - k
+        nib.corner(mut ring, leg.pts[i], turned(ways[i]), turned(ways[i - 1]), leg.smooth[i], std.f64.min(sizes[i - 1], sizes[i]))
+    }
+    nib.finish(mut ring, leg.pts[0], turned(if edges > 1 && leg.smooth[1] { tangent(ways[0], ways[1]) } else { ways[0] }))
+    put_ring(mut out, ring, m)
+}
+
+fn Leg.length(leg: Leg) -> f64 {
+    let total: f64 = 0.0
+    for i in 1..leg.pts.len() { total += std.f64.hypot(leg.pts[i].x - leg.pts[i - 1].x, leg.pts[i].y - leg.pts[i - 1].y) }
+    total
+}
+
+fn Nib.dashes(nib: Nib, move leg: Leg) -> Vec<Leg> {
+    let period: f64 = 0.0
+    for v in nib.dash { period += v }
+    let out: Vec<Leg> = []
+    if leg.closed && leg.pts.len() > 1 {
+        leg.pts.push(leg.pts[0])
+        leg.smooth.push(false)
+    }
+    if !(period > 0.0) || leg.pts.len() < 2 || leg.length() / period * nib.dash.len().to_f64() > MOST_DASHES {
+        out.push(move leg)
+        return out
+    }
+    let count = nib.dash.len()
+    let at = std.f64.rem_euclid(nib.dash_from, period)
+    let index: u64 = 0
+    while index + 1 < count && at > 0.0 && at >= nib.dash[index] {
+        at -= nib.dash[index]
+        index += 1
+    }
+    let left = std.f64.max(nib.dash[index] - at, 0.0)
+    let now = Leg.new(false)
+    if index % 2 == 0 { now.add(leg.pts[0], false) }
+    for i in 1..leg.pts.len() {
+        let a = leg.pts[i - 1]
+        let b = leg.pts[i]
+        let size = std.f64.hypot(b.x - a.x, b.y - a.y)
+        let done: f64 = 0.0
+        while size - done > left {
+            done += left
+            let p = canvas.pt(a.x + (b.x - a.x) * done / size, a.y + (b.y - a.y) * done / size)
+            if index % 2 == 0 {
+                if now.pts.len() == 1 && same_place(now.pts[0], p) { now.pts.push(canvas.pt(p.x + (b.x - a.x) / size * 0.000001, p.y + (b.y - a.y) / size * 0.000001)) } else { now.add(p, false) }
+                while now.smooth.len() < now.pts.len() { now.smooth.push(false) }
+                out.push(std.mem.replace(mut now, Leg.new(false)))
+            } else {
+                now = Leg.new(false)
+                now.add(p, false)
+            }
+            index = (index + 1) % count
+            left = nib.dash[index]
+        }
+        left -= size - done
+        if index % 2 == 0 { now.add(b, leg.smooth[i]) }
+    }
+    if index % 2 == 0 && now.pts.len() > 1 { out.push(move now) }
+    out
+}
+
+fn Trail.outline(t: Trail, nib: Nib, m: canvas.Affine) -> canvas.Path {
+    let out = canvas.Path.new()
+    if !(nib.radius > 0.0) || !can_undo(m) { return out }
+    let back = m.inverse()
+    for part in 0..t.path.starts.len() {
+        let leg = t.leg(part, back)
+        if leg.pts.len() == 1 && !leg.closed && t.end_of(part) - t.path.starts[part] < 2 { continue }
+        if nib.dash.is_empty() {
+            nib.draw(mut out, leg, m)
+            continue
+        }
+        for dash in nib.dashes(move leg) { nib.draw(mut out, dash, m) }
+    }
+    out
+}

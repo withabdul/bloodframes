@@ -16,6 +16,7 @@ static DWORD bf_utc_zone(TIME_ZONE_INFORMATION *zone) {
 #endif
 #include "../vendor/quickjs/quickjs-amalgam.c"
 #include "../../gl/shim/webgl.h"
+#include "../../canvas2d/shim/recorder.h"
 
 enum { FIBER_STACK = 4 * 1024 * 1024, SCRIPT_STACK = 1024 * 1024 };
 enum { DONE = 0, FAILED = 1, ASKING = 2 };
@@ -41,6 +42,7 @@ typedef struct {
     JSValue *rejected_promises;
     int rejected_count;
     BfGlHost *gl;
+    BfRecorder *recorder;
 #if defined(_WIN32)
     void *fiber;
     void *caller;
@@ -78,6 +80,9 @@ static const char svg_js[] = {
 static const char gl_js[] = {
 #embed "../../gl/js/gl.js"
     , 0};
+static const char canvas2d_js[] = {
+#embed "../../canvas2d/js/canvas2d.js"
+    , 0};
 static const char page_js[] = {
 #embed "../js/page.js"
     , 0};
@@ -105,6 +110,7 @@ static const struct {
     {"bf:elements.js", elements_js, sizeof elements_js - 1},
     {"bf:svg.js", svg_js, sizeof svg_js - 1},
     {"bf:gl.js", gl_js, sizeof gl_js - 1},
+    {"bf:canvas2d.js", canvas2d_js, sizeof canvas2d_js - 1},
     {"bf:page.js", page_js, sizeof page_js - 1},
     {"bf:nest.js", nest_js, sizeof nest_js - 1},
     {"bf:extras.js", extras_js, sizeof extras_js - 1},
@@ -186,6 +192,16 @@ static uint32_t ask(BfScript *s, const char *payload, size_t len) {
     s->state = ASKING;
     to_caller(s);
     return s->answer_ok;
+}
+
+BfRecorder *bfscript_recorder_of(JSContext *ctx) { return ((BfScript *)JS_GetContextOpaque(ctx))->recorder; }
+
+int bfscript_ask_blood(JSContext *ctx, const char *payload) {
+    BfScript *s = JS_GetContextOpaque(ctx);
+    if (ask(s, payload, strlen(payload))) return 1;
+    if (s->answer) JS_ThrowTypeError(ctx, "%.*s", (int)s->answer_len, (char *)s->answer);
+    else JS_ThrowOutOfMemory(ctx);
+    return 0;
 }
 
 static JSValue host_ask(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
@@ -429,6 +445,7 @@ void bfscript_close(uint64_t handle) {
         JS_FreeContext(s->ctx);
     }
     if (s->rt) JS_FreeRuntime(s->rt);
+    bfscript_recorder_close(s->recorder);
 #if defined(_WIN32)
     if (s->fiber) DeleteFiber(s->fiber);
 #else
@@ -467,9 +484,10 @@ uint64_t bfscript_open(uint64_t memory) {
     JS_SetPropertyStr(s->ctx, host, "base64", JS_NewCFunction(s->ctx, host_base64, "base64", 1));
     JS_SetPropertyStr(s->ctx, host, "premultiply", JS_NewCFunction(s->ctx, host_premultiply, "premultiply", 1));
     s->gl = bfgl_open(s->ctx, host);
+    s->recorder = bfscript_recorder_open(s->ctx, host);
     JS_SetPropertyStr(s->ctx, global, "__bf", JS_DupValue(s->ctx, host));
     s->bf = host;
-    int ok = 1;
+    int ok = s->recorder != NULL;
     for (size_t i = 0; ok && i < sizeof boot_scripts / sizeof boot_scripts[0]; i++)
         ok = boot(s, boot_scripts[i].source, boot_scripts[i].len, boot_scripts[i].name);
     JSAtom name = JS_NewAtom(s->ctx, "__bf");
@@ -559,4 +577,29 @@ uint32_t bfscript_settle(uint64_t handle) {
 
 uint64_t bfscript_canvas_bytes(uint64_t handle) { return bfgl_frame_bytes(((BfScript *)(uintptr_t)handle)->gl); }
 
-void bfscript_release(uint64_t handle, uint64_t frame) { bfgl_release(((BfScript *)(uintptr_t)handle)->gl, frame); }
+static int is_still(uint64_t frame) { return frame & 1; }
+
+void bfscript_release(uint64_t handle, uint64_t frame) {
+    if (is_still(frame)) bfscript_still_drop(frame - 1);
+    else bfgl_release(((BfScript *)(uintptr_t)handle)->gl, frame);
+}
+
+void bfscript_hold(uint64_t frame) { bfscript_still_hold(frame - 1); }
+
+uint64_t bfscript_keep(uint64_t handle, uint32_t width, uint32_t height, const uint8_t *pixels, size_t length) {
+    uint64_t still = bfscript_still_make(((BfScript *)(uintptr_t)handle)->recorder, width, height, pixels, length);
+    return still ? still + 1 : 0;
+}
+
+uint64_t bfscript_frame_size(uint64_t frame) { return is_still(frame) ? bfscript_still_size(frame - 1) : bfgl_frame_size(frame); }
+
+void bfscript_copy_frame(uint64_t frame, uint8_t *out, size_t length) {
+    if (is_still(frame)) bfscript_still_copy(frame - 1, out, length);
+    else bfgl_copy_frame(frame, out, length);
+}
+
+uint64_t bfscript_drawing_size(uint64_t handle, uint32_t part) { return bfscript_recorder_size(((BfScript *)(uintptr_t)handle)->recorder, part); }
+
+void bfscript_copy_drawing(uint64_t handle, uint32_t part, uint8_t *out, size_t length) {
+    bfscript_recorder_copy(((BfScript *)(uintptr_t)handle)->recorder, part, out, length);
+}

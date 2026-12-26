@@ -1,0 +1,261 @@
+namespace canvas2d
+
+const COARSE_RAMP: u64 = 64
+const FINE_RAMP: u64 = 1024
+
+@derive(Copy)
+struct Stop { at: f64, color: web.style.Rgba }
+
+@derive(Copy, Eq)
+enum Kind { Linear, Radial, Conic }
+
+struct Gradient { kind: Kind, a: canvas.Pt, ra: f64, b: canvas.Pt, rb: f64, stops: Vec<Stop>, ramp: Vec<u8> }
+
+@derive(Copy)
+struct Pattern { picture: u64, across: bool, down: bool, m: canvas.Affine }
+
+enum Paint { Gradient(Gradient), Pattern(Pattern) }
+
+@derive(Copy)
+enum Style { Color(web.style.Rgba), Kept(u64) }
+
+@derive(Copy)
+struct Circles { dx: f64, dy: f64, r: f64, dr: f64, a: f64 }
+
+@derive(Copy)
+struct Tile { source: web.paint.Sampler, across: bool, down: bool }
+
+enum Ink {
+    Flat(u32)
+    Clear
+    Line { gradient: u64, start: f64, dx: f64, dy: f64 }
+    Ring { gradient: u64, map: canvas.Affine, from: f64, rate: f64 }
+    Cone { gradient: u64, map: canvas.Affine, circles: Circles }
+    Fan { gradient: u64, map: canvas.Affine, turn: f64 }
+    Smooth(web.paint.Sampler)
+    Sharp(web.paint.Sampler)
+    Tiled(Tile)
+    SharpTiled(Tile)
+}
+
+fn mixed(a: Stop, b: Stop, t: f64) -> web.style.Rgba {
+    let k = if b.at > a.at { (t - a.at) / (b.at - a.at) } else { 1.0 }
+    web.style.Rgba {
+        r: a.color.r + (b.color.r - a.color.r) * k, g: a.color.g + (b.color.g - a.color.g) * k
+        b: a.color.b + (b.color.b - a.color.b) * k, a: a.color.a + (b.color.a - a.color.a) * k
+    }
+}
+
+fn Gradient.fill_ramp(mut g: Gradient, size: u64) {
+    if g.ramp.len() >= size * 4 { return }
+    g.ramp = Vec.filled<u8>(size * 4, 0)
+    let next: u64 = 0
+    let count = g.stops.len()
+    for i in 0..size {
+        let t = i.to_f64() / (size - 1).to_f64()
+        while next < count && g.stops[next].at < t { next += 1 }
+        let color = if next == 0 { g.stops[0].color } else if next == count { g.stops[count - 1].color } else { mixed(g.stops[next - 1], g.stops[next], t) }
+        g.ramp.put_u32_le(i * 4, web.paint.pack(color))
+    }
+}
+
+fn ramp_size(length: f64) -> u64 {
+    let size = COARSE_RAMP
+    while size < FINE_RAMP && size.to_f64() < length * 2.0 { size *= 2 }
+    size
+}
+
+fn Gradient.is_empty(g: Gradient) -> bool {
+    if g.stops.is_empty() { return true }
+    match g.kind {
+        .Linear => g.a.x == g.b.x && g.a.y == g.b.y
+        .Radial => g.a.x == g.b.x && g.a.y == g.b.y && g.ra == g.rb
+        .Conic => false
+    }
+}
+
+fn Gradient.ink(mut g: Gradient, index: u64, m: canvas.Affine) -> Ink {
+    if g.is_empty() || !can_undo(m) { return .Clear }
+    let back = m.inverse()
+    let dx = g.b.x - g.a.x
+    let dy = g.b.y - g.a.y
+    let far = std.f64.hypot(dx, dy)
+    let hard = g.stops.len() > 4
+    match g.kind {
+        .Linear => {
+            g.fill_ramp(if hard { FINE_RAMP } else { ramp_size(far * m.size()) })
+            let square = dx * dx + dy * dy
+            .Line {
+                gradient: index
+                start: ((back.e - g.a.x) * dx + (back.f - g.a.y) * dy) / square
+                dx: (back.a * dx + back.b * dy) / square, dy: (back.c * dx + back.d * dy) / square
+            }
+        }
+        .Radial => {
+            g.fill_ramp(if hard { FINE_RAMP } else { ramp_size((std.f64.max(g.ra, g.rb) + far) * m.size()) })
+            let map = canvas.Affine { e: -g.a.x, f: -g.a.y }.then(back)
+            if far == 0.0 { return .Ring { gradient: index, map, from: g.ra, rate: 1.0 / (g.rb - g.ra) } }
+            let dr = g.rb - g.ra
+            .Cone { gradient: index, map, circles: Circles { dx, dy, r: g.ra, dr, a: dx * dx + dy * dy - dr * dr } }
+        }
+        .Conic => {
+            g.fill_ramp(FINE_RAMP)
+            .Fan { gradient: index, map: canvas.Affine { e: -g.a.x, f: -g.a.y }.then(back), turn: g.ra }
+        }
+    }
+}
+
+@inline(always)
+fn ramp_color(ramp: [u8], last: f64, t: f64) -> u32 {
+    let k = if t > 0.0 { if t < 1.0 { t } else { 1.0 } } else { 0.0 }
+    std.bytes.load_u32_le(ramp, (k * last + 0.5).to_u64() * 4)
+}
+
+fn line_row(ramp: [u8], t: f64, dt: f64, mut line: [u8]) {
+    let last = (ramp.len() / 4 - 1).to_f64()
+    for i in 0..line.len() / 4 { std.bytes.store_u32_le_slice(mut line, i * 4, ramp_color(ramp, last, t + dt * i.to_f64())) }
+}
+
+fn ring_row(ramp: [u8], map: canvas.Affine, at: canvas.Pt, from: f64, rate: f64, mut line: [u8]) {
+    let colors = ramp[0..ramp.len()]
+    let last = (ramp.len() / 4 - 1).to_f32()
+    let p = map.apply(at)
+    let px = p.x.to_f32()
+    let py = p.y.to_f32()
+    let dx = map.a.to_f32()
+    let dy = map.b.to_f32()
+    let scale = rate.to_f32() * last
+    let shift = 0.5 - (from * rate).to_f32() * last
+    for i in 0..line.len() / 4 {
+        let k = i.to_f32()
+        let x = px + dx * k
+        let y = py + dy * k
+        let t = std.f32.clamp(std.f32.sqrt(x * x + y * y) * scale + shift, 0.0, last)
+        std.bytes.store_u32_le_slice(mut line, i * 4, std.bytes.load_u32_le(colors, t.to_u64() * 4))
+    }
+}
+
+fn Circles.at(c: Circles, x: f64, y: f64) -> Option<f64> {
+    let b = x * c.dx + y * c.dy + c.r * c.dr
+    let e = x * x + y * y - c.r * c.r
+    if std.f64.abs(c.a) < 0.000000001 {
+        if b == 0.0 { return .None }
+        let t = e / (2.0 * b)
+        return if c.r + t * c.dr >= 0.0 { .Some(t) } else { .None }
+    }
+    let square = b * b - c.a * e
+    if square < 0.0 { return .None }
+    let root = std.f64.sqrt(square)
+    let one = (b + root) / c.a
+    let two = (b - root) / c.a
+    let high = std.f64.max(one, two)
+    if c.r + high * c.dr >= 0.0 { return .Some(high) }
+    let low = std.f64.min(one, two)
+    if c.r + low * c.dr >= 0.0 { .Some(low) } else { .None }
+}
+
+fn cone_row(ramp: [u8], map: canvas.Affine, at: canvas.Pt, circles: Circles, mut line: [u8]) {
+    let last = (ramp.len() / 4 - 1).to_f64()
+    let p = map.apply(at)
+    for i in 0..line.len() / 4 {
+        let k = i.to_f64()
+        let color = if circles.at(p.x + map.a * k, p.y + map.b * k) is .Some(t) { ramp_color(ramp, last, t) } else { 0 }
+        std.bytes.store_u32_le_slice(mut line, i * 4, color)
+    }
+}
+
+fn fan_row(ramp: [u8], map: canvas.Affine, at: canvas.Pt, turn: f64, mut line: [u8]) {
+    let last = (ramp.len() / 4 - 1).to_f64()
+    let p = map.apply(at)
+    for i in 0..line.len() / 4 {
+        let k = i.to_f64()
+        let angle = std.f64.atan2(p.y + map.b * k, p.x + map.a * k) - turn
+        std.bytes.store_u32_le_slice(mut line, i * 4, ramp_color(ramp, last, std.f64.rem_euclid(angle / std.f64.TAU, 1.0)))
+    }
+}
+
+fn cell_of(v: f64) -> i64 { std.f64.floor(std.f64.clamp(v, -1.0e9, 1.0e9)).to_i64() }
+
+fn pixel_at(img: canvas.Image, x: i64, y: i64) -> u32 { std.bytes.load_u32_le(img.px, (y.to_u64() * img.w + x.to_u64()) * 4) }
+
+fn sharp_row(img: canvas.Image, s: web.paint.Sampler, at: canvas.Pt, mut line: [u8]) {
+    let p = s.map.apply(at)
+    let left = cell_of(s.x0 + 0.000001)
+    let top = cell_of(s.y0 + 0.000001)
+    let right = std.num.max(cell_of(std.f64.ceil(s.x1 - 0.000001)) - 1, left)
+    let bottom = std.num.max(cell_of(std.f64.ceil(s.y1 - 0.000001)) - 1, top)
+    for i in 0..line.len() / 4 {
+        let k = i.to_f64()
+        let x = std.num.clamp(cell_of(p.x + s.map.a * k + 0.000001), left, right)
+        let y = std.num.clamp(cell_of(p.y + s.map.b * k + 0.000001), top, bottom)
+        std.bytes.store_u32_le_slice(mut line, i * 4, pixel_at(img, x, y))
+    }
+}
+
+fn Tile.pixel(t: Tile, img: canvas.Image, x: i64, y: i64) -> u32 {
+    let w = img.w.to_i64()
+    let h = img.h.to_i64()
+    if (!t.across && (x < 0 || x >= w)) || (!t.down && (y < 0 || y >= h)) { return 0 }
+    pixel_at(img, ((x % w) + w) % w, ((y % h) + h) % h)
+}
+
+fn tile_row(img: canvas.Image, t: Tile, at: canvas.Pt, sharp: bool, mut line: [u8]) {
+    let m = t.source.map
+    let p = m.apply(at)
+    let half = if sharp { -0.000001 } else { 0.5 }
+    for i in 0..line.len() / 4 {
+        let k = i.to_f64()
+        let u = std.f64.clamp(p.x + m.a * k - half, -1.0e9, 1.0e9)
+        let v = std.f64.clamp(p.y + m.b * k - half, -1.0e9, 1.0e9)
+        let x = std.f64.floor(u + 0.000001).to_i64()
+        let y = std.f64.floor(v + 0.000001).to_i64()
+        let color = t.pixel(img, x, y)
+        if !sharp {
+            let fx = std.f64.max((u - x.to_f64()) * 256.0, 0.0).to_u64()
+            let fy = std.f64.max((v - y.to_f64()) * 256.0, 0.0).to_u64()
+            if fx + fy > 0 { color = canvas.blend_pixel(color, t.pixel(img, x + 1, y), t.pixel(img, x, y + 1), t.pixel(img, x + 1, y + 1), fx, fy) }
+        }
+        std.bytes.store_u32_le_slice(mut line, i * 4, color)
+    }
+}
+
+fn ramp_at(paints: [Paint], index: u64) -> [u8] {
+    match paints[index] {
+        .Gradient(g) => g.ramp.view_of()
+        .Pattern(_) => []
+    }
+}
+
+fn Ink.even_color(ink: Ink, paints: [Paint], y: u64) -> Option<u32> {
+    match ink {
+        .Flat(color) => .Some(color)
+        .Line { gradient, start, dx, dy } if dx == 0.0 => {
+            let ramp = ramp_at(paints, gradient)
+            .Some(ramp_color(ramp, (ramp.len() / 4 - 1).to_f64(), start + dy * (y.to_f64() + 0.5)))
+        }
+        _ => .None
+    }
+}
+
+fn Ink.row(ink: Ink, paints: [Paint], source: web.paint.Source, x: u64, y: u64, mut line: [u8], mut spare: Vec<u8>) {
+    let at = canvas.pt(x.to_f64() + 0.5, y.to_f64() + 0.5)
+    match ink {
+        .Flat(color) => for i in 0..line.len() / 4 { std.bytes.store_u32_le_slice(mut line, i * 4, color) }
+        .Clear => for v in mut line { v = 0 }
+        .Line { gradient, start, dx, dy } => line_row(ramp_at(paints, gradient), start + dx * at.x + dy * at.y, dx, mut line)
+        .Ring { gradient, map, from, rate } => ring_row(ramp_at(paints, gradient), map, at, from, rate, mut line)
+        .Cone { gradient, map, circles } => cone_row(ramp_at(paints, gradient), map, at, circles, mut line)
+        .Fan { gradient, map, turn } => fan_row(ramp_at(paints, gradient), map, at, turn, mut line)
+        .Smooth(s) => {
+            web.paint.sample_row(source.levels[s.level], s, s.level, x.to_f64(), y.to_f64(), mut line)
+            if s.blend > 0 {
+                web.paint.grow(mut spare, line.len())
+                web.paint.sample_row(source.levels[s.level + 1], s, s.level + 1, x.to_f64(), y.to_f64(), mut spare[0..line.len()])
+                web.paint.mix_rows(mut line, spare[0..line.len()], s.blend)
+            }
+        }
+        .Sharp(s) => sharp_row(source.levels[0], s, at, mut line)
+        .Tiled(t) => tile_row(source.levels[0], t, at, false, mut line)
+        .SharpTiled(t) => tile_row(source.levels[0], t, at, true, mut line)
+    }
+}

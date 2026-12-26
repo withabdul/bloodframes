@@ -1,6 +1,6 @@
 (() => {
   const bf = globalThis.__bf;
-  const { Error, Event, Math, Number, Object, Promise, Set, String, TypeError, parseInt } = globalThis;
+  const { Blob, Error, Event, EventTarget, Math, Number, Object, Promise, Set, String, TypeError, parseInt } = globalThis;
   const dom = bf.dom;
   bf.loadedImages = new Set();
   const { safe, ask, throwing, HTMLElement, DocumentFragment, CLASSES } = dom;
@@ -41,6 +41,23 @@
     decode() { return this._loading ?? Promise.resolve(); }
   }
   const sizeOf = (text, normal) => { const n = parseInt(text, 10); return Number.isFinite(n) && n >= 0 ? n : normal; };
+  const PNG = "image/png";
+  const pictureOf = (canvas, type) => {
+    if (type !== undefined && String(type).toLowerCase() !== PNG) bf.report("warning", "canvas-format", `A canvas picture is always PNG here, not "${type}"`);
+    const { data, width, height } = bf.pixelsOf(canvas);
+    return width > 0 && height > 0 ? bf.png(data, width, height) : null;
+  };
+  const blobOf = (canvas, type) => {
+    const bytes = pictureOf(canvas, type);
+    return bytes && new Blob([bytes], { type: PNG });
+  };
+  const contextOf = (canvas, kind, options) => {
+    kind = String(kind);
+    if (canvas._context) return canvas._contextKind === kind ? canvas._context : null;
+    canvas._context = bf.context(canvas, kind, options);
+    canvas._contextKind = kind;
+    return canvas._context;
+  };
   class HTMLCanvasElement extends HTMLElement {
     get width() { return sizeOf(this.getAttribute("width"), 300); }
     set width(v) { this.setAttribute("width", v >>> 0); this._resize(); }
@@ -55,19 +72,57 @@
     setAttribute(name, value) { this._changed(name, () => super.setAttribute(name, value)); }
     removeAttribute(name) { this._changed(name, () => super.removeAttribute(name)); }
     getContext(kind, options) {
-      kind = String(kind);
-      if (this._context) return this._contextKind === kind ? this._context : null;
-      this._context = bf.context(this, kind, options);
-      this._contextKind = kind;
-      return this._context;
+      if (this._sent) throw new TypeError("the canvas was sent to an OffscreenCanvas");
+      return contextOf(this, kind, options);
+    }
+    toDataURL(type) {
+      const bytes = pictureOf(this, type);
+      return bytes ? `data:${PNG};base64,${bf.base64(bytes)}` : "data:,";
+    }
+    toBlob(run, type) {
+      const blob = blobOf(this, type);
+      Promise.resolve().then(() => run(blob));
+    }
+    transferControlToOffscreen() {
+      if (this._context || this._sent) throw new TypeError("the canvas has a context already");
+      this._sent = new OffscreenCanvas(this.width, this.height);
+      this._sent._id = this._id;
+      return this._sent;
     }
   }
-  for (const name of ["toDataURL", "toBlob", "captureStream", "transferControlToOffscreen"]) HTMLCanvasElement.prototype[name] = throwing(`HTMLCanvasElement.${name}`);
+  let nextOffscreen = 2 ** 40;
+  class OffscreenCanvas extends EventTarget {
+    constructor(width, height) {
+      super();
+      this._id = nextOffscreen++;
+      this._width = width >>> 0;
+      this._height = height >>> 0;
+    }
+    get width() { return this._width; }
+    set width(v) { this._width = v >>> 0; this._context?.bfResize?.(this._width, this._height); }
+    get height() { return this._height; }
+    set height(v) { this._height = v >>> 0; this._context?.bfResize?.(this._width, this._height); }
+    getContext(kind, options) { return contextOf(this, kind, options); }
+    async convertToBlob(options) { return blobOf(this, options?.type); }
+    transferToImageBitmap() {
+      if (!this._context) throw new TypeError("the OffscreenCanvas has no context");
+      const bitmap = bf.bitmapOf(this);
+      this._context.bfResize(this._width, this._height);
+      return bitmap;
+    }
+  }
+  HTMLCanvasElement.prototype.captureStream = throwing("HTMLCanvasElement.captureStream");
   class HTMLMediaElement extends HTMLElement {
     get src() { return this.getAttribute("src") ?? ""; }
     set src(v) { this.setAttribute("src", v); }
     get paused() { return true; }
     get readyState() { return 4; }
+    get videoWidth() { return this._size().width; }
+    get videoHeight() { return this._size().height; }
+    _size() {
+      const [width, height] = this._tag === "video" ? ask("video-size", this._id).split(" ").map(Number) : [0, 0];
+      return { width, height };
+    }
     get currentTime() { return Math.max(0, bf.now() / 1000 - Number(ask("clip", this._id).split(" ")[0])); }
     set currentTime(_) { bf.report("error", "media-control", "JavaScript cannot seek media. Use `data-start` and `data-media-start`"); }
     play() { bf.report("warning", "media-control", "`play()` has no effect. Media follows `data-start`"); return Promise.resolve(); }
@@ -80,5 +135,5 @@
 
   Object.assign(CLASSES, { img: HTMLImageElement, canvas: HTMLCanvasElement, video: HTMLMediaElement, audio: HTMLMediaElement, template: HTMLTemplateElement });
 
-  Object.assign(dom, { HTMLImageElement, HTMLCanvasElement, HTMLMediaElement, HTMLTemplateElement });
+  Object.assign(dom, { HTMLImageElement, HTMLCanvasElement, OffscreenCanvas, HTMLMediaElement, HTMLTemplateElement });
 })();
