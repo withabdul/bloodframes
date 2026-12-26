@@ -1,0 +1,12 @@
+angle_repository=https://github.com/google/angle
+angle_commit=2a315502958c6e7ec3027e57f3d9b395ffa37f2a
+chromium_repository=https://github.com/chromium/chromium
+chromium_commit=21335fbf8f58f7c46ded785858e1b254dfc2e031
+zlib_tree=17bdb45b2e700dec24c615aedbf974847d242d38
+gn_url=https://conda.anaconda.org/conda-forge/win-64/gn-0.0.20261028191142-he7359fe_0.conda
+gn_hash=1ad54603e72aaf7c6c94a17a8178869439a8803ec311589c940b818fbf7e091b
+ninja_url=https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-win.zip
+ninja_hash=07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65
+llvm_version=23.1.7
+msvc_version=14.51.36231
+sdk_version=10.0.26100.0

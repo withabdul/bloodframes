@@ -7,3 +7,4 @@
 *.o
 *.obj
 out/
+gl/vendor/win-x64/
