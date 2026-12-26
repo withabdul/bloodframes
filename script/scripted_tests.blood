@@ -175,12 +175,14 @@ test "script problems give findings with file and line" {
             ("\ndocument.getElementById('root').style.filter = 'url(#a)';", "unsupported-value", 2)
             ("window.addEventListener('hf-seek', () => {\n new Image().src = 'x.png'; });", "asset", 4)
         ]
+        let missed: Vec<str> = []
         for one in cases {
             let s = open_film(plain("", one.0))
             let _ = s.at(1.0)
-            if !has(s, one.1, one.2) { assert "${one.0} -> ${list(s)}" == "" }
+            if !has(s, one.1, one.2) { missed.push("${one.0} -> ${list(s)}") }
             s.close()
         }
+        assert missed == []
     }
 }
 
@@ -232,5 +234,23 @@ setTimeout(() => { window.__timelines = { root: { pause() {}, duration: () => 4,
         let never = open_film("<html><body>\n<div id=\"root\" data-composition-id=\"root\" data-width=\"4\" data-height=\"2\" data-duration=\"1\"></div><script>const timeline = 1;</script></body></html>")
         assert has(never, "missing-timeline", 2)
         never.close()
+    }
+}
+
+test "shape geometry follows the engine and starts where SVG starts" {
+    provide { std.sys.Host, text.Shaper, ScriptHost } {
+        let markup = "<svg viewBox=\"0 0 200 100\"><circle id=\"c\" cx=\"10\" cy=\"20\" r=\"5\"/><circle id=\"z\" cx=\"10\" cy=\"20\" r=\"0\"/><rect id=\"q\" x=\"10%\" y=\"1\" width=\"50%\" height=\"4\"/></svg>"
+        let code = """
+const eq = (a, b) => { if (String(a) !== String(b)) throw new Error(a + ' is not ' + b); };
+const by = (id) => document.getElementById(id);
+const start = by('c').getPointAtLength(0); eq([start.x, start.y], '15,20');
+const next = by('c').getPointAtLength(by('c').getTotalLength() / 4); eq([next.x, next.y].map(Math.round), '10,25');
+const none = by('z').getBBox(); eq([none.x, none.y, none.width, none.height], '10,20,0,0');
+const wide = by('q').getBBox(); eq([wide.x, wide.y, wide.width, wide.height], '20,1,100,4');
+const loose = document.createElementNS('http://www.w3.org/2000/svg', 'path'); loose.setAttribute('d', 'M0 0H30'); eq(loose.getTotalLength(), 30);
+"""
+        let s = open_film(plain(markup, code))
+        assert list(s) == "0 errors, 0 warnings"
+        s.close()
     }
 }

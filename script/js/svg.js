@@ -1,7 +1,7 @@
 (() => {
   const bf = globalThis.__bf;
   const dom = bf.dom;
-  const { safe, asked, Element, DOMRect, DOMPoint, DOMMatrix, matrixOf } = dom;
+  const { asked, Element, DOMRect, DOMPoint, DOMMatrix, matrixOf } = dom;
 
   class SVGElement extends Element {
     get ownerSVGElement() { for (let at = this._parent; at instanceof Element; at = at._parent) if (at._tag === "svg") return at; return null; }
@@ -14,9 +14,8 @@
     getBBox() {
       let found = null;
       const add = (node) => {
-        const d = shapeOf(node);
-        if (d === null) { for (const k of node._kids) if (k instanceof SVGElement) add(k); return; }
-        const text = asked("bounds", safe(d));
+        if (!SHAPES.has(node._tag)) { for (const k of node._kids) if (k instanceof SVGElement) add(k); return; }
+        const text = asked("bounds", node._id);
         if (text === "") return;
         const [x0, y0, x1, y1] = text.split(" ").map(Number);
         found = found ? [Math.min(found[0], x0), Math.min(found[1], y0), Math.max(found[2], x1), Math.max(found[3], y1)] : [x0, y0, x1, y1];
@@ -50,29 +49,11 @@
     }
     createSVGPoint() { return new DOMPoint(); }
     createSVGMatrix() { return new DOMMatrix(); }
-    getTotalLength() { return Number(asked("length", safe(outline(this)))); }
-    getPointAtLength(at) { const [x, y] = asked("point", Number(at) || 0, safe(outline(this))).split(" ").map(Number); return new DOMPoint(x, y); }
+    getTotalLength() { return Number(asked("length", shape(this))); }
+    getPointAtLength(at) { const [x, y] = asked("point", Number(at) || 0, shape(this)).split(" ").map(Number); return new DOMPoint(x, y); }
   }
-  const outline = (node) => { const d = shapeOf(node); if (d === null) throw new TypeError(`<${node._tag}> has no outline`); return d; };
-  const shapeOf = (node) => {
-    const n = (name) => parseFloat(node.getAttribute(name)) || 0;
-    const oval = (rx, ry) => { const x = n("cx"), y = n("cy"); return `M${x + rx} ${y}A${rx} ${ry} 0 0 1 ${x} ${y + ry}A${rx} ${ry} 0 0 1 ${x - rx} ${y}A${rx} ${ry} 0 0 1 ${x} ${y - ry}A${rx} ${ry} 0 0 1 ${x + rx} ${y}Z`; };
-    switch (node._tag) {
-      case "path": return node.getAttribute("d") ?? "";
-      case "line": return `M${n("x1")} ${n("y1")}L${n("x2")} ${n("y2")}`;
-      case "circle": return oval(n("r"), n("r"));
-      case "ellipse": return oval(n("rx"), n("ry"));
-      case "polyline": case "polygon": { const p = node.getAttribute("points")?.trim(); return p ? `M${p}${node._tag === "polygon" ? "Z" : ""}` : ""; }
-      case "rect": {
-        const x = n("x"), y = n("y"), w = n("width"), h = n("height");
-        const rx = Math.min(node.hasAttribute("rx") ? n("rx") : n("ry"), w / 2), ry = Math.min(node.hasAttribute("ry") ? n("ry") : n("rx"), h / 2);
-        if (!rx || !ry) return `M${x} ${y}H${x + w}V${y + h}H${x}Z`;
-        const turn = (a, b) => `A${rx} ${ry} 0 0 1 ${a} ${b}`;
-        return `M${x + rx} ${y}H${x + w - rx}${turn(x + w, y + ry)}V${y + h - ry}${turn(x + w - rx, y + h)}H${x + rx}${turn(x, y + h - ry)}V${y + ry}${turn(x + rx, y)}Z`;
-      }
-      default: return null;
-    }
-  };
+  const SHAPES = new Set(["path", "line", "circle", "ellipse", "polyline", "polygon", "rect"]);
+  const shape = (node) => { if (!SHAPES.has(node._tag)) throw new TypeError(`<${node._tag}> has no outline`); return node._id; };
 
   Object.assign(dom, { SVGElement });
 })();

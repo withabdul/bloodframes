@@ -82,11 +82,6 @@ fn rounded(r: web.picture.Rect, c: Radii) -> Vec<web.picture.Step> {
     ]
 }
 
-fn oval(x: f64, y: f64, rx: f64, ry: f64) -> Vec<web.picture.Step> {
-    let corner = canvas.pt(rx, ry)
-    rounded(web.picture.Rect { x: x - rx, y: y - ry, w: rx * 2.0, h: ry * 2.0 }, Radii { tl: corner, tr: corner, br: corner, bl: corner })
-}
-
 fn faded(c: web.style.Rgba, k: f64) -> web.style.Rgba { web.style.Rgba { r: c.r, g: c.g, b: c.b, a: c.a * k } }
 
 fn linear(degrees: f64, area: web.picture.Rect, stops: [web.style.Stop]) -> web.picture.Paint {

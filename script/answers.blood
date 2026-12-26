@@ -1,7 +1,11 @@
 namespace script
 
-fn read_outline(d: str) -> Outline fails { media.Failure } {
-    outline_of(d) catch { web.svg_path.PathError.Syntax { at } => fail refuse("the path data has a mistake at character $at") }
+fn Scripted.outline(s: Scripted, node: u64) -> Outline fails { media.Failure } {
+    let d = s.page.source
+    let steps = web.compose.shape_steps(d, node, web.compose.shape_frame(d, node)) catch {
+        web.svg_path.PathError.Syntax { at } => fail refuse("the path data has a mistake at character $at")
+    }
+    outline_of(steps)
 }
 
 fn Scripted.look(mut s: Scripted, kind: str, parts: [str]) -> str needs { text.Shaper } fails { media.Failure } {

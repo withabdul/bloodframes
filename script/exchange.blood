@@ -91,11 +91,11 @@ fn Scripted.reply(mut s: Scripted, question: str) -> Vec<u8> needs { text.Shaper
         "bytes" | "load" | "pixels" => fail too_late(rest)
         "image" => s.image_size(rest)?
         "html" => s.fragment(rest)
-        "length" => "${read_outline(rest)?.length()}"
-        "bounds" => if read_outline(rest)?.bounds() is .Some(r) { "${r.x} ${r.y} ${r.x + r.w} ${r.y + r.h}" } else { "" }
+        "length" => "${s.outline(id_of(rest))?.length()}"
+        "bounds" => if s.outline(id_of(rest))?.bounds() is .Some(r) { "${r.x} ${r.y} ${r.x + r.w} ${r.y + r.h}" } else { "" }
         "point" => {
             let parts = fields(rest, FIELD)
-            let p = read_outline(parts[1])?.point(std.num.parse_f64(parts[0]) ?? 0.0)
+            let p = s.outline(id_of(parts[1]))?.point(std.num.parse_f64(parts[0]) ?? 0.0)
             "${p.x} ${p.y}"
         }
         _ => s.look(kind, fields(rest, FIELD))?
