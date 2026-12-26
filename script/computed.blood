@@ -42,6 +42,11 @@ fn fine(v: f64) -> str {
 
 fn transform(steps: [web.style.Transform], r: web.picture.Rect) -> str {
     if steps.is_empty() { return "none" }
+    if web.css.is_deep(steps) {
+        let deep = canvas.Space.flat()
+        for step in steps { deep = deep.then(web.compose.space_step(step, r)) }
+        return "matrix3d(${std.text.join([fine(v) for v in deep.m], ", ")})"
+    }
     let m = canvas.Affine {}
     for step in steps { m = m.then(web.compose.one_step(step, r)) }
     matrix_text(m)
@@ -57,6 +62,11 @@ fn filters(all: [web.style.Filter]) -> str {
             .Contrast(v) => "contrast(${short(v)})"
             .Saturate(v) => "saturate(${short(v)})"
             .Grayscale(v) => "grayscale(${short(v)})"
+            .HueRotate(v) => "hue-rotate(${short(v)}deg)"
+            .Sepia(v) => "sepia(${short(v)})"
+            .Invert(v) => "invert(${short(v)})"
+            .Opacity(v) => "opacity(${short(v)})"
+            .Shadow(v) => "drop-shadow(${shadows([v], false)})"
         })
     }
     std.text.join(parts, " ")
@@ -86,24 +96,189 @@ fn align(a: web.style.Align) -> str {
     }
 }
 
-fn stops(all: [web.style.Stop]) -> str { std.text.join(["${color(s.color)} ${short(s.at * 100.0)}%" for s in all], ", ") }
+fn stops(all: [web.style.Stop]) -> str {
+    std.text.join([if s.px == 0.0 { "${color(s.color)} ${short(s.at * 100.0)}%" } else if s.at == 0.0 { "${color(s.color)} ${px(s.px)}" } else { "${color(s.color)} calc(${short(s.at * 100.0)}% + ${px(s.px)})" } for s in all], ", ")
+}
 
-fn images(fills: [web.style.Fill]) -> str {
-    let parts: Vec<str> = []
-    for f in fills {
-        match f {
-            .Color(_) => {}
-            .Linear { degrees, stops: all } => parts.push("linear-gradient(${short(degrees)}deg, ${stops(all)})")
-            .Radial { x, y, rx, ry, stops: all } => parts.push("radial-gradient(${length(rx)} ${length(ry)} at ${length(x)} ${length(y)}, ${stops(all)})")
-            .Image { url, .. } => parts.push("url(\"$url\")")
-        }
+fn extent_text(e: web.style.Extent) -> str {
+    match e {
+        .Given { rx, ry } => "${length(rx)} ${length(ry)}"
+        .Fitted { circle, far, corner } => "${if circle { "circle " } else { "" }}${if far { "farthest" } else { "closest" }}-${if corner { "corner" } else { "side" }}"
     }
+}
+
+fn image_text(f: web.style.Fill) -> str {
+    match f {
+        .Color(c) => color(c)
+        .Linear { degrees, corner, stops: all, repeats } => {
+            let way = if corner is .Some(c) { "to ${if c.y < 0.0 { "top" } else { "bottom" }} ${if c.x < 0.0 { "left" } else { "right" }}" } else { "${short(degrees)}deg" }
+            "${if repeats { "repeating-" } else { "" }}linear-gradient($way, ${stops(all)})"
+        }
+        .Radial { x, y, extent, stops: all, repeats } => "${if repeats { "repeating-" } else { "" }}radial-gradient(${extent_text(extent)} at ${length(x)} ${length(y)}, ${stops(all)})"
+        .Conic { degrees, x, y, stops: all, repeats } => "${if repeats { "repeating-" } else { "" }}conic-gradient(from ${short(degrees)}deg at ${length(x)} ${length(y)}, ${stops(all)})"
+        .Image { url } => "url(\"$url\")"
+    }
+}
+
+fn images(grounds: [web.style.Ground]) -> str {
+    let parts = [image_text(g.fill) for g in grounds if !(g.fill is .Color(_))]
     if parts.is_empty() { "none" } else { std.text.join(parts, ", ") }
 }
 
-fn ground(fills: [web.style.Fill]) -> str {
-    for f in fills { if f is .Color(c) { return color(c) } }
+fn ground(grounds: [web.style.Ground]) -> str {
+    for g in grounds { if g.fill is .Color(c) { return color(c) } }
     "rgba(0, 0, 0, 0)"
+}
+
+fn repeat_text(r: web.style.Repeat) -> str {
+    match r {
+        .Tile => "repeat"
+        .Once => "no-repeat"
+        .Space => "space"
+        .Round => "round"
+    }
+}
+
+fn area_text(a: web.style.Area) -> str {
+    match a {
+        .Border => "border-box"
+        .Padding => "padding-box"
+        .Content => "content-box"
+    }
+}
+
+fn size_text(s: web.style.Sizing) -> str {
+    match s {
+        .Natural => "auto"
+        .Cover => "cover"
+        .Contain => "contain"
+        .Exact { w, h } => if h is .Auto { length(w) } else { "${length(w)} ${length(h)}" }
+    }
+}
+
+fn tile_text(part: str, t: web.style.Tile) -> str {
+    match part {
+        "size" => size_text(t.size)
+        "position" => "${length(t.x)} ${length(t.y)}"
+        "position-x" => length(t.x)
+        "position-y" => length(t.y)
+        "repeat" => if t.across == t.down { repeat_text(t.across) } else if t.across == .Tile && t.down == .Once { "repeat-x" } else if t.across == .Once && t.down == .Tile { "repeat-y" } else { "${repeat_text(t.across)} ${repeat_text(t.down)}" }
+        "origin" => area_text(t.origin)
+        _ => area_text(t.clip)
+    }
+}
+
+fn layers_text(part: str, grounds: [web.style.Ground]) -> str {
+    if part == "image" { return images(grounds) }
+    let parts = [tile_text(part, g.tile) for g in grounds if !(g.fill is .Color(_)) || part == "clip"]
+    if parts.is_empty() { tile_text(part, web.style.Tile {}) } else { std.text.join(parts, ", ") }
+}
+
+fn reach_text(r: web.style.Reach) -> str {
+    match r {
+        .Near => "closest-side"
+        .Far => "farthest-side"
+        .Size(v) => length(v)
+    }
+}
+
+fn path_text(steps: [web.picture.Step]) -> str {
+    let parts = [match step {
+        .Move { x, y } => "M ${short(x)} ${short(y)}"
+        .Line { x, y } => "L ${short(x)} ${short(y)}"
+        .Quad { cx, cy, x, y } => "Q ${short(cx)} ${short(cy)} ${short(x)} ${short(y)}"
+        .Cubic { ax, ay, bx, by, x, y } => "C ${short(ax)} ${short(ay)} ${short(bx)} ${short(by)} ${short(x)} ${short(y)}"
+        .Close => "Z"
+    } for step in steps]
+    std.text.join(parts, " ")
+}
+
+fn cut_text(cut: Option<web.style.Cut>) -> str {
+    let .Some(shape) = cut else { return "none" }
+    match shape {
+        .Inset { edges: e, radius } => {
+            let round = corners(radius)
+            if round == "0px" { "inset(${edges(e)})" } else { "inset(${edges(e)} round $round)" }
+        }
+        .Round { circle, rx, ry, x, y } => {
+            let size = if circle { reach_text(rx) } else { "${reach_text(rx)} ${reach_text(ry)}" }
+            let shown = if size == "closest-side" || size == "closest-side closest-side" { "" } else { "$size " }
+            "${if circle { "circle" } else { "ellipse" }}(${shown}at ${length(x)} ${length(y)})"
+        }
+        .Polygon { points, even_odd } => "polygon(${if even_odd { "evenodd, " } else { "" }}${std.text.join(["${length(p.0)} ${length(p.1)}" for p in points], ", ")})"
+        .Path { text, steps, even_odd } => "path(${if even_odd { "evenodd, " } else { "" }}\"${if text.is_empty() { path_text(steps) } else { text.clone() }}\")"
+        .Shape(name) => "url(\"#$name\")"
+    }
+}
+
+fn track_text(t: web.style.Track) -> str {
+    match t {
+        .Length(v) => length(v)
+        .Share(v) => "${short(v)}fr"
+        .Auto => "auto"
+        .MinContent => "min-content"
+        .MaxContent => "max-content"
+        .FitContent(v) => "fit-content(${length(v)})"
+    }
+}
+
+fn track_size_text(t: web.style.TrackSize) -> str {
+    let high = track_text(t.high)
+    let low = track_text(t.low)
+    if low == high || t.high is .FitContent(_) || (t.high is .Share(_) && t.low is .Auto) { high } else { "minmax($low, $high)" }
+}
+
+fn track_list(parts: [web.style.TrackPart]) -> str {
+    if parts.is_empty() { return "none" }
+    std.text.join([match part {
+        .Size(size) => track_size_text(size)
+        .Name(name) => "[$name]"
+        .Fill { stretch, parts: inner } => "repeat(${if stretch { "auto-fit" } else { "auto-fill" }}, ${track_list(inner)})"
+    } for part in parts], " ")
+}
+
+fn grid_line_text(line: web.style.GridLine) -> str {
+    match line {
+        .Auto => "auto"
+        .At(v) => "$v"
+        .Span(v) => "span $v"
+        .Named { name, at } => if at == 0 { name.clone() } else { "$at $name" }
+        .SpanNamed { name, count } => "span $count $name"
+    }
+}
+
+fn line_word(line: web.style.Line) -> str {
+    match line {
+        .None => "none"
+        .Solid => "solid"
+        .Dashed => "dashed"
+        .Dotted => "dotted"
+        .Double => "double"
+    }
+}
+
+fn lift_text(l: web.style.Lift) -> str {
+    match l {
+        .Baseline => "baseline"
+        .Middle => "middle"
+        .Top => "top"
+        .Bottom => "bottom"
+        .TextTop => "text-top"
+        .TextBottom => "text-bottom"
+        .Sub => "sub"
+        .Super => "super"
+        .By(v) => length(v)
+    }
+}
+
+fn ink_text(color: Option<web.style.Rgba>, from: str) -> str { if from.is_empty() { paint(color) } else { "url(\"#$from\")" } }
+
+fn line_words(s: web.style.Style) -> str {
+    let words: Vec<str> = []
+    if s.underline { words.push("underline") }
+    if s.overline { words.push("overline") }
+    if s.strike { words.push("line-through") }
+    if words.is_empty() { "none" } else { std.text.join(words, " ") }
 }
 
 fn same_four(parts: [str; 4]) -> str {
@@ -113,7 +288,6 @@ fn same_four(parts: [str; 4]) -> str {
 
 fn edges(e: web.style.Edges) -> str { same_four([length(e.top), length(e.right), length(e.bottom), length(e.left)]) }
 fn corners(c: web.style.Corners) -> str { same_four([length(c.top_left), length(c.top_right), length(c.bottom_right), length(c.bottom_left)]) }
-fn line_style(v: web.style.Length) -> str { if v is .Px(n) && n == 0.0 { "none" } else { "solid" } }
 
 fn needs_box(name: str) -> bool {
     match name {
@@ -200,13 +374,13 @@ fn plain_value(name: str, s: web.style.Style) -> str {
             .Block => "block"
             .Inline => "inline"
             .InlineBlock => "inline-block"
-            .Flex => "flex"
-            .Grid => "grid"
+            .Flex => if s.flows_inline { "inline-flex" } else { "flex" }
+            .Grid => if s.flows_inline { "inline-grid" } else { "grid" }
         }
         "position" => match s.position {
             .Static => "static"
             .Relative => "relative"
-            .Absolute => "absolute"
+            .Absolute => if s.fixed { "fixed" } else { "absolute" }
         }
         "visibility" => if s.visible { "visible" } else { "hidden" }
         "opacity" => fine(s.opacity)
@@ -238,11 +412,55 @@ fn plain_value(name: str, s: web.style.Style) -> str {
         "border-right-color" => color(s.border_colors.right)
         "border-bottom-color" => color(s.border_colors.bottom)
         "border-left-color" => color(s.border_colors.left)
-        "border-top-style" | "border-style" => line_style(s.border.top)
-        "border-right-style" => line_style(s.border.right)
-        "border-bottom-style" => line_style(s.border.bottom)
-        "border-left-style" => line_style(s.border.left)
-        "border" | "border-top" => "${length(s.border.top)} ${line_style(s.border.top)} ${color(s.border_colors.top)}"
+        "border-style" => same_four([line_word(s.border_lines[0]), line_word(s.border_lines[1]), line_word(s.border_lines[2]), line_word(s.border_lines[3])])
+        "border-top-style" => line_word(s.border_lines[0])
+        "border-right-style" => line_word(s.border_lines[1])
+        "border-bottom-style" => line_word(s.border_lines[2])
+        "border-left-style" => line_word(s.border_lines[3])
+        "border" | "border-top" => "${length(s.border.top)} ${line_word(s.border_lines[0])} ${color(s.border_colors.top)}"
+        "outline-width" => px(if s.outline_line == .None { 0.0 } else { s.outline_width })
+        "outline-style" => line_word(s.outline_line)
+        "outline-color" => color(s.outline_color)
+        "outline-offset" => px(s.outline_offset)
+        "clip-path" => cut_text(s.cut)
+        "backdrop-filter" => filters(s.backdrop)
+        "perspective" => if s.perspective > 0.0 { px(s.perspective) } else { "none" }
+        "perspective-origin" => "${length(s.eye_x)} ${length(s.eye_y)}"
+        "transform-style" => if s.keeps_depth { "preserve-3d" } else { "flat" }
+        "backface-visibility" => if s.hides_back { "hidden" } else { "visible" }
+        "object-position" => "${length(s.object_x)} ${length(s.object_y)}"
+        "aspect-ratio" => if s.ratio is .Some(v) { "${if s.ratio_or_auto { "auto " } else { "" }}${fine(v)} / 1" } else { "auto" }
+        "container-type" => match s.containment {
+            .None => "normal"
+            .Inline => "inline-size"
+            .Size => "size"
+        }
+        "vertical-align" => lift_text(s.lift)
+        "text-overflow" => if s.ellipsis { "ellipsis" } else { "clip" }
+        "-webkit-line-clamp" | "line-clamp" => if s.most_lines == 0 { "none" } else { "${s.most_lines}" }
+        "overflow-wrap" => match s.wrapping {
+            .Normal => "normal"
+            .Break => "break-word"
+            .Anywhere => "anywhere"
+        }
+        "font-variant-numeric" => if s.even_digits { "tabular-nums" } else { "normal" }
+        "tab-size" => short(s.tab)
+        "text-wrap" => if s.balanced { "balance" } else { "wrap" }
+        "-webkit-text-stroke-width" => px(s.ink_width)
+        "-webkit-text-stroke-color" => color(s.ink_color ?? s.color)
+        "text-decoration-color" => color(s.line_color ?? s.color)
+        "text-decoration-thickness" => if s.line_size is .Some(v) { px(v) } else { "auto" }
+        "text-underline-offset" => if s.line_offset is .Some(v) { px(v) } else { "auto" }
+        "grid-template-columns" => track_list(s.grid.columns)
+        "grid-template-rows" => track_list(s.grid.rows)
+        "grid-auto-flow" => "${if s.grid.by_column { "column" } else { "row" }}${if s.grid.dense { " dense" } else { "" }}"
+        "grid-row-start" => grid_line_text(s.spot.row_start)
+        "grid-row-end" => grid_line_text(s.spot.row_end)
+        "grid-column-start" => grid_line_text(s.spot.column_start)
+        "grid-column-end" => grid_line_text(s.spot.column_end)
+        "background-size" | "background-position" | "background-repeat" | "background-origin" | "background-position-x" | "background-position-y" => layers_text(name[11..name.len()], s.background)
+        "mask-image" => if s.svg_mask.is_empty() { images(s.mask) } else { "url(\"#${s.svg_mask}\")" }
+        "mask-size" | "mask-position" | "mask-repeat" | "mask-origin" | "mask-clip" => layers_text(name[5..name.len()], s.mask)
         "border-radius" => corners(s.radius)
         "border-top-left-radius" => length(s.radius.top_left)
         "border-top-right-radius" => length(s.radius.top_right)
@@ -255,12 +473,12 @@ fn plain_value(name: str, s: web.style.Style) -> str {
             .Column => "column"
             .ColumnReverse => "column-reverse"
         }
-        "flex-wrap" => if s.wrap { "wrap" } else { "nowrap" }
+        "flex-wrap" => if s.wrap_back { "wrap-reverse" } else if s.wrap { "wrap" } else { "nowrap" }
         "flex-grow" => short(s.grow)
         "flex-shrink" => short(s.shrink)
         "flex-basis" => length(s.basis)
         "order" => "${s.order}"
-        "justify-content" => align(s.justify)
+        "justify-content" => if s.justify == .Auto { "normal" } else { align(s.justify) }
         "align-items" => align(s.align_items)
         "align-content" => align(s.align_content)
         "align-self" => align(s.align_self)
@@ -273,7 +491,7 @@ fn plain_value(name: str, s: web.style.Style) -> str {
         "background-color" => ground(s.background)
         "background-image" => images(s.background)
         "background" => "${ground(s.background)} ${images(s.background)}"
-        "background-clip" | "-webkit-background-clip" => if s.clip_background_to_text { "text" } else { "border-box" }
+        "background-clip" | "-webkit-background-clip" => if s.clip_background_to_text { "text" } else { layers_text("clip", s.background) }
         "box-shadow" => shadows(s.box_shadow, true)
         "text-shadow" => shadows(s.text_shadow, false)
         "filter" => filters(s.filter)
@@ -284,6 +502,17 @@ fn plain_value(name: str, s: web.style.Style) -> str {
             .Overlay => "overlay"
             .SoftLight => "soft-light"
             .PlusLighter => "plus-lighter"
+            .Darken => "darken"
+            .Lighten => "lighten"
+            .ColorDodge => "color-dodge"
+            .ColorBurn => "color-burn"
+            .HardLight => "hard-light"
+            .Difference => "difference"
+            .Exclusion => "exclusion"
+            .Hue => "hue"
+            .Saturation => "saturation"
+            .Color => "color"
+            .Luminosity => "luminosity"
         }
         "object-fit" => match s.object_fit {
             .Fill => "fill"
@@ -309,22 +538,35 @@ fn plain_value(name: str, s: web.style.Style) -> str {
             .Pre => "pre"
             .PreWrap => "pre-wrap"
         }
-        "text-decoration" | "text-decoration-line" => if s.underline { "underline" } else { "none" }
+        "text-decoration" | "text-decoration-line" => line_words(s)
         "text-transform" => match s.text_case {
             .AsWritten => "none"
             .Upper => "uppercase"
             .Lower => "lowercase"
             .Capitalize => "capitalize"
         }
-        "fill" => paint(s.svg_fill)
-        "stroke" => paint(s.svg_stroke)
-        "fill-opacity" => if s.svg_fill is .Some(c) { short(c.a) } else { "1" }
-        "stroke-opacity" => if s.svg_stroke is .Some(c) { short(c.a) } else { "1" }
+        "fill" => ink_text(s.svg_fill, s.svg_fill_from)
+        "stroke" => ink_text(s.svg_stroke, s.svg_stroke_from)
+        "fill-opacity" => short(s.svg_fill_alpha)
+        "stroke-opacity" => short(s.svg_stroke_alpha)
         "stroke-width" => px(s.svg_stroke_width)
         "stroke-dasharray" => if s.svg_dashes.is_empty() { "none" } else { std.text.join([px(v) for v in s.svg_dashes], ", ") }
         "stroke-dashoffset" => px(s.svg_dash_offset)
         "fill-rule" => if s.svg_even_odd { "evenodd" } else { "nonzero" }
-        "stroke-linecap" => if s.svg_round_cap { "round" } else { "butt" }
+        "stroke-linecap" => match s.svg_cap {
+            .Butt => "butt"
+            .Round => "round"
+            .Square => "square"
+        }
+        "stroke-linejoin" => match s.svg_join {
+            .Miter => "miter"
+            .Round => "round"
+            .Bevel => "bevel"
+        }
+        "stroke-miterlimit" => short(s.svg_miter)
+        "stop-color" => color(s.stop_color)
+        "stop-opacity" => short(s.stop_alpha)
+        "cx" | "cy" | "r" | "rx" | "ry" | "x" | "y" => length(web.css.shape_size(s, name))
         "list-style-type" | "list-style" => "none"
         _ => UNKNOWN.clone()
     }

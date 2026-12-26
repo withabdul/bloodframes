@@ -1,7 +1,7 @@
 namespace text
 
 const STRIDE: u64 = 6
-const TAB_SPACES: f64 = 8.0
+const MOST_BALANCED: u64 = 6
 const SLACK: f64 = 0.01
 
 pub enum Item {
@@ -45,6 +45,7 @@ pub struct Paragraph {
     priv runs: Vec<Run>
     priv clusters: Vec<Cluster>
     priv modes: Vec<web.style.WhiteSpace>
+    priv wrappings: Vec<web.style.WordWrap>
 }
 
 @derive(Copy)
@@ -170,7 +171,7 @@ fn Paragraph.add_text(mut p: Paragraph, set: FontSet, item: u64, style: TextStyl
         }
         if bytes[at] == 9 {
             let space = shape(set, choice.looks[0], b" ", 0, style.size, style.letter_spacing)
-            p.clusters.push(mark(.Tab, item, at, at + 1, space[0].advance * TAB_SPACES))
+            p.clusters.push(mark(.Tab, item, at, at + 1, space[0].advance * style.tab))
             at += 1
             continue
         }
@@ -231,7 +232,7 @@ fn Paragraph.find_breaks(mut p: Paragraph) {
 }
 
 pub fn Paragraph.new(set: FontSet, items: [Item], mode: web.style.WhiteSpace) -> Paragraph needs { Shaper } {
-    let p = Paragraph { texts: [], notices: [], runs: [], clusters: [], modes: [] }
+    let p = Paragraph { texts: [], notices: [], runs: [], clusters: [], modes: [], wrappings: [] }
     let notices: Vec<Notice> = []
     let after_space = true
     let index: u64 = 0
@@ -262,6 +263,7 @@ pub fn Paragraph.new(set: FontSet, items: [Item], mode: web.style.WhiteSpace) ->
         }
         index += 1
     }
+    for item in items { p.wrappings.push(if item is .Text { style, .. } { style.wrapping } else { .Normal }) }
     p.notices = move notices
     p.find_breaks()
     p
@@ -281,7 +283,16 @@ fn Paragraph.cut(p: Paragraph, from: u64, to: u64, forced: bool) -> Cut {
     Cut { from, to, trim, width, forced }
 }
 
-fn Paragraph.wrap(p: Paragraph, limit: f64) -> Vec<Cut> {
+fn Paragraph.can_tear(p: Paragraph, c: Cluster, only_anywhere: bool) -> bool {
+    if c.shape != .Word || !wraps(p.modes[c.item]) { return false }
+    match p.wrappings[c.item] {
+        .Normal => false
+        .Break => !only_anywhere
+        .Anywhere => true
+    }
+}
+
+fn Paragraph.wrap(p: Paragraph, limit: f64, only_anywhere: bool) -> Vec<Cut> {
     let cuts: Vec<Cut> = []
     let from: u64 = 0
     let can_cut: Option<u64> = .None
@@ -306,6 +317,11 @@ fn Paragraph.wrap(p: Paragraph, limit: f64) -> Vec<Cut> {
             i = at
             continue
         }
+        if presses && width > 0.0 && width + c.width > limit + SLACK && p.can_tear(c, only_anywhere) {
+            cuts.push(p.cut(from, i, false))
+            from = i
+            width = 0.0
+        }
         width += c.width
         i += 1
         if c.break_after { can_cut = .Some(i) }
@@ -329,9 +345,9 @@ fn widest(cuts: [Cut]) -> f64 {
     most
 }
 
-pub fn Paragraph.min_content(p: Paragraph) -> f64 { widest(p.wrap(0.0)) }
+pub fn Paragraph.min_content(p: Paragraph) -> f64 { widest(p.wrap(0.0, true)) }
 
-pub fn Paragraph.max_content(p: Paragraph) -> f64 { widest(p.wrap(std.f64.INFINITY)) }
+pub fn Paragraph.max_content(p: Paragraph) -> f64 { widest(p.wrap(std.f64.INFINITY, true)) }
 
 fn Paragraph.part(p: Paragraph, set: FontSet, from: u64, to: u64, x: f64) -> Part needs { Shaper } {
     let a = p.clusters[from]
@@ -383,6 +399,82 @@ fn Paragraph.line(p: Paragraph, set: FontSet, cut: Cut) -> Line needs { Shaper }
 
 pub fn Paragraph.lines(p: Paragraph, set: FontSet, width: f64) -> Vec<Line> needs { Shaper } {
     let lines: Vec<Line> = []
-    for cut in p.wrap(width) { lines.push(p.line(set, cut)) }
+    for cut in p.wrap(width, false) { lines.push(p.line(set, cut)) }
+    lines
+}
+
+pub struct Fitting { balanced: bool = false, most_lines: u64 = 0, ellipsis: Option<TextStyle> = .None }
+
+fn Paragraph.balanced_cuts(p: Paragraph, width: f64) -> Vec<Cut> {
+    let cuts = p.wrap(width, false)
+    if cuts.len() < 2 || cuts.len() > MOST_BALANCED { return cuts }
+    let low = 0.0
+    let high = width
+    while high - low > 0.5 {
+        let middle = (low + high) * 0.5
+        let tried = p.wrap(middle, false)
+        if tried.len() <= cuts.len() && widest(tried) <= middle + SLACK {
+            high = middle
+            cuts = move tried
+        } else { low = middle }
+    }
+    cuts
+}
+
+fn Paragraph.shortened(p: Paragraph, set: FontSet, cut: Cut, room: f64, style: TextStyle) -> Line needs { Shaper } {
+    let choice = set.resolve(style)
+    if choice.looks.is_empty() { return p.line(set, cut) }
+    let dots = "\u{2026}"
+    let look = find_look(set, choice.looks, 0x2026) ?? choice.looks[0]
+    let glyphs = shape(set, look, std.bytes.of_str(dots), 0, style.size, 0.0)
+    let wide = 0.0
+    for g in glyphs { wide += g.advance }
+    let end = cut.from
+    let width = 0.0
+    let item: Option<u64> = .None
+    for i in cut.from..cut.to {
+        let c = p.clusters[i]
+        let solid = !is_gap(c.shape)
+        if solid && item.is_some() && width + c.width + wide > room + SLACK { break }
+        width += c.width
+        end = i + 1
+        if c.shape is .Word | .Space { item = .Some(c.item) } else if solid && item.is_none() { item = .Some(c.item) }
+    }
+    let kept = p.cut(cut.from, end, false)
+    let line = p.line(set, kept)
+    let placed: Vec<Glyph> = []
+    let pen = 0.0
+    for g in glyphs {
+        placed.push(Glyph { id: g.id, x: pen + g.dx, y: g.dy, advance: g.advance, at: 0, space: false })
+        pen += g.advance
+    }
+    let owner = item ?? p.clusters[cut.from].item
+    let spot = line.parts.len()
+    while spot > 0 && line.parts[spot - 1].item != owner { spot -= 1 }
+    let part = Part { item: owner, look, size: style.size, x: line.width, width: pen, start: 0, end: 0, is_box: false, glyphs: placed }
+    let all: Vec<Part> = []
+    for i in 0..line.parts.len() {
+        if i == spot { all.push(part.clone()) }
+        all.push(line.parts[i].clone())
+    }
+    if spot == line.parts.len() { all.push(move part) }
+    line.parts = move all
+    line.width += pen
+    line
+}
+
+pub fn Paragraph.fitted_lines(p: Paragraph, set: FontSet, width: f64, fitting: Fitting) -> Vec<Line> needs { Shaper } {
+    let cuts = if fitting.balanced { p.balanced_cuts(width) } else { p.wrap(width, false) }
+    let hidden = fitting.most_lines > 0 && cuts.len() > fitting.most_lines
+    if hidden { cuts.truncate(fitting.most_lines) }
+    let lines: Vec<Line> = []
+    for i in 0..cuts.len() {
+        let over = cuts[i].width > width + SLACK
+        let short = (hidden && i + 1 == cuts.len()) || (over && fitting.most_lines == 0)
+        if short && fitting.ellipsis is .Some(style) {
+            let whole = if hidden { Cut { to: cuts[i].trim, ..cuts[i] } } else { cuts[i] }
+            lines.push(p.shortened(set, whole, width, style))
+        } else { lines.push(p.line(set, cuts[i])) }
+    }
     lines
 }

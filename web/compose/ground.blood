@@ -2,6 +2,42 @@ namespace web.compose
 
 const MOST_TILES: f64 = 10000.0
 
+struct Rooms { border: web.picture.Rect, padding: web.picture.Rect, content: web.picture.Rect, edges: web.box.Sides, inner: web.box.Sides, radii: Radii, closed: bool }
+
+fn all_sides(a: web.box.Sides, b: web.box.Sides) -> web.box.Sides { web.box.Sides { top: a.top + b.top, right: a.right + b.right, bottom: a.bottom + b.bottom, left: a.left + b.left } }
+
+fn Rooms.rect(rooms: Rooms, area: web.style.Area) -> web.picture.Rect {
+    match area {
+        .Border => rooms.border
+        .Padding => rooms.padding
+        .Content => rooms.content
+    }
+}
+
+fn Rooms.shape(rooms: Rooms, area: web.style.Area) -> Vec<web.picture.Step> {
+    match area {
+        .Border => rounded(rooms.border, rooms.radii)
+        .Padding => rounded(rooms.padding, rooms.radii.inside(rooms.edges))
+        .Content => rounded(rooms.content, rooms.radii.inside(rooms.inner))
+    }
+}
+
+fn Scene.rooms(s: Scene, at: u64) -> Rooms {
+    let b = s.box(at)
+    let style = s.style(at)
+    let inner = all_sides(b.border, b.padding)
+    let closed = true
+    for (width, line, color) in [(b.border.top, style.border_lines[0], style.border_colors.top), (b.border.right, style.border_lines[1], style.border_colors.right), (b.border.bottom, style.border_lines[2], style.border_colors.bottom), (b.border.left, style.border_lines[3], style.border_colors.left)] {
+        if width > 0.0 && (line != .Solid || color.a < 1.0) { closed = false }
+    }
+    Rooms { border: b.border_box, padding: joined_line(s, at, s.padding_rect(at)), content: joined_line(s, at, inset(b.border_box, inner)), edges: b.border, inner, radii: s.radii(at), closed }
+}
+
+fn film_rooms(film: web.picture.Rect) -> Rooms {
+    let sharp = canvas.pt(0.0, 0.0)
+    Rooms { border: film, padding: film, content: film, edges: web.box.Sides {}, inner: web.box.Sides {}, radii: Radii { tl: sharp, tr: sharp, br: sharp, bl: sharp }, closed: true }
+}
+
 fn paint_ground(s: Scene, mut w: Work, at: u64) needs { text.Shaper } {
     let style = s.style(at)
     if !style.visible { return }
@@ -16,15 +52,26 @@ fn paint_ground(s: Scene, mut w: Work, at: u64) needs { text.Shaper } {
     let inner = s.padding_rect(at)
     let is_backdrop = w.backdrop is .Some(owner) && owner == at
     if !is_backdrop && !style.background.is_empty() {
-        let shape: Vec<web.picture.Step> = []
-        if style.clip_background_to_text { words_path(s, mut w, at, mut shape) } else { shape = edge.clone() }
-        if !shape.is_empty() { paint_fills(s, mut w, style.background, joined_line(s, at, inner), shape) }
+        let words: Vec<web.picture.Step> = []
+        if style.clip_background_to_text { words_path(s, mut w, at, mut words) }
+        if !style.clip_background_to_text || !words.is_empty() { paint_fills(s, mut w, style.background, s.rooms(at), words) }
     }
     for i in 0..style.box_shadow.len() {
         let shadow = style.box_shadow[style.box_shadow.len() - 1 - i]
         if shadow.inset { cast_inside(mut w, shadow, inner, radii.inside(b.border)) }
     }
-    paint_borders(mut w, b.border, style.border_colors, b.border_box, radii)
+    paint_borders(mut w, b.border, style.border_colors, style.border_lines, b.border_box, radii)
+    if style.outline_line != .None && style.outline_width > 0.0 { paint_outline(mut w, style, b.border_box, radii) }
+}
+
+fn paint_outline(mut w: Work, style: web.style.Style, r: web.picture.Rect, radii: Radii) {
+    let by = style.outline_offset + style.outline_width
+    let around = grown(r, by)
+    if is_empty(around) { return }
+    let width = style.outline_width
+    let tint = style.outline_color
+    let line = style.outline_line
+    paint_borders(mut w, web.box.Sides { top: width, right: width, bottom: width, left: width }, web.style.EdgeColors { top: tint, right: tint, bottom: tint, left: tint }, [line, line, line, line], around, radii.swollen(by))
 }
 
 fn joined_line(s: Scene, at: u64, piece: web.picture.Rect) -> web.picture.Rect {
@@ -58,41 +105,134 @@ fn cast_inside(mut w: Work, shadow: web.style.Shadow, r: web.picture.Rect, radii
     w.marks.push(.Shadow { path: rounded(hole, radii.swollen(-shadow.spread)), edge: rounded(r, radii), blur: shadow.blur, color: shadow.color, inset: true })
 }
 
-fn paint_fills(s: Scene, mut w: Work, fills: [web.style.Fill], area: web.picture.Rect, shape: [web.picture.Step]) {
-    for i in 0..fills.len() {
-        let fill = fills[fills.len() - 1 - i]
-        if fill is .Image { url, fit, x, y, repeat } {
-            paint_tiles(s, mut w, url, fitted_place(s, url, fit, area, x, y), repeat, area, shape)
+@derive(Copy)
+struct Laid { r: web.picture.Rect, step_x: f64, step_y: f64, across: bool, down: bool }
+
+fn along_axis(mode: web.style.Repeat, room: f64, from: f64, size: f64, at: f64) -> (f64, f64, f64, bool) {
+    if size <= 0.0 { return (from, size, size, false) }
+    match mode {
+        .Once => (from + at, size, size, false)
+        .Tile => (from + at, size, size, true)
+        .Round => (from + at, size, size, true)
+        .Space => {
+            let count = std.f64.floor(room / size + 0.0001)
+            if count < 2.0 { return (from + at, size, size, false) }
+            (from, size, size + (room - size * count) / (count - 1.0), true)
+        }
+    }
+}
+
+fn fitting(room: f64, size: f64) -> f64 { room / std.f64.max(std.f64.round(room / size), 1.0) }
+
+fn laid(tile: web.style.Tile, room: web.picture.Rect, natural: Option<web.box.Natural>) -> Option<Laid> {
+    if is_empty(room) { return .None }
+    let ratio: Option<f64> = if natural is .Some(n) { if n.width <= 0.0 || n.height <= 0.0 { return .None } else { .Some(n.width / n.height) } } else { .None }
+    let own = natural ?? web.box.Natural { width: room.w, height: room.h }
+    let w = own.width
+    let h = own.height
+    match tile.size {
+        .Natural => {}
+        .Cover | .Contain => {
+            let covers = tile.size is .Cover
+            let kx = room.w / w
+            let ky = room.h / h
+            let k = if covers { std.f64.max(kx, ky) } else { std.f64.min(kx, ky) }
+            w = w * k
+            h = h * k
+        }
+        .Exact { w: wide, h: tall } => {
+            if !(wide is .Auto) { w = std.f64.max(resolve(wide, room.w), 0.0) }
+            if !(tall is .Auto) { h = std.f64.max(resolve(tall, room.h), 0.0) }
+            if ratio is .Some(k) {
+                if wide is .Auto { w = h * k }
+                if tall is .Auto { h = w / k }
+            }
+        }
+    }
+    if !(w > 0.0 && h > 0.0) { return .None }
+    let auto_h = tile.size is .Exact { h: tall, .. } && tall is .Auto && ratio.is_some()
+    let auto_w = tile.size is .Exact { w: wide, .. } && wide is .Auto && ratio.is_some()
+    if tile.across == .Round {
+        let next = fitting(room.w, w)
+        if auto_h && tile.down != .Round { h = h * next / w }
+        w = next
+    }
+    if tile.down == .Round {
+        let next = fitting(room.h, h)
+        if auto_w && tile.across != .Round { w = w * next / h }
+        h = next
+    }
+    let x = along_axis(tile.across, room.w, room.x, w, resolve(tile.x, room.w - w))
+    let y = along_axis(tile.down, room.h, room.y, h, resolve(tile.y, room.h - h))
+    .Some(Laid { r: web.picture.Rect { x: x.0, y: y.0, w, h }, step_x: x.2, step_y: y.2, across: x.3, down: y.3 })
+}
+
+fn holds(outer: web.picture.Rect, inner: web.picture.Rect) -> bool {
+    outer.x <= inner.x + 0.001 && outer.y <= inner.y + 0.001 && outer.x + outer.w >= inner.x + inner.w - 0.001 && outer.y + outer.h >= inner.y + inner.h - 0.001
+}
+
+fn paint_fills(s: Scene, mut w: Work, grounds: [web.style.Ground], rooms: Rooms, words: [web.picture.Step]) {
+    for i in 0..grounds.len() {
+        let ground = grounds[grounds.len() - 1 - i]
+        let shape = if words.is_empty() { rooms.shape(ground.tile.clip) } else { words.to_vec() }
+        let clip = rooms.rect(ground.tile.clip)
+        if is_empty(clip) { continue }
+        if ground.fill is .Color(color) {
+            if color.a > 0.0 { w.marks.push(.Fill { path: shape, paint: .Color(color), even_odd: false }) }
             continue
         }
-        if gradient(fill, area) is .Some(paint) { w.marks.push(.Fill { path: shape.to_vec(), paint, even_odd: false }) }
+        let room = rooms.rect(ground.tile.origin)
+        if ground.fill is .Image { url } {
+            let .Some(source) = s.shelf.urls.lookup(url) else { continue }
+            let .Some(place) = laid(ground.tile, room, .Some(s.shelf.sizes[source])) else { continue }
+            paint_tiles(s, mut w, source, place, clip, shape)
+            continue
+        }
+        let .Some(place) = laid(ground.tile, room, .None) else { continue }
+        paint_gradient(mut w, ground.fill, place, clip, shape, rooms.closed && ground.tile.clip == .Border && ground.tile.origin == .Padding && holds(place.r, room), !words.is_empty())
     }
 }
 
-fn fitted_place(s: Scene, url: str, fit: web.style.ObjectFit, area: web.picture.Rect, x: web.style.Length, y: web.style.Length) -> web.picture.Rect {
-    let .Some(source) = s.shelf.urls.lookup(url) else { return web.picture.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }
-    fitted(fit, area, s.shelf.sizes[source], x, y)
-}
-
-fn paint_tiles(s: Scene, mut w: Work, url: str, first: web.picture.Rect, repeat: bool, area: web.picture.Rect, shape: [web.picture.Step]) {
-    let .Some(source) = s.shelf.urls.lookup(url) else { return }
-    if is_empty(first) || is_empty(area) { return }
-    let size = s.shelf.sizes[source]
-    let from = web.picture.Rect { x: 0.0, y: 0.0, w: size.width, h: size.height }
-    let left = if repeat { std.f64.ceil((first.x - area.x) / first.w - 0.0001) } else { 0.0 }
-    let above = if repeat { std.f64.ceil((first.y - area.y) / first.h - 0.0001) } else { 0.0 }
-    let x0 = first.x - left * first.w
-    let y0 = first.y - above * first.h
-    let across = if repeat { std.f64.max(std.f64.ceil((area.x + area.w - x0) / first.w - 0.0001), 1.0) } else { 1.0 }
-    let down = if repeat { std.f64.max(std.f64.ceil((area.y + area.h - y0) / first.h - 0.0001), 1.0) } else { 1.0 }
-    if across * down > MOST_TILES {
-        w.marks.push(.Tiles { source, from, to: first, path: shape.to_vec() })
+fn paint_gradient(mut w: Work, fill: web.style.Fill, place: Laid, clip: web.picture.Rect, move shape: Vec<web.picture.Step>, under_border: bool, on_words: bool) {
+    let .Some(paint) = gradient(fill, place.r) else { return }
+    if under_border || holds(place.r, clip) {
+        w.marks.push(.Fill { path: move shape, paint, even_odd: false })
         return
     }
-    w.open(web.picture.Layer { clip: shape.to_vec() })
-    for row in 0..down.to_u64() {
-        for column in 0..across.to_u64() {
-            w.marks.push(.Image { source, from, to: moved(first, (column.to_f64() - left) * first.w, (row.to_f64() - above) * first.h) })
+    let area = web.picture.Rect {
+        x: if place.across { clip.x } else { place.r.x }, y: if place.down { clip.y } else { place.r.y }
+        w: if place.across { clip.w } else { place.r.w }, h: if place.down { clip.h } else { place.r.h }
+    }
+    let inked: web.picture.Paint = if place.across || place.down { .Tiled { tile: place.r, step_x: place.step_x, step_y: place.step_y, paint: [paint] } } else { move paint }
+    if holds(area, clip) {
+        w.marks.push(.Fill { path: move shape, paint: move inked, even_odd: false })
+        return
+    }
+    w.open(web.picture.Layer { clip: move shape, even_odd: false })
+    w.marks.push(.Fill { path: rect_steps(area), paint: move inked, even_odd: false })
+    w.close()
+}
+
+fn tile_range(repeats: bool, from: f64, step: f64, low: f64, high: f64, size: f64) -> (f64, f64) {
+    if !repeats || step <= 0.0 { return (0.0, 1.0) }
+    let first = std.f64.floor((low - from - size) / step + 1.0001)
+    let end = std.f64.ceil((high - from) / step - 0.0001)
+    (first, std.f64.max(end, first))
+}
+
+fn paint_tiles(s: Scene, mut w: Work, source: u64, place: Laid, clip: web.picture.Rect, move shape: Vec<web.picture.Step>) {
+    let size = s.shelf.sizes[source]
+    let from = web.picture.Rect { x: 0.0, y: 0.0, w: size.width, h: size.height }
+    let (left, right) = tile_range(place.across, place.r.x, place.step_x, clip.x, clip.x + clip.w, place.r.w)
+    let (top, low) = tile_range(place.down, place.r.y, place.step_y, clip.y, clip.y + clip.h, place.r.h)
+    if (right - left) * (low - top) > MOST_TILES {
+        w.marks.push(.Tiles { source, from, to: place.r, path: move shape })
+        return
+    }
+    w.open(web.picture.Layer { clip: move shape })
+    for row in 0..(low - top).to_u64() {
+        for column in 0..(right - left).to_u64() {
+            w.marks.push(.Image { source, from, to: moved(place.r, (left + column.to_f64()) * place.step_x, (top + row.to_f64()) * place.step_y) })
         }
     }
     w.close()
@@ -100,28 +240,92 @@ fn paint_tiles(s: Scene, mut w: Work, url: str, first: web.picture.Rect, repeat:
 
 fn same(a: web.style.Rgba, b: web.style.Rgba) -> bool { a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a }
 
-fn paint_borders(mut w: Work, widths: web.box.Sides, colors: web.style.EdgeColors, r: web.picture.Rect, radii: Radii) {
-    let sides = [(widths.top, colors.top), (widths.right, colors.right), (widths.bottom, colors.bottom), (widths.left, colors.left)]
-    let first: Option<web.style.Rgba> = .None
-    let uniform = true
-    for (width, color) in sides {
-        if width <= 0.0 { continue }
-        if first is .Some(known) { uniform = uniform && same(known, color) } else { first = .Some(color) }
-    }
-    let .Some(color) = first else { return }
-    let hole = inset(r, widths)
-    let ring = rounded(r, radii)
-    if !is_empty(hole) { for step in rounded(hole, radii.inside(widths)) { ring.push(step) } }
-    if uniform {
-        if color.a > 0.0 { w.marks.push(.Fill { path: ring, paint: .Color(color), even_odd: true }) }
+fn shares(by: web.box.Sides, k: f64) -> web.box.Sides { web.box.Sides { top: by.top * k, right: by.right * k, bottom: by.bottom * k, left: by.left * k } }
+
+fn ring_between(r: web.picture.Rect, radii: Radii, outer: web.box.Sides, inner: web.box.Sides) -> Vec<web.picture.Step> {
+    let out = rounded(inset(r, outer), radii.inside(outer))
+    let hole = inset(r, inner)
+    if !is_empty(hole) { for step in rounded(hole, radii.inside(inner)) { out.push(step) } }
+    out
+}
+
+fn border_marks(mut w: Work, line: web.style.Line, tint: web.style.Rgba, widths: web.box.Sides, r: web.picture.Rect, radii: Radii, side: u64, width: f64) {
+    if tint.a <= 0.0 { return }
+    let paint = web.picture.Paint.Color(tint)
+    if line == .Double && width >= 3.0 {
+        w.marks.push(.Fill { path: ring_between(r, radii, web.box.Sides {}, shares(widths, 1.0 / 3.0)), paint: paint.clone(), even_odd: true })
+        w.marks.push(.Fill { path: ring_between(r, radii, shares(widths, 2.0 / 3.0), widths), paint, even_odd: true })
         return
     }
+    if line == .Solid || line == .Double {
+        let ring = rounded(r, radii)
+        let hole = inset(r, widths)
+        if !is_empty(hole) { for step in rounded(hole, radii.inside(widths)) { ring.push(step) } }
+        w.marks.push(.Fill { path: ring, paint, even_odd: true })
+        return
+    }
+    let half = shares(widths, 0.5)
+    let middle = inset(r, half)
+    let dots = line == .Dotted
+    if !radii.is_sharp() {
+        let path = rounded(middle, radii.inside(half))
+        push_dashes(mut w, path, true, width, dots, paint)
+        return
+    }
+    let right = r.x + r.w
+    let low = r.y + r.h
+    let trim = if dots { width * 0.5 } else { 0.0 }
+    let path: Vec<web.picture.Step> = match side {
+        0 => [.Move { x: r.x + trim, y: middle.y }, .Line { x: right - trim, y: middle.y }]
+        1 => [.Move { x: middle.x + middle.w, y: r.y + trim }, .Line { x: middle.x + middle.w, y: low - trim }]
+        2 => [.Move { x: r.x + trim, y: middle.y + middle.h }, .Line { x: right - trim, y: middle.y + middle.h }]
+        _ => [.Move { x: middle.x, y: r.y + trim }, .Line { x: middle.x, y: low - trim }]
+    }
+    push_dashes(mut w, path, false, width, dots, paint)
+}
+
+fn best_gap(length: f64, dash: f64, gap: f64, closed: bool) -> f64 {
+    let room = if closed { length } else { length + gap }
+    let few = std.f64.floor(room / (dash + gap))
+    let many = few + 1.0
+    let wide = (length - few * dash) / (if closed { few } else { few - 1.0 })
+    let narrow = (length - many * dash) / (if closed { many } else { many - 1.0 })
+    if narrow <= 0.0 || std.f64.abs(wide - gap) < std.f64.abs(narrow - gap) { wide } else { narrow }
+}
+
+fn push_dashes(mut w: Work, path: [web.picture.Step], closed: bool, width: f64, dots: bool, move paint: web.picture.Paint) {
+    let total = path_length(path)
+    if !(total > 0.0) || width <= 0.0 { return }
+    let dash = if dots { width } else if width >= 3.0 { width * 2.0 } else { width * 3.0 }
+    let gap = if dots { width } else if width >= 3.0 { width } else { width * 2.0 }
+    let whole = if dots && !closed { total + width } else { total }
+    let space = best_gap(whole, dash, gap, closed)
+    let pattern: Vec<f64> = if dots { [0.0, dash + space] } else { [dash, space] }
+    let shown = if std.f64.is_finite(space) && space > 0.0 { dashed(path, pattern, 0.0, .None) } else { path.to_vec() }
+    w.marks.push(.Stroke { path: shown, paint: move paint, width, cap: if dots { .Round } else { .Butt } })
+}
+
+fn paint_borders(mut w: Work, widths: web.box.Sides, colors: web.style.EdgeColors, lines: [web.style.Line; 4], r: web.picture.Rect, radii: Radii) {
+    let sides = [(widths.top, colors.top, lines[0]), (widths.right, colors.right, lines[1]), (widths.bottom, colors.bottom, lines[2]), (widths.left, colors.left, lines[3])]
+    let first: Option<(web.style.Rgba, web.style.Line)> = .None
+    let uniform = true
+    for (width, color, line) in sides {
+        if width <= 0.0 { continue }
+        if first is .Some(known) { uniform = uniform && same(known.0, color) && known.1 == line } else { first = .Some((color, line)) }
+    }
+    let .Some(chosen) = first else { return }
+    let whole = chosen.1 == .Solid || (widths.top == widths.right && widths.top == widths.bottom && widths.top == widths.left && (chosen.1 == .Double || !radii.is_sharp()))
+    if uniform && whole {
+        border_marks(mut w, chosen.1, chosen.0, widths, r, radii, 0, widths.top)
+        return
+    }
+    let hole = inset(r, widths)
     let right = r.x + r.w
     let low = r.y + r.h
     let outer = [canvas.pt(r.x, r.y), canvas.pt(right, r.y), canvas.pt(right, low), canvas.pt(r.x, low)]
     let inner = [canvas.pt(hole.x, hole.y), canvas.pt(hole.x + hole.w, hole.y), canvas.pt(hole.x + hole.w, hole.y + hole.h), canvas.pt(hole.x, hole.y + hole.h)]
     for i in 0..4u64 {
-        let (width, tint) = sides[i]
+        let (width, tint, line) = sides[i]
         if width <= 0.0 || tint.a <= 0.0 { continue }
         let next = (i + 1) % 4
         let deep_a = toward(outer[i], inner[i], r)
@@ -130,7 +334,7 @@ fn paint_borders(mut w: Work, widths: web.box.Sides, colors: web.style.EdgeColor
             .Move { x: outer[i].x, y: outer[i].y }, .Line { x: outer[next].x, y: outer[next].y }
             .Line { x: deep_b.x, y: deep_b.y }, .Line { x: deep_a.x, y: deep_a.y }, .Close
         ] })
-        w.marks.push(.Fill { path: ring.clone(), paint: .Color(tint), even_odd: true })
+        border_marks(mut w, line, tint, widths, r, radii, i, width)
         w.close()
     }
 }

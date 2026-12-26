@@ -25,14 +25,14 @@ pub struct Motions {
 
 pub struct Draft {
     style: web.style.Style = web.style.Style {}
-    border_solid: [bool; 4] = [false, false, false, false]
+    border_lines: [web.style.Line; 4] = [.None, .None, .None, .None]
     border_colored: [bool; 4] = [false, false, false, false]
     line_factor: Option<f64> = .None
+    outline_colored: bool = false
+    hides: [bool; 2] = [false, false]
     backdrop: web.style.Rgba = web.style.Rgba {}
-    images: Vec<web.style.Fill> = []
-    fits: Vec<web.style.ObjectFit> = []
-    places: Vec<web.style.Transform> = []
-    repeats: Vec<bool> = []
+    ground: Layers = Layers {}
+    veil: Layers = Layers {}
     moved: Vec<web.style.Transform> = []
     turned: Vec<web.style.Transform> = []
     scaled: Vec<web.style.Transform> = []
@@ -43,6 +43,7 @@ pub struct Draft {
 pub fn Draft.new() -> Draft {
     let draft = Draft {}
     draft.style.border = web.style.Edges { top: .Px(3.0), right: .Px(3.0), bottom: .Px(3.0), left: .Px(3.0) }
+    draft.style.outline_width = 3.0
     draft
 }
 
@@ -67,7 +68,22 @@ pub fn Draft.child(parent: Draft) -> Draft {
     d.style.svg_dashes = from.svg_dashes.clone()
     d.style.svg_dash_offset = from.svg_dash_offset
     d.style.svg_even_odd = from.svg_even_odd
-    d.style.svg_round_cap = from.svg_round_cap
+    d.style.svg_cap = from.svg_cap
+    d.style.svg_join = from.svg_join
+    d.style.svg_miter = from.svg_miter
+    d.style.svg_fill_from = from.svg_fill_from.clone()
+    d.style.svg_stroke_from = from.svg_stroke_from.clone()
+    d.style.svg_fill_alpha = from.svg_fill_alpha
+    d.style.svg_stroke_alpha = from.svg_stroke_alpha
+    d.style.svg_stroke_first = from.svg_stroke_first
+    d.style.svg_anchor = from.svg_anchor
+    d.style.svg_cut_even_odd = from.svg_cut_even_odd
+    d.style.wrapping = from.wrapping
+    d.style.balanced = from.balanced
+    d.style.tab = from.tab
+    d.style.even_digits = from.even_digits
+    d.style.ink_width = from.ink_width
+    d.style.ink_color = from.ink_color
     d.line_factor = parent.line_factor
     d.list_markers = parent.list_markers
     d
@@ -78,6 +94,9 @@ pub fn inherits(name: str) -> bool {
         "visibility" | "color" | "font-family" | "font-size" | "font-weight" | "font-style" | "line-height" => true
         "letter-spacing" | "text-align" | "white-space" | "text-transform" | "text-shadow" | "list-style" => true
         "list-style-type" | "fill" | "stroke" | "stroke-width" | "stroke-dasharray" | "stroke-dashoffset" | "fill-rule" | "stroke-linecap" => true
+        "stroke-linejoin" | "stroke-miterlimit" | "fill-opacity" | "stroke-opacity" | "paint-order" | "text-anchor" | "clip-rule" => true
+        "overflow-wrap" | "word-wrap" | "word-break" | "tab-size" | "font-variant-numeric" | "font-feature-settings" | "-webkit-text-stroke-width" | "-webkit-text-stroke-color" => true
+        "text-wrap" | "text-wrap-style" | "text-wrap-mode" => true
         _ => false
     }
 }
@@ -161,11 +180,20 @@ pub fn longhands(name: str) -> Vec<str> {
         "place-items" => ["align-items", "justify-items"]
         "place-content" => ["align-content", "justify-content"]
         "place-self" => ["align-self", "justify-self"]
-        "background" => ["background-color", "background-image", "background-size", "background-position", "background-repeat", "background-clip"]
+        "background" => ["background-color", "background-image", "background-size", "background-position", "background-repeat", "background-origin", "background-clip"]
+        "mask" => ["mask-image", "mask-size", "mask-position", "mask-repeat", "mask-origin", "mask-clip", "mask-composite", "mask-mode"]
+        "overflow" => ["overflow-x", "overflow-y"]
+        "outline" => ["outline-width", "outline-style", "outline-color"]
+        "-webkit-text-stroke" => ["-webkit-text-stroke-width", "-webkit-text-stroke-color"]
+        "grid-row" => ["grid-row-start", "grid-row-end"]
+        "grid-column" => ["grid-column-start", "grid-column-end"]
+        "grid-area" => ["grid-row-start", "grid-column-start", "grid-row-end", "grid-column-end"]
+        "grid-template" => ["grid-template-rows", "grid-template-columns", "grid-template-areas"]
+        "word-wrap" => ["overflow-wrap"]
+        "container" => ["container-type"]
+        "text-decoration" => ["text-decoration-line", "text-decoration-color", "text-decoration-thickness"]
         "font" => ["font-style", "font-weight", "font-size", "line-height", "font-family"]
-        "-webkit-background-clip" => ["background-clip"]
         "-webkit-text-fill-color" => ["color"]
-        "text-decoration" | "text-decoration-line" => ["text-decoration"]
         "list-style" | "list-style-type" => ["list-style"]
         _ => [name.clone()]
     }
@@ -176,10 +204,18 @@ fn is_zero(v: web.style.Length) -> bool { v is .Px(n) && n == 0.0 }
 pub fn Draft.finish(d: Draft) -> web.style.Style {
     let s = d.style.clone()
     for i in 0..4u64 {
-        if !d.border_solid[i] { put_edge(mut s.border, i, .Px(0.0)) }
+        if d.border_lines[i] == .None { put_edge(mut s.border, i, .Px(0.0)) }
         if !d.border_colored[i] { put_edge_color(mut s.border_colors, i, s.color) }
     }
-    s.background = d.layers()
+    s.border_lines = d.border_lines
+    if !d.outline_colored { s.outline_color = s.color }
+    s.clip = d.hides[0] || d.hides[1]
+    s.background = d.ground.resolved(.Padding)
+    if d.backdrop.a > 0.0 {
+        let clip = if d.ground.clips.is_empty() { web.style.Area.Border } else { d.ground.clips[(std.num.max(d.ground.images.len(), 1) - 1) % d.ground.clips.len()] }
+        s.background.push(web.style.Ground { fill: .Color(d.backdrop), tile: web.style.Tile { clip } })
+    }
+    s.mask = d.veil.resolved(.Border)
     if !d.moved.is_empty() || !d.turned.is_empty() || !d.scaled.is_empty() {
         let all = d.moved.clone()
         for t in d.turned { all.push(t) }
@@ -192,24 +228,9 @@ pub fn Draft.finish(d: Draft) -> web.style.Style {
         s.display = .Block
         s.starts_inline = true
     }
-    s
-}
-
-fn Draft.layers(d: Draft) -> Vec<web.style.Fill> {
-    let out: Vec<web.style.Fill> = []
-    for i in 0..d.images.len() {
-        if d.images[i] is .Image { url, .. } {
-            let place = if d.places.is_empty() { web.style.Transform.Translate { x: .Percent(0.0), y: .Percent(0.0) } } else { d.places[i % d.places.len()] }
-            if place is .Translate { x, y } {
-                out.push(.Image {
-                    url: url.clone()
-                    fit: if d.fits.is_empty() { .None } else { d.fits[i % d.fits.len()] }
-                    x, y
-                    repeat: if d.repeats.is_empty() { true } else { d.repeats[i % d.repeats.len()] }
-                })
-            }
-        } else { out.push(d.images[i].clone()) }
+    if s.position == .Absolute && s.flows_inline {
+        s.flows_inline = false
+        s.starts_inline = true
     }
-    if d.backdrop.a > 0.0 { out.push(.Color(d.backdrop)) }
-    out
+    s
 }

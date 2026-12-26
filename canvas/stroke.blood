@@ -1,0 +1,97 @@
+namespace canvas
+
+@derive(Copy, Eq, Show)
+pub enum Cap { Butt, Round, Square }
+
+@derive(Copy, Eq, Show)
+pub enum Join { Miter, Round, Bevel }
+
+@derive(Copy)
+pub struct Pen { radius: f64, cap: Cap = .Butt, join: Join = .Miter, limit: f64 = 4.0 }
+
+const TURN_SHOWN: f64 = 0.99999999
+
+fn add_square_cap(mut out: Path, at: Pt, angle: f64, radius: f64) {
+    let tip = pt(at.x + std.f64.cos(angle) * radius, at.y + std.f64.sin(angle) * radius)
+    add_segment(mut out, at, tip, angle, radius)
+}
+
+fn add_end(mut out: Path, at: Pt, angle: f64, pen: Pen) {
+    match pen.cap {
+        .Butt => {}
+        .Round => add_cap(mut out, at, angle - std.f64.PI * 0.5, pen.radius)
+        .Square => add_square_cap(mut out, at, angle, pen.radius)
+    }
+}
+
+fn add_miter(mut out: Path, at: Pt, before: f64, after: f64, pen: Pen) {
+    let half = std.f64.cos((after - before) * 0.5)
+    let narrow = std.f64.abs(half)
+    if narrow * pen.limit < 1.0 {
+        add_join(mut out, at, before, after, pen.radius)
+        return
+    }
+    let turn = std.f64.sin(after - before)
+    let side = if turn > 0.0 { pen.radius } else { -pen.radius }
+    let first = if turn > 0.0 { before } else { after }
+    let second = if turn > 0.0 { after } else { before }
+    let middle = (before + after) * 0.5
+    let reach = side / half
+    out.start(at)
+    out.pts.push(pt(at.x + std.f64.sin(first) * side, at.y - std.f64.cos(first) * side))
+    out.pts.push(pt(at.x + std.f64.sin(middle) * reach, at.y - std.f64.cos(middle) * reach))
+    out.pts.push(pt(at.x + std.f64.sin(second) * side, at.y - std.f64.cos(second) * side))
+}
+
+fn add_turn(mut out: Path, at: Pt, before: f64, after: f64, pen: Pen) {
+    let straight = std.f64.cos(after - before)
+    if straight > TURN_SHOWN { return }
+    match pen.join {
+        .Bevel => add_join(mut out, at, before, after, pen.radius)
+        .Round => add_corner(mut out, at, before, after, pen.radius)
+        .Miter => add_miter(mut out, at, before, after, pen)
+    }
+}
+
+fn add_dot(mut out: Path, at: Pt, pen: Pen) {
+    match pen.cap {
+        .Butt => {}
+        .Round => add_disc(mut out, at, 0.0, pen.radius)
+        .Square => {
+            add_square_cap(mut out, at, 0.0, pen.radius)
+            add_square_cap(mut out, at, std.f64.PI, pen.radius)
+        }
+    }
+}
+
+pub fn stroke(path: Path, pen: Pen) -> Path {
+    let out = Path.new()
+    if !(pen.radius > 0.0) { return out }
+    for s in 0..path.starts.len() {
+        let from = path.starts[s]
+        let to = if s + 1 < path.starts.len() { path.starts[s + 1] } else { path.pts.len() }
+        let first: Option<f64> = .None
+        let previous: f64 = 0.0
+        let tip = path.pts[from]
+        for i in (from + 1)..to {
+            let b = path.pts[i]
+            let dx = b.x - tip.x
+            let dy = b.y - tip.y
+            if dx * dx + dy * dy < 0.0001 { continue }
+            let angle = std.f64.atan2(dy, dx)
+            if first.is_some() { add_turn(mut out, tip, previous, angle, pen) } else { first = .Some(angle) }
+            add_segment(mut out, tip, b, angle, pen.radius)
+            previous = angle
+            tip = b
+        }
+        let .Some(opening) = first else {
+            if to - from > 1 { add_dot(mut out, tip, pen) }
+            continue
+        }
+        if path.loops.contains(s) { add_turn(mut out, path.pts[from], previous, opening, pen) } else {
+            add_end(mut out, path.pts[from], opening + std.f64.PI, pen)
+            add_end(mut out, tip, previous, pen)
+        }
+    }
+    out
+}

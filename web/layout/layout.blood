@@ -86,6 +86,7 @@ fn Scene.sort_of(scene: Scene, node: u64) -> Sort {
     let s = scene.styles[node]
     if s.display == .None { return .Skip }
     if s.position == .Absolute { return .Out }
+    if s.flows_inline { return .Inline }
     match s.display {
         .InlineBlock => .Inline
         .Inline => if !scene.is_picture(node) && scene.holds_block(node) { .Block } else { .Inline }
@@ -124,42 +125,49 @@ fn Scene.nudge(scene: Scene, node: u64, cb_w: f64, cb_h: Option<f64>) -> (f64, f
     (dx, dy)
 }
 
-fn Work.lay(mut w: Work, scene: Scene, node: u64, sp: Space) -> Frag needs { text.Shaper } {
-    if scene.is_text(node) { return w.lay_text(scene, node, sp) }
+@derive(Copy)
+struct Fitted { w: f64, ew: f64, eh: f64, fixed: Option<f64>, by_width: Option<f64>, tall: Limits, ch: Option<f64>, open_top: bool, open_bottom: bool }
+
+@inline(never)
+fn Scene.framed(scene: Scene, node: u64, cb_w: f64) -> Frag {
     let s = scene.styles[node]
-    let border = sides(s.border, sp.cb_w)
-    let padding = sides(s.padding, sp.cb_w)
-    let margin = sides(s.margin, sp.cb_w)
-    let ew = across(border) + across(padding)
-    let eh = along(border) + along(padding)
-    let f = Frag { node, border, padding, margin, top: Strut.of(margin.top), bottom: Strut.of(margin.bottom) }
-    if scene.is_picture(node) {
-        let (a, b) = w.picture_box(scene, node, sp)
-        f.w = a
-        f.h = b
-        return f
-    }
+    let margin = sides(s.margin, cb_w)
+    Frag { node, border: sides(s.border, cb_w), padding: sides(s.padding, cb_w), margin, top: Strut.of(margin.top), bottom: Strut.of(margin.bottom) }
+}
+
+@inline(never)
+fn Work.fit_box(mut w: Work, scene: Scene, node: u64, sp: Space, f: Frag) -> Fitted needs { text.Shaper } {
+    let s = scene.styles[node]
+    let ew = across(f.border) + across(f.padding)
+    let eh = along(f.border) + along(f.padding)
     let wide = limits(s, s.min_width, s.max_width, .Some(sp.cb_w), ew)
-    let room = more((sp.room ?? sp.cb_w) - across(margin), 0.0)
-    f.w = if sp.w is .Some(v) { v } else if px(s.width, .Some(sp.cb_w)) is .Some(v) { wide.fit(outer(s, v, ew)) } else if sp.fit {
+    let tall = limits(s, s.min_height, s.max_height, sp.cb_h, eh)
+    let by_height: Option<f64> = if s.ratio.is_none() || sp.auto_h { .None } else if sp.h is .Some(v) { from_height(s, v, ew, eh) } else if px(s.height, sp.cb_h) is .Some(v) { from_height(s, tall.fit(outer(s, v, eh)), ew, eh) } else { .None }
+    let room = more((sp.room ?? sp.cb_w) - across(f.margin), 0.0)
+    let width = if sp.w is .Some(v) { v } else if px(s.width, .Some(sp.cb_w)) is .Some(v) { wide.fit(outer(s, v, ew)) } else if by_height is .Some(v) { wide.fit(v) } else if sp.fit {
         let own = w.widths(scene, node)
         wide.fit(more(own.min, less(own.max, room)))
     } else { wide.fit(room) }
-    let tall = limits(s, s.min_height, s.max_height, sp.cb_h, eh)
     let fixed: Option<f64> = if sp.h is .Some(v) { .Some(v) } else if sp.auto_h { .None } else if px(s.height, sp.cb_h) is .Some(v) { .Some(tall.fit(outer(s, v, eh))) } else { .None }
-    let cw = more(f.w - ew, 0.0)
-    let ch: Option<f64> = if fixed is .Some(v) { .Some(more(v - eh, 0.0)) } else { .None }
-    let inner = content_limits(tall, eh)
-    let closed = sp.alone || s.clip || s.display == .InlineBlock
-    let open_top = !closed && border.top + padding.top == 0.0
-    let open_bottom = !closed && border.bottom + padding.bottom == 0.0 && fixed.is_none()
-    let flow = if s.display == .Flex { w.flex(scene, node, cw, ch, inner) } else if s.display == .Grid { w.grid(scene, node, cw, ch, inner) } else {
-        if s.display == .Inline { w.note(scene, node, .Warning, "block-in-inline", "An inline element holds a block element, so it is laid out as a block") }
-        w.flow(scene, node, cw, ch, open_top, open_bottom)
+    let by_width: Option<f64> = if fixed.is_none() { from_width(s, width, ew, eh) } else { .None }
+    if by_width is .Some(v) && !(is_auto(s.min_height) && !s.clip) { fixed = .Some(tall.fit(v)) }
+    let known = if fixed.is_some() { fixed } else { by_width }
+    let closed = sp.alone || s.clip || s.display == .InlineBlock || s.containment != .None
+    Fitted {
+        w: width, ew, eh, fixed, by_width, tall, ch: if known is .Some(v) { .Some(more(tall.fit(v) - eh, 0.0)) } else { .None }
+        open_top: !closed && f.border.top + f.padding.top == 0.0
+        open_bottom: !closed && f.border.bottom + f.padding.bottom == 0.0 && fixed.is_none() && by_width.is_none()
     }
-    f.h = fixed ?? tall.fit(flow.height + eh)
-    let ox = border.left + padding.left
-    let oy = border.top + padding.top
+}
+
+@inline(never)
+fn Scene.close_box(scene: Scene, mut f: Frag, mut flow: Flow, b: Fitted) {
+    let s = scene.styles[f.node]
+    if s.containment == .Size { flow.height = 0.0 }
+    f.h = b.fixed ?? b.tall.fit(more(b.by_width ?? 0.0, flow.height + b.eh))
+    let ox = f.border.left + f.padding.left
+    let oy = f.border.top + f.padding.top
+    if (s.display is .Block | .InlineBlock) && scene.page.document.tag(f.node) == "button" { oy += more(f.h - b.eh - flow.height, 0.0) * 0.5 }
     f.first = if flow.first is .Some(v) { .Some(v + oy) } else { .None }
     f.last = if flow.last is .Some(v) { .Some(v + oy) } else { .None }
     f.children = std.mem.take(mut flow.children)
@@ -173,22 +181,48 @@ fn Work.lay(mut w: Work, scene: Scene, node: u64, sp: Space) -> Frag needs { tex
         f.runs[i].x += ox
         f.runs[i].baseline += oy
     }
-    if flow.empty && open_top && open_bottom && f.h == 0.0 {
+    if flow.empty && b.open_top && b.open_bottom && f.h == 0.0 {
         f.through = true
         f.top = f.top.with(flow.top).with(f.bottom)
         f.bottom = f.top
-    } else {
-        if open_top { f.top = f.top.with(flow.top) }
-        if open_bottom && !flow.empty && f.h == flow.height + eh { f.bottom = f.bottom.with(flow.bottom) }
+        return
     }
+    if b.open_top { f.top = f.top.with(flow.top) }
+    if b.open_bottom && !flow.empty && f.h == flow.height + b.eh { f.bottom = f.bottom.with(flow.bottom) }
+}
+
+fn Work.fill(mut w: Work, scene: Scene, node: u64, b: Fitted) -> Flow needs { text.Shaper } {
+    let cw = more(b.w - b.ew, 0.0)
+    let display = scene.styles[node].display
+    if display == .Flex { return w.flex(scene, node, cw, b.ch, content_limits(b.tall, b.eh)) }
+    if display == .Grid { return w.grid(scene, node, cw, b.ch, content_limits(b.tall, b.eh)) }
+    if display == .Inline { w.note(scene, node, .Warning, "block-in-inline", "An inline element holds a block element, so it is laid out as a block") }
+    w.flow(scene, node, cw, b.ch, b.open_top, b.open_bottom)
+}
+
+fn Work.lay(mut w: Work, scene: Scene, node: u64, sp: Space) -> Frag needs { text.Shaper } {
+    if scene.is_text(node) { return w.lay_text(scene, node, sp) }
+    let f = scene.framed(node, sp.cb_w)
+    if scene.is_picture(node) {
+        let (a, b) = w.picture_box(scene, node, sp)
+        f.w = a
+        f.h = b
+        return f
+    }
+    let b = w.fit_box(scene, node, sp, f)
+    f.w = b.w
+    let flow = w.fill(scene, node, b)
+    scene.close_box(mut f, mut flow, b)
     if f.has_waiting && scene.holds_absolute(node) {
-        let cb = (f.w - across(border), f.h - along(border))
-        w.settle(scene, mut f, -border.left, -border.top, cb.0, cb.1)
-        f.has_waiting = false
+        let cb = (f.w - across(f.border), f.h - along(f.border))
+        let left = f.border.left
+        let top = f.border.top
+        f.has_waiting = w.settle(scene, mut f, -left, -top, cb.0, cb.1, holds_fixed(scene.styles[node]))
     }
     f
 }
 
+@inline(never)
 fn Work.lay_text(mut w: Work, scene: Scene, node: u64, sp: Space) -> Frag needs { text.Shaper } {
     let width = if sp.w is .Some(v) { v } else if sp.fit {
         let own = w.widths(scene, node)
@@ -259,21 +293,28 @@ fn Work.add_line(mut w: Work, scene: Scene, owner: u64, nodes: [u64], cw: f64, c
     pending = Strut {}
 }
 
-fn Work.settle(mut w: Work, scene: Scene, mut f: Frag, ox: f64, oy: f64, cbw: f64, cbh: f64) needs { text.Shaper } {
+fn Work.settle(mut w: Work, scene: Scene, mut f: Frag, ox: f64, oy: f64, cbw: f64, cbh: f64, holds_all: bool) -> bool needs { text.Shaper } {
+    let left = false
     for i in 0..f.children.len() {
         if !f.children[i].has_waiting { continue }
         if f.children[i].waiting is .Some(at) {
+            if !holds_all && scene.styles[f.children[i].node].fixed {
+                left = true
+                continue
+            }
             let done = w.place_absolute(scene, f.children[i].node, f.children[i].x + ox, f.children[i].y + oy, at, cbw, cbh)
             done.x -= ox
             done.y -= oy
+            if done.has_waiting { left = true }
             f.children[i] = move done
             continue
         }
         let x = ox + f.children[i].x
         let y = oy + f.children[i].y
-        w.settle(scene, mut f.children[i], x, y, cbw, cbh)
-        f.children[i].has_waiting = false
+        f.children[i].has_waiting = w.settle(scene, mut f.children[i], x, y, cbw, cbh, holds_all)
+        if f.children[i].has_waiting { left = true }
     }
+    left
 }
 
 fn free_margins(space: f64, low: bool, high: bool, only_start: bool) -> f64 {
@@ -296,7 +337,7 @@ fn Work.place_absolute(mut w: Work, scene: Scene, node: u64, sx: f64, sy: f64, a
     if !picture && is_auto(s.width) && l is .Some(a) && r is .Some(z) {
         sp.w = .Some(limits(s, s.min_width, s.max_width, bw, ew).fit(more(cbw - a - z - across(margin), ew)))
     }
-    if !picture && is_auto(s.height) && t is .Some(a) && b is .Some(z) {
+    if !picture && is_auto(s.height) && t is .Some(a) && b is .Some(z) && (s.ratio.is_none() || (is_auto(s.width) && sp.w.is_none())) {
         sp.h = .Some(limits(s, s.min_height, s.max_height, bh, eh).fit(more(cbh - a - z - along(margin), eh)))
     }
     sp.room = .Some(if l.is_none() && r.is_none() && at.ax == 0.0 { cbw - sx } else { cbw - (l ?? 0.0) - (r ?? 0.0) })
@@ -343,7 +384,7 @@ fn Work.arrange(mut w: Work, scene: Scene) -> web.box.Tree needs { text.Shaper }
         f.y = f.margin.top
         let x = f.x
         let y = f.y
-        if f.has_waiting { w.settle(scene, mut f, x, y, width, height) }
+        while f.has_waiting { f.has_waiting = w.settle(scene, mut f, x, y, width, height, true) }
         emit(move f, 0.0, 0.0, .None, mut boxes)
     }
     if page.clock.composition is .Some(c) { move_origin(mut boxes, c.node) }
@@ -373,4 +414,14 @@ pub fn arrange(page: web.cascade.Page, styles: [web.style.Style], fonts: text.Fo
 pub fn arrange_with(page: web.cascade.Page, styles: [web.style.Style], fonts: text.FontSet, naturals: Map<u64, web.box.Natural>, shapes: Shapes) -> web.box.Tree needs { text.Shaper } {
     let w = Work.new(false)
     w.arrange(Scene { page, styles, fonts, naturals, shapes: .Some(shapes) })
+}
+
+const MOST_SETTLINGS: u64 = 8
+
+pub fn settle_containers(mut page: web.cascade.Page, fonts: text.FontSet, naturals: Map<u64, web.box.Natural>) needs { text.Shaper } {
+    if !page.has_containers() { return }
+    for _ in 0..MOST_SETTLINGS {
+        let tree = arrange(page, page.styles, fonts, naturals)
+        if !page.measure_containers(tree) { return }
+    }
 }

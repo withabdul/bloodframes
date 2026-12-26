@@ -1,0 +1,279 @@
+namespace web.css
+
+const MOST_TRACKS: u64 = 1000
+
+fn track(word: str, units: Units) -> Option<web.style.Track> {
+    match word {
+        "auto" => return .Some(.Auto)
+        "min-content" => return .Some(.MinContent)
+        "max-content" => return .Some(.MaxContent)
+        _ => {}
+    }
+    if number_with(word, "fr") is .Some(v) { return if v < 0.0 { .None } else { .Some(.Share(v)) } }
+    let .Some(v) = length(word, units) else { return .None }
+    if is_below_zero(v) { .None } else { .Some(.Length(v)) }
+}
+
+fn track_size(word: str, units: Units) -> Option<web.style.TrackSize> {
+    if track(word, units) is .Some(found) {
+        return .Some(if found is .Share(_) { web.style.TrackSize { low: .Auto, high: found } } else { web.style.TrackSize { low: found, high: found } })
+    }
+    let .Some(call) = call_of(word) else { return .None }
+    let parts = split_top(call.args, COMMA)
+    if call.name == "fit-content" && parts.len() == 1 {
+        let .Some(v) = length(parts[0], units) else { return .None }
+        return if v is .Auto || is_below_zero(v) { .None } else { .Some(web.style.TrackSize { low: .Auto, high: .FitContent(v) }) }
+    }
+    if call.name != "minmax" || parts.len() != 2 { return .None }
+    let .Some(low) = track(parts[0], units) else { return .None }
+    let .Some(high) = track(parts[1], units) else { return .None }
+    if low is .Share(_) { return .None }
+    .Some(web.style.TrackSize { low, high })
+}
+
+fn track_words(text: str) -> Option<Vec<str>> {
+    let out: Vec<str> = []
+    let rest = text.trim()
+    while !rest.is_empty() {
+        let open = rest.find("[") ?? rest.len()
+        for word in split_top(rest[0..open], SPACE) { out.push(word.clone()) }
+        if open >= rest.len() { break }
+        let close = rest.find_from("]", open) catch { NotFound => return .None }
+        for name in split_top(rest[open + 1..close], SPACE) { out.push("[$name") }
+        rest = rest[close + 1..rest.len()].trim()
+    }
+    .Some(out)
+}
+
+fn track_list(text: str, units: Units, inside: bool) -> Option<Vec<web.style.TrackPart>> {
+    let out: Vec<web.style.TrackPart> = []
+    let .Some(words) = track_words(text) else { return .None }
+    let has_fill = false
+    for word in words {
+        if word.starts_with("[") {
+            out.push(.Name(word[1..word.len()].clone()))
+            continue
+        }
+        if track_size(lower(word), units) is .Some(size) {
+            out.push(.Size(size))
+            continue
+        }
+        let .Some(call) = call_of(word) else { return .None }
+        if call.name != "repeat" || inside { return .None }
+        let comma = call.args.find(",") catch { NotFound => return .None }
+        let count = lower(call.args[0..comma].trim())
+        let .Some(parts) = track_list(call.args[comma + 1..call.args.len()], units, true) else { return .None }
+        if parts.is_empty() { return .None }
+        if count == "auto-fill" || count == "auto-fit" {
+            if has_fill { return .None }
+            has_fill = true
+            out.push(.Fill { stretch: count == "auto-fit", parts })
+            continue
+        }
+        let times = whole(count)
+        if times.is_none() && plain_number(count, units) is .Some(v) && v == std.f64.trunc(v) { times = .Some(v.to_i64()) }
+        let .Some(n) = times else { return .None }
+        if n < 1 || n.to_u64() * parts.len() + out.len() > MOST_TRACKS { return .None }
+        for _ in 0..n { for part in parts { out.push(part.clone()) } }
+    }
+    .Some(out)
+}
+
+fn template(value: str, units: Units) -> Option<Vec<web.style.TrackPart>> {
+    if lower(value) == "none" { return .Some([]) }
+    let .Some(found) = track_list(value, units, false) else { return .None }
+    for part in found { if !(part is .Name(_)) { return .Some(found) } }
+    .None
+}
+
+fn auto_tracks(value: str, units: Units) -> Option<Vec<web.style.TrackSize>> {
+    let out: Vec<web.style.TrackSize> = []
+    for word in split_top(value, SPACE) {
+        let .Some(size) = track_size(word, units) else { return .None }
+        out.push(size)
+    }
+    if out.is_empty() { .None } else { .Some(out) }
+}
+
+fn grid_areas(value: str) -> Option<Vec<Vec<str>>> {
+    let out: Vec<Vec<str>> = []
+    if lower(value) == "none" { return .Some(out) }
+    for word in split_top(value, SPACE) {
+        if !word.starts_with("\"") && !word.starts_with("'") { return .None }
+        let cells = split_top(unquote(word), SPACE)
+        if cells.is_empty() || cells.len() > MOST_TRACKS || (!out.is_empty() && out[0].len() != cells.len()) { return .None }
+        out.push(cells)
+    }
+    if areas_are_boxes(out) { .Some(out) } else { .None }
+}
+
+fn areas_are_boxes(rows: Vec<Vec<str>>) -> bool {
+    let seen = Map.new<str, (u64, u64, u64, u64)>()
+    let counts = Map.new<str, u64>()
+    for y in 0..rows.len() {
+        for x in 0..rows[y].len() {
+            let name = rows[y][x].clone()
+            if name.starts_with(".") { continue }
+            let r = seen.lookup(name) ?? (x, y, x, y)
+            seen.insert(name.clone(), (std.num.min(r.0, x), r.1, std.num.max(r.2, x), y))
+            counts.insert(name.clone(), (counts.lookup(name) ?? 0) + 1)
+        }
+    }
+    for name in seen.keys_view() {
+        let r = seen.lookup(name) ?? (0, 0, 0, 0)
+        if (r.2 - r.0 + 1) * (r.3 - r.1 + 1) != (counts.lookup(name) ?? 0) { return false }
+    }
+    true
+}
+
+fn grid_line(text: str) -> Option<web.style.GridLine> {
+    let words = split_top(text, SPACE)
+    if words.is_empty() || words.len() > 3 { return .None }
+    if words.len() == 1 && lower(words[0]) == "auto" { return .Some(.Auto) }
+    let spans = false
+    let count: Option<i64> = .None
+    let name = ""
+    for word in words {
+        if lower(word) == "span" && !spans { spans = true } else if whole(word) is .Some(v) && count.is_none() { count = .Some(v) } else if name.is_empty() && number_end(word, 0) == 0 && lower(word) != "auto" { name = word.clone() } else { return .None }
+    }
+    if count is .Some(v) && (v == 0 || v > 10000 || v < -10000) { return .None }
+    if spans {
+        let n = count ?? 1
+        if n < 1 { return .None }
+        return .Some(if name.is_empty() { .Span(n.to_u64()) } else { .SpanNamed { name, count: n.to_u64() } })
+    }
+    if name.is_empty() { return if count is .Some(v) { .Some(.At(v)) } else { .None } }
+    .Some(.Named { name, at: count ?? 0 })
+}
+
+fn copied_line(lines: [web.style.GridLine], from: u64) -> web.style.GridLine {
+    if lines.len() > from { return lines[from].clone() }
+    if lines[0] is .Named { name, at } && at == 0 { .Named { name: name.clone(), at: 0 } } else { .Auto }
+}
+
+fn Draft.set_spot(mut d: Draft, name: str, value: str) -> bool {
+    let halves = split_top(value, SLASH)
+    let lines: Vec<web.style.GridLine> = []
+    for half in halves {
+        let .Some(line) = grid_line(half) else { return false }
+        lines.push(line)
+    }
+    match name {
+        "grid-row-start" if lines.len() == 1 => { d.style.spot.row_start = lines[0].clone() }
+        "grid-row-end" if lines.len() == 1 => { d.style.spot.row_end = lines[0].clone() }
+        "grid-column-start" if lines.len() == 1 => { d.style.spot.column_start = lines[0].clone() }
+        "grid-column-end" if lines.len() == 1 => { d.style.spot.column_end = lines[0].clone() }
+        "grid-row" if lines.len() <= 2 => {
+            d.style.spot.row_start = lines[0].clone()
+            d.style.spot.row_end = copied_line(lines, 1)
+        }
+        "grid-column" if lines.len() <= 2 => {
+            d.style.spot.column_start = lines[0].clone()
+            d.style.spot.column_end = copied_line(lines, 1)
+        }
+        "grid-area" if lines.len() <= 4 => {
+            let second = copied_line(lines, 1)
+            d.style.spot.row_start = lines[0].clone()
+            d.style.spot.column_start = second.clone()
+            d.style.spot.row_end = copied_line(lines, 2)
+            d.style.spot.column_end = if lines.len() == 4 { lines[3].clone() } else if second is .Named { name: own, at } && at == 0 { .Named { name: own.clone(), at: 0 } } else { .Auto }
+        }
+        _ => return false
+    }
+    true
+}
+
+fn Draft.set_grid(mut d: Draft, name: str, value: str, units: Units) -> Option<bool> {
+    match name {
+        "grid-template-columns" | "grid-template-rows" => {
+            let .Some(found) = template(value, units) else { return .Some(false) }
+            if name == "grid-template-columns" { d.style.grid.columns = move found } else { d.style.grid.rows = move found }
+        }
+        "grid-auto-columns" | "grid-auto-rows" => {
+            let .Some(found) = auto_tracks(lower(value), units) else { return .Some(false) }
+            if name == "grid-auto-columns" { d.style.grid.auto_columns = move found } else { d.style.grid.auto_rows = move found }
+        }
+        "grid-template-areas" => {
+            let .Some(found) = grid_areas(value) else { return .Some(false) }
+            d.style.grid.areas = move found
+        }
+        "grid-auto-flow" => {
+            let by_column = false
+            let dense = false
+            for word in split_top(lower(value), SPACE) {
+                match word {
+                    "row" => {}
+                    "column" => { by_column = true }
+                    "dense" => { dense = true }
+                    _ => return .Some(false)
+                }
+            }
+            d.style.grid.by_column = by_column
+            d.style.grid.dense = dense
+        }
+        "grid-template" => return .Some(d.set_grid_template(value, units))
+        "grid-row" | "grid-column" | "grid-area" | "grid-row-start" | "grid-row-end" | "grid-column-start" | "grid-column-end" => return .Some(d.set_spot(name, value))
+        _ => return .None
+    }
+    .Some(true)
+}
+
+fn Draft.set_grid_template(mut d: Draft, value: str, units: Units) -> bool {
+    let halves = split_top(value, SLASH)
+    if halves.len() > 2 || halves.is_empty() { return false }
+    let grid = d.style.grid.clone()
+    grid.areas = []
+    grid.columns = []
+    if halves.len() == 2 {
+        let .Some(columns) = template(halves[1], units) else { return false }
+        grid.columns = move columns
+    } else if lower(value) != "none" && !value.contains("\"") && !value.contains("'") { return false }
+    if halves[0].contains("\"") || halves[0].contains("'") {
+        let rows: Vec<web.style.TrackPart> = []
+        let names: Vec<str> = []
+        let waiting = false
+        let .Some(words) = track_words(halves[0]) else { return false }
+        for word in words {
+            if word.starts_with("\"") || word.starts_with("'") {
+                if waiting { rows.push(.Size(web.style.TrackSize { low: .Auto, high: .Auto })) }
+                names.push(word.clone())
+                waiting = true
+            } else if word.starts_with("[") { rows.push(.Name(word[1..word.len()].clone())) } else {
+                let .Some(size) = track_size(lower(word), units) else { return false }
+                if !waiting { return false }
+                rows.push(.Size(size))
+                waiting = false
+            }
+        }
+        if waiting { rows.push(.Size(web.style.TrackSize { low: .Auto, high: .Auto })) }
+        let .Some(areas) = grid_areas(std.text.join(names, " ")) else { return false }
+        grid.areas = move areas
+        grid.rows = move rows
+    } else {
+        let .Some(rows) = template(halves[0], units) else { return false }
+        grid.rows = move rows
+    }
+    d.style.grid = move grid
+    true
+}
+
+fn mix_track(a: web.style.Track, b: web.style.Track, k: f64) -> Option<web.style.Track> {
+    if a is .Length(x) && b is .Length(y) { return .Some(.Length(mix_size(x, y, k))) }
+    if a is .Share(x) && b is .Share(y) { return .Some(.Share(blend(x, y, k))) }
+    if a is .FitContent(x) && b is .FitContent(y) { return .Some(.FitContent(mix_size(x, y, k))) }
+    if (a is .Auto && b is .Auto) || (a is .MinContent && b is .MinContent) || (a is .MaxContent && b is .MaxContent) { return .Some(a) }
+    .None
+}
+
+fn mix_tracks(a: [web.style.TrackPart], b: [web.style.TrackPart], k: f64) -> Option<Vec<web.style.TrackPart>> {
+    if a.len() != b.len() { return .None }
+    let out: Vec<web.style.TrackPart> = []
+    for i in 0..a.len() {
+        if a[i] is .Size(x) && b[i] is .Size(y) {
+            let .Some(low) = mix_track(x.low, y.low, k) else { return .None }
+            let .Some(high) = mix_track(x.high, y.high, k) else { return .None }
+            out.push(.Size(web.style.TrackSize { low, high }))
+        } else if a[i] is .Name(x) && b[i] is .Name(y) && x == y { out.push(a[i].clone()) } else { return .None }
+    }
+    .Some(out)
+}

@@ -15,7 +15,7 @@ pub struct Scene {
     shelf: view Shelf
 }
 
-struct Work { children: Vec<Vec<u64>>, roots: Vec<u64>, marks: Vec<web.picture.Mark>, outlines: text.Outlines, blends: bool, backdrop: Option<u64> }
+struct Work { children: Vec<Vec<u64>>, roots: Vec<u64>, marks: Vec<web.picture.Mark>, outlines: text.Outlines, blends: bool, glass: bool, backdrop: Option<u64>, names: Map<str, u64>, has_names: bool, steady: f64, clipping: bool, depth: u64 }
 
 @derive(Copy)
 struct Lifted { at: u64, z: i64 }
@@ -50,6 +50,9 @@ fn Scene.is_item(s: Scene, at: u64) -> bool {
 fn Scene.makes_context(s: Scene, at: u64) -> bool {
     let style = s.style(at)
     if style.opacity < 1.0 || !style.filter.is_empty() || style.blend != .Normal || style.isolate { return true }
+    if style.cut.is_some() || !style.mask.is_empty() || !style.svg_mask.is_empty() || !style.backdrop.is_empty() || style.fixed { return true }
+    if (style.perspective > 0.0 || style.keeps_depth) && !s.is_plain_inline(at) { return true }
+    if style.hides_back && s.box(at).parent is .Some(parent) && s.keeps_depth(parent) { return true }
     if !style.transform.is_empty() && !s.is_plain_inline(at) { return true }
     style.z_index.is_some() && (style.position != .Static || s.is_item(at))
 }
@@ -59,7 +62,7 @@ fn Scene.is_lifted(s: Scene, at: u64) -> bool {
     s.style(at).position != .Static || s.makes_context(at)
 }
 
-fn Scene.is_atomic(s: Scene, at: u64) -> bool { s.style(at).display == .InlineBlock || s.is_item(at) }
+fn Scene.is_atomic(s: Scene, at: u64) -> bool { s.style(at).display == .InlineBlock || s.style(at).flows_inline || s.is_item(at) }
 
 fn Scene.z(s: Scene, at: u64) -> i64 {
     if s.style(at).position == .Static && !s.is_item(at) { return 0 }
@@ -79,6 +82,7 @@ fn gather(s: Scene, w: Work, at: u64, mut out: Vec<Lifted>) {
 pub fn matrix(style: web.style.Style, r: web.picture.Rect, base: web.picture.Rect) -> canvas.Affine {
     let ox = base.x + resolve(style.origin_x, r.w)
     let oy = base.y + resolve(style.origin_y, r.h)
+    if web.css.is_deep(style.transform) { return tangent(space(style, web.picture.Rect { x: base.x, y: base.y, w: r.w, h: r.h }).plane(), canvas.pt(ox, oy)) }
     let m = canvas.Affine { e: ox, f: oy }
     for step in style.transform { m = m.then(one_step(step, r)) }
     m.then(canvas.Affine { e: -ox, f: -oy })
@@ -96,6 +100,7 @@ fn one_step(step: web.style.Transform, r: web.picture.Rect) -> canvas.Affine {
         }
         .Skew { x, y } => canvas.Affine { b: std.f64.tan(y * std.f64.PI / 180.0), c: std.f64.tan(x * std.f64.PI / 180.0) }
         .Matrix(m) => m
+        _ => canvas.Affine {}
     }
 }
 
@@ -121,7 +126,7 @@ fn clips_above(s: Scene, at: u64, owner: u64) -> Vec<u64> {
     let above = s.box(at).parent
     while above is .Some(here) {
         let style = s.style(here)
-        let holds = style.position != .Static || !style.transform.is_empty() || !style.filter.is_empty()
+        let holds = web.layout.holds_absolute(style)
         if holds || !escaping { out.push(here) }
         if holds { escaping = style.position == .Absolute }
         if here == owner { break }
@@ -142,29 +147,6 @@ fn paint_flow(s: Scene, mut w: Work, at: u64) needs { text.Shaper } {
     paint_ground(s, mut w, at)
     paint_blocks(s, mut w, at)
     paint_inlines(s, mut w, at)
-}
-
-fn paint_context(s: Scene, mut w: Work, at: u64) needs { text.Shaper } {
-    let style = s.style(at)
-    if style.opacity <= 0.0 { return }
-    let r = s.box(at).border_box
-    let has_transform = !style.transform.is_empty() && !s.is_plain_inline(at)
-    let layered = has_transform || style.opacity < 1.0 || !style.filter.is_empty() || style.blend != .Normal || w.blends
-    if layered {
-        w.open(web.picture.Layer {
-            transform: if has_transform { matrix(style, r, r) } else { canvas.Affine {} }
-            opacity: style.opacity, filter: style.filter.clone(), blend: style.blend, isolate: w.blends
-        })
-    }
-    let lifts: Vec<Lifted> = []
-    gather(s, w, at, mut lifts)
-    lifts.sort_by_key { l => l.z }
-    paint_ground(s, mut w, at)
-    for item in lifts { if item.z < 0 { paint_lifted(s, mut w, item, at) } }
-    paint_blocks(s, mut w, at)
-    paint_inlines(s, mut w, at)
-    for item in lifts { if item.z >= 0 { paint_lifted(s, mut w, item, at) } }
-    if layered { w.close() }
 }
 
 fn paint_blocks(s: Scene, mut w: Work, at: u64) needs { text.Shaper } {
@@ -225,27 +207,48 @@ fn paint_run(s: Scene, mut w: Work, run: web.box.TextRun, owner: u64) needs { te
         let color = faded(shadow.color, k)
         if shadow.blur > 0.0 { w.marks.push(.Shadow { path, edge: [], blur: shadow.blur, color, inset: false }) } else { w.marks.push(.Fill { path, paint: .Color(color), even_odd: false }) }
     }
-    if style.color.a > 0.0 {
+    let lines = lines_of(s, run.node)
+    for line in lines { if !line.over { paint_line(s, mut w, run, line, k) } }
+    let inked = style.ink_width > 0.0
+    if style.color.a > 0.0 || inked {
         let path: Vec<web.picture.Step> = []
         text_path(s, mut w, run, 0.0, 0.0, mut path)
-        if !path.is_empty() { w.marks.push(.Fill { path, paint: .Color(faded(style.color, k)), even_odd: false }) }
+        if !path.is_empty() {
+            let tint = style.ink_color ?? style.color
+            let outline: Vec<web.picture.Mark> = if inked && tint.a > 0.0 { [.Stroke { path: path.clone(), paint: .Color(faded(tint, k)), width: style.ink_width }] } else { [] }
+            if style.svg_stroke_first { for mark in outline { w.marks.push(mark.clone()) } }
+            if style.color.a > 0.0 { w.marks.push(.Fill { path, paint: .Color(faded(style.color, k)), even_odd: false }) }
+            if !style.svg_stroke_first { for mark in outline { w.marks.push(mark.clone()) } }
+        }
     }
-    if underline_color(s, run.node) is .Some(color) && color.a > 0.0 {
-        let metrics = s.fonts.metrics_of(run.part.look, run.part.size)
-        let bar = web.picture.Rect { x: run.x + run.part.x, y: run.baseline + metrics.underline_offset, w: run.part.width, h: std.f64.max(metrics.underline_size, 1.0) }
-        w.marks.push(.Fill { path: rect_steps(bar), paint: .Color(faded(color, k)), even_odd: false })
-    }
+    for line in lines { if line.over { paint_line(s, mut w, run, line, k) } }
 }
 
-fn underline_color(s: Scene, node: u64) -> Option<web.style.Rgba> {
+@derive(Copy)
+struct TextLine { over: bool, top: bool, color: web.style.Rgba, size: Option<f64>, offset: Option<f64> }
+
+fn lines_of(s: Scene, node: u64) -> Vec<TextLine> {
+    let out: Vec<TextLine> = []
     let above = s.document.nodes[node].parent
     while above is .Some(here) {
         let style = s.styles[here]
-        if style.underline { return .Some(style.color) }
-        if style.display == .InlineBlock || style.position == .Absolute { return .None }
+        let color = style.line_color ?? style.color
+        if style.underline { out.push(TextLine { over: false, top: false, color, size: style.line_size, offset: style.line_offset }) }
+        if style.overline { out.push(TextLine { over: false, top: true, color, size: style.line_size, offset: .None }) }
+        if style.strike { out.push(TextLine { over: true, top: false, color, size: style.line_size, offset: .None }) }
+        if style.display == .InlineBlock || style.position == .Absolute || style.flows_inline { break }
         above = s.document.nodes[here].parent
     }
-    .None
+    out
+}
+
+fn paint_line(s: Scene, mut w: Work, run: web.box.TextRun, line: TextLine, k: f64) needs { text.Shaper } {
+    if line.color.a <= 0.0 { return }
+    let metrics = s.fonts.metrics_of(run.part.look, run.part.size)
+    let h = std.f64.max(line.size ?? metrics.underline_size, if line.size.is_some() { 0.0 } else { 1.0 })
+    let y = if line.top { -metrics.ascent } else if line.over { -metrics.ascent / 3.0 - h * 0.5 } else { line.offset ?? metrics.underline_offset }
+    let bar = web.picture.Rect { x: run.x + run.part.x, y: run.baseline + y, w: run.part.width, h }
+    if !is_empty(bar) { w.marks.push(.Fill { path: rect_steps(bar), paint: .Color(faded(line.color, k)), even_odd: false }) }
 }
 
 fn words_path(s: Scene, mut w: Work, at: u64, mut path: Vec<web.picture.Step>) needs { text.Shaper } {
@@ -254,7 +257,7 @@ fn words_path(s: Scene, mut w: Work, at: u64, mut path: Vec<web.picture.Step>) n
     for child in children { words_path(s, mut w, child, mut path) }
 }
 
-fn paint_content(s: Scene, mut w: Work, at: u64) {
+fn paint_content(s: Scene, mut w: Work, at: u64) needs { text.Shaper } {
     let b = s.box(at)
     let tag = s.document.tag(b.node)
     if !is_replaced(tag) { return }
@@ -268,7 +271,7 @@ fn paint_content(s: Scene, mut w: Work, at: u64) {
     let size = s.shelf.sizes[source]
     let natural = s.shelf.naturals.lookup(b.node) ?? size
     if natural.width <= 0.0 || natural.height <= 0.0 { return }
-    let to = fitted(s.style(at).object_fit, area, natural, .Percent(50.0), .Percent(50.0))
+    let to = fitted(s.style(at).object_fit, area, natural, s.style(at).object_x, s.style(at).object_y)
     let from = web.picture.Rect { x: 0.0, y: 0.0, w: size.width, h: size.height }
     let inner = web.box.Sides { top: b.border.top + b.padding.top, right: b.border.right + b.padding.right, bottom: b.border.bottom + b.padding.bottom, left: b.border.left + b.padding.left }
     let corners = s.radii(at).inside(inner)
@@ -293,9 +296,14 @@ fn uses_blend(s: Scene) -> bool {
     false
 }
 
+fn uses_glass(s: Scene) -> bool {
+    for b in s.tree.boxes { if !s.styles[b.node].backdrop.is_empty() { return true } }
+    false
+}
+
 pub fn compose(s: Scene, width: u64, height: u64, mut outlines: text.Outlines) -> web.picture.Picture needs { text.Shaper } {
     let count = s.tree.boxes.len()
-    let w = Work { children: Vec.filled<Vec<u64>>(count, []), roots: [], marks: [], outlines: std.mem.replace(mut outlines, text.Outlines.new()), blends: uses_blend(s), backdrop: background_owner(s) }
+    let w = Work { children: Vec.filled<Vec<u64>>(count, []), roots: [], marks: [], outlines: std.mem.replace(mut outlines, text.Outlines.new()), blends: uses_blend(s), glass: uses_glass(s), backdrop: background_owner(s), names: Map.new<str, u64>(), has_names: false, steady: 1.0, clipping: false, depth: 0 }
     for at in 0..count {
         if s.box(at).parent is .Some(parent) {
             if s.tag(parent) != "svg" { w.children[parent].push(at) }
@@ -304,7 +312,7 @@ pub fn compose(s: Scene, width: u64, height: u64, mut outlines: text.Outlines) -
     for at in 0..count { if s.style(at).display is .Flex | .Grid { w.children[at].sort_by_key { child => s.style(child).order } } }
     let film = web.picture.Rect { x: 0.0, y: 0.0, w: width.to_f64(), h: height.to_f64() }
     w.marks.push(.Fill { path: rect_steps(film), paint: .Color(web.style.Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }), even_odd: false })
-    if w.backdrop is .Some(at) && s.style(at).visible { paint_fills(s, mut w, s.style(at).background, film, rect_steps(film)) }
+    if w.backdrop is .Some(at) && s.style(at).visible { paint_fills(s, mut w, s.style(at).background, film_rooms(film), []) }
     let roots = w.roots.clone()
     for root in roots { paint_context(s, mut w, root) }
     let Work { marks, outlines: used, .. } = move w

@@ -1,0 +1,272 @@
+namespace web.css
+
+pub struct Layers {
+    images: Vec<Option<web.style.Fill>> = []
+    sizes: Vec<web.style.Sizing> = []
+    places: Vec<web.style.Transform> = []
+    repeats: Vec<(web.style.Repeat, web.style.Repeat)> = []
+    origins: Vec<web.style.Area> = []
+    clips: Vec<web.style.Area> = []
+}
+
+fn sizing(text: str, units: Units) -> Option<web.style.Sizing> {
+    if text == "cover" { return .Some(.Cover) }
+    if text == "contain" { return .Some(.Contain) }
+    let words = split_top(text, SPACE)
+    if words.is_empty() || words.len() > 2 { return .None }
+    let .Some(w) = length(words[0], units) else { return .None }
+    let .Some(h) = (if words.len() == 2 { length(words[1], units) } else { Option.Some(web.style.Length.Auto) }) else { return .None }
+    if is_below_zero(w) || is_below_zero(h) { return .None }
+    if w is .Auto && h is .Auto { return .Some(.Natural) }
+    .Some(.Exact { w, h })
+}
+
+fn is_below_zero(v: web.style.Length) -> bool {
+    match v {
+        .Px(n) | .Percent(n) => n < 0.0
+        _ => false
+    }
+}
+
+fn repeat_word(word: str) -> Option<web.style.Repeat> {
+    .Some(match word {
+        "repeat" => .Tile
+        "no-repeat" => .Once
+        "space" => .Space
+        "round" => .Round
+        _ => return .None
+    })
+}
+
+fn repeating(text: str) -> Option<(web.style.Repeat, web.style.Repeat)> {
+    if text == "repeat-x" { return .Some((.Tile, .Once)) }
+    if text == "repeat-y" { return .Some((.Once, .Tile)) }
+    let words = split_top(text, SPACE)
+    if words.is_empty() || words.len() > 2 { return .None }
+    let .Some(across) = repeat_word(words[0]) else { return .None }
+    let .Some(down) = repeat_word(words[words.len() - 1]) else { return .None }
+    .Some((across, down))
+}
+
+fn area_word(word: str) -> Option<web.style.Area> {
+    .Some(match word {
+        "border-box" => .Border
+        "padding-box" => .Padding
+        "content-box" => .Content
+        _ => return .None
+    })
+}
+
+fn Layers.set(mut own: Layers, part: str, value: str, units: Units, current: web.style.Rgba) -> Option<bool> {
+    let next = Layers {}
+    for each in split_top(if part == "image" { value.clone() } else { lower(value) }, COMMA) {
+        match part {
+            "image" => {
+                if each == "none" {
+                    next.images.push(.None)
+                    continue
+                }
+                let .Some(fill) = image(each, units, current) else { return .Some(false) }
+                next.images.push(.Some(fill))
+            }
+            "size" => {
+                let .Some(found) = sizing(each, units) else { return .Some(false) }
+                next.sizes.push(found)
+            }
+            "position" => {
+                let .Some(spot) = place(each, units) else { return .Some(false) }
+                next.places.push(.Translate { x: spot.0, y: spot.1 })
+            }
+            "repeat" => {
+                let .Some(found) = repeating(each) else { return .Some(false) }
+                next.repeats.push(found)
+            }
+            "origin" => {
+                let .Some(found) = area_word(each) else { return .Some(false) }
+                next.origins.push(found)
+            }
+            "clip" => {
+                let .Some(found) = area_word(if each == "no-clip" { "border-box" } else { each }) else { return .Some(false) }
+                next.clips.push(found)
+            }
+            _ => return .None
+        }
+    }
+    match part {
+        "image" => { own.images = std.mem.take(mut next.images) }
+        "size" => { own.sizes = std.mem.take(mut next.sizes) }
+        "position" => { own.places = std.mem.take(mut next.places) }
+        "repeat" => { own.repeats = std.mem.take(mut next.repeats) }
+        "origin" => { own.origins = std.mem.take(mut next.origins) }
+        _ => { own.clips = std.mem.take(mut next.clips) }
+    }
+    .Some(true)
+}
+
+fn Layers.set_axis(mut own: Layers, across: bool, value: str, units: Units) -> bool {
+    let next: Vec<web.style.Transform> = []
+    let index: u64 = 0
+    for each in split_top(lower(value), COMMA) {
+        let words = split_top(each, SPACE)
+        if words.len() != 1 || (across && (words[0] == "top" || words[0] == "bottom")) || (!across && (words[0] == "left" || words[0] == "right")) { return false }
+        let .Some(v) = place_word(words[0], units) else { return false }
+        let old = if own.places.is_empty() { web.style.Transform.Translate { x: .Percent(0.0), y: .Percent(0.0) } } else { own.places[index % own.places.len()] }
+        if old is .Translate { x, y } { next.push(.Translate { x: if across { v } else { x }, y: if across { y } else { v } }) }
+        index += 1
+    }
+    own.places = move next
+    true
+}
+
+fn Layers.take_part(mut own: Layers, from: Layers, part: str) {
+    match part {
+        "image" => { own.images = from.images.clone() }
+        "size" => { own.sizes = from.sizes.clone() }
+        "position" => { own.places = from.places.clone() }
+        "repeat" => { own.repeats = from.repeats.clone() }
+        "origin" => { own.origins = from.origins.clone() }
+        _ => { own.clips = from.clips.clone() }
+    }
+}
+
+fn Layers.resolved(own: Layers, origin: web.style.Area) -> Vec<web.style.Ground> {
+    let out: Vec<web.style.Ground> = []
+    for i in 0..own.images.len() {
+        let .Some(fill) = own.images[i] else { continue }
+        let tile = web.style.Tile { origin }
+        if !own.sizes.is_empty() { tile.size = own.sizes[i % own.sizes.len()] }
+        if !own.places.is_empty() && own.places[i % own.places.len()] is .Translate { x, y } {
+            tile.x = x
+            tile.y = y
+        }
+        if !own.repeats.is_empty() {
+            let pair = own.repeats[i % own.repeats.len()]
+            tile.across = pair.0
+            tile.down = pair.1
+        }
+        if !own.origins.is_empty() { tile.origin = own.origins[i % own.origins.len()] }
+        if !own.clips.is_empty() { tile.clip = own.clips[i % own.clips.len()] }
+        out.push(web.style.Ground { fill: fill.clone(), tile })
+    }
+    out
+}
+
+struct Spelled { images: Vec<str> = [], sizes: Vec<str> = [], places: Vec<str> = [], repeats: Vec<str> = [], origins: Vec<str> = [], clips: Vec<str> = [], tint: str = "transparent", joins: Vec<str> = [], modes: Vec<str> = [] }
+
+fn read_layers(value: str, units: Units, current: web.style.Rgba, masks: bool) -> Option<Spelled> {
+    let out = Spelled {}
+    let layers = split_top(value, COMMA)
+    for index in 0..layers.len() {
+        let image_text = "none"
+        let size = "auto"
+        let spot = ""
+        let repeat = ""
+        let origin = ""
+        let clip = ""
+        let join = "add"
+        let mode = "match-source"
+        let halves = split_top(layers[index], SLASH)
+        if halves.len() > 2 { return .None }
+        let words = split_top(halves[0], SPACE)
+        if words.is_empty() { return .None }
+        if halves.len() == 2 {
+            let tail = split_top(halves[1], SPACE)
+            if tail.is_empty() { return .None }
+            size = tail[0].clone()
+            let rest: u64 = 1
+            if tail.len() > 1 && (length(tail[1], units).is_some()) {
+                size = "$size ${tail[1]}"
+                rest = 2
+            }
+            for i in rest..tail.len() { words.push(tail[i].clone()) }
+        }
+        for word in words {
+            let low = lower(word)
+            if low == "none" || low == "scroll" { continue }
+            if masks && (low == "add" || low == "subtract" || low == "intersect" || low == "exclude") { join = move low } else if masks && (low == "alpha" || low == "luminance" || low == "match-source") { mode = move low } else if area_word(low).is_some() || (low == "text" && !masks) {
+                if origin.is_empty() && low != "text" { origin = low.clone() }
+                clip = move low
+            } else if repeating(low).is_some() { repeat = if repeat.is_empty() { move low } else { "$repeat $low" } } else if place_word(low, units).is_some() { spot = "$spot $low" } else if image(word, units, current).is_some() { image_text = word.clone() } else if !masks && color(word, current).is_some() {
+                if index + 1 != layers.len() { return .None }
+                out.tint = word.clone()
+            } else { return .None }
+        }
+        if !spot.is_empty() && place(spot, units).is_none() { return .None }
+        out.images.push(image_text)
+        out.sizes.push(size)
+        out.places.push(if spot.is_empty() { "0% 0%" } else { spot.trim() })
+        out.repeats.push(if repeat.is_empty() { "repeat" } else { move repeat })
+        out.origins.push(if origin.is_empty() { if masks { "border-box" } else { "padding-box" } } else { move origin })
+        out.clips.push(if clip.is_empty() { "border-box" } else { move clip })
+        out.joins.push(join)
+        out.modes.push(mode)
+    }
+    .Some(out)
+}
+
+fn all_same(words: [str], word: str) -> bool {
+    for each in words { if each != word { return false } }
+    true
+}
+
+fn commas(words: Vec<str>) -> str { std.text.join(words, ",") }
+
+fn Draft.set_background(mut d: Draft, value: str, units: Units) -> Outcome {
+    let .Some(found) = read_layers(value, units, d.style.color, false) else { return .BadValue }
+    let to_text = found.clips.contains("text")
+    if to_text && !all_same(found.clips, "text") { return .BadValue }
+    let clips = if to_text { "text" } else { commas(found.clips) }
+    d.set_each(longhands("background"), [found.tint, commas(found.images), commas(found.sizes), commas(found.places), commas(found.repeats), commas(found.origins), clips], units)
+}
+
+fn Draft.set_mask(mut d: Draft, value: str, units: Units) -> Outcome {
+    if value.starts_with("url(#") && closing_paren(value, 3) == value.len() - 1 { return d.set_each(longhands("mask"), [value.clone(), "auto", "0% 0%", "repeat", "border-box", "border-box", "add", "match-source"], units) }
+    let .Some(found) = read_layers(value, units, d.style.color, true) else { return .BadValue }
+    d.set_each(longhands("mask"), [commas(found.images), commas(found.sizes), commas(found.places), commas(found.repeats), commas(found.origins), commas(found.clips), commas(found.joins), commas(found.modes)], units)
+}
+
+fn composite(word: str) -> Option<web.style.Composite> {
+    .Some(match word {
+        "add" | "source-over" => .Add
+        "subtract" | "source-out" => .Subtract
+        "intersect" | "source-in" => .Intersect
+        "exclude" | "xor" => .Exclude
+        _ => return .None
+    })
+}
+
+fn Draft.set_mask_part(mut d: Draft, name: str, value: str, units: Units) -> Option<bool> {
+    let .Some(part) = after(name, "mask-") else { return .None }
+    match part {
+        "composite" => {
+            let joins: Vec<web.style.Composite> = []
+            for word in split_top(lower(value), COMMA) {
+                let .Some(found) = composite(word) else { return .Some(false) }
+                joins.push(found)
+            }
+            d.style.mask_joins = move joins
+        }
+        "mode" => {
+            let words = split_top(lower(value), COMMA)
+            if words.is_empty() { return .Some(false) }
+            for word in words { if word != words[0] && !(word is "alpha" | "match-source") { return .Some(false) } }
+            match words[0] {
+                "alpha" | "match-source" => { d.style.mask_light = false }
+                "luminance" => { d.style.mask_light = true }
+                _ => return .Some(false)
+            }
+        }
+        _ => {
+            if part == "image" && value.starts_with("url(#") {
+                let .Some(call) = call_of(value) else { return .Some(false) }
+                d.style.svg_mask = call.args[1..call.args.len()].clone()
+                d.veil.images = []
+                return .Some(true)
+            }
+            let done = d.veil.set(part, value, units, d.style.color)
+            if part == "image" && done is .Some(true) { d.style.svg_mask = "" }
+            return done
+        }
+    }
+    .Some(true)
+}

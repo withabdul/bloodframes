@@ -48,7 +48,7 @@ fn sources() -> Vec<web.paint.Source> {
 
 fn picture(t: f64) -> web.picture.Picture {
     let marks: Vec<web.picture.Mark> = []
-    marks.push(.Fill { path: rounded(0.0, 0.0, 1920.0, 1080.0, 0.0), even_odd: false, paint: .Linear { x0: 0.0, y0: 0.0, x1: 1920.0, y1: 1080.0, stops: [
+    marks.push(.Fill { path: rounded(0.0, 0.0, 1920.0, 1080.0, 0.0), even_odd: false, paint: .Linear { x0: 0.0, y0: 0.0, x1: 1920.0, y1: 1080.0, spread: .Pad, stops: [
         web.style.Stop { at: 0.0, color: color(0x1b1035, 1.0) }, web.style.Stop { at: 0.5, color: color(0x3a1c5c, 1.0) }, web.style.Stop { at: 1.0, color: color(0x0b3b5a, 1.0) },
     ] } })
     marks.push(.Open(web.picture.Layer { filter: [.Blur(40.0)], opacity: 0.8 }))
@@ -94,7 +94,7 @@ fn effects() -> web.picture.Picture {
         marks.push(.Close)
         marks.push(.Image { source: 1, from: web.picture.Rect { x: 100.0, y: 100.0, w: 300.0, h: 200.0 }, to: web.picture.Rect { x, y: 270.0, w: 280.0, h: 190.0 } })
         marks.push(.Open(web.picture.Layer { blend: blends[i], opacity: 0.9 }))
-        marks.push(.Fill { path: arc_shape("M${x + 40.0} 365a100 70 0 11200 0a100 70 0 11-200 0z"), even_odd: false, paint: .Linear { x0: x, y0: 0.0, x1: x + 280.0, y1: 0.0, stops: [
+        marks.push(.Fill { path: arc_shape("M${x + 40.0} 365a100 70 0 11200 0a100 70 0 11-200 0z"), even_odd: false, paint: .Linear { x0: x, y0: 0.0, x1: x + 280.0, y1: 0.0, spread: .Pad, stops: [
             web.style.Stop { at: 0.0, color: color(0xff8800, 1.0) }, web.style.Stop { at: 1.0, color: color(0x0044ff, 1.0) },
         ] } })
         marks.push(.Close)
@@ -102,11 +102,11 @@ fn effects() -> web.picture.Picture {
     marks.push(.Fill { path: rounded(60.0, 520.0, 400.0, 220.0, 40.0), even_odd: false, paint: .Color(color(0xffffff, 1.0)) })
     marks.push(.Shadow { path: rounded(60.0, 532.0, 400.0, 220.0, 40.0), edge: rounded(60.0, 520.0, 400.0, 220.0, 40.0), blur: 40.0, color: color(0x7a1030, 0.8), inset: true })
     marks.push(.Shadow { path: rounded(540.0, 540.0, 400.0, 220.0, 40.0), edge: rounded(540.0, 520.0, 400.0, 220.0, 40.0), blur: 60.0, color: color(0x102060, 0.7), inset: false })
-    marks.push(.Fill { path: rounded(1020.0, 520.0, 400.0, 220.0, 40.0), even_odd: false, paint: .Radial { x: 1220.0, y: 630.0, rx: 200.0, ry: 110.0, stops: [
+    marks.push(.Fill { path: rounded(1020.0, 520.0, 400.0, 220.0, 40.0), even_odd: false, paint: .Radial { x: 1220.0, y: 630.0, rx: 200.0, ry: 110.0, spread: .Pad, stops: [
         web.style.Stop { at: 0.0, color: color(0xfff3a0, 1.0) }, web.style.Stop { at: 0.6, color: color(0xff5f3f, 1.0) }, web.style.Stop { at: 1.0, color: color(0x401050, 0.0) },
     ] } })
-    marks.push(.Stroke { path: rounded(1500.0, 530.0, 340.0, 200.0, 0.0), paint: .Color(color(0x222222, 1.0)), width: 16.0, round: false })
-    marks.push(.Stroke { path: arc_shape("M80 900q80-120 160 0t160 0 160 0"), paint: .Color(color(0x0a7d5a, 1.0)), width: 22.0, round: true })
+    marks.push(.Stroke { path: rounded(1500.0, 530.0, 340.0, 200.0, 0.0), paint: .Color(color(0x222222, 1.0)), width: 16.0, cap: .Butt, join: .Round })
+    marks.push(.Stroke { path: arc_shape("M80 900q80-120 160 0t160 0 160 0"), paint: .Color(color(0x0a7d5a, 1.0)), width: 22.0, cap: .Round, join: .Round })
     marks.push(.Open(web.picture.Layer { opacity: 0.5, transform: canvas.Affine { a: 0.94, b: 0.34, c: -0.34, d: 0.94, e: 1000.0, f: 800.0 } }))
     marks.push(.Fill { path: rounded(0.0, 0.0, 260.0, 160.0, 20.0), even_odd: false, paint: .Color(color(0xd02040, 1.0)) })
     marks.push(.Fill { path: rounded(120.0, 60.0, 260.0, 160.0, 20.0), even_odd: false, paint: .Color(color(0x2040d0, 1.0)) })

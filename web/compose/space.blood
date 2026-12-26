@@ -1,0 +1,102 @@
+namespace web.compose
+
+fn space_step(step: web.style.Transform, r: web.picture.Rect) -> canvas.Space {
+    match step {
+        .Move3 { x, y, z } => canvas.Space.shift(resolve(x, r.w), resolve(y, r.h), z)
+        .Scale3 { x, y, z } => canvas.Space.scale(x, y, z)
+        .Turn { x, y, z, degrees } => canvas.Space.turn(x, y, z, degrees)
+        .Perspective(d) => if d > 0.0 { canvas.Space.perspective(d) } else { canvas.Space.flat() }
+        .Space(m) => m
+        _ => canvas.Space.of(one_step(step, r))
+    }
+}
+
+pub fn space(style: web.style.Style, r: web.picture.Rect) -> canvas.Space {
+    let ox = r.x + resolve(style.origin_x, r.w)
+    let oy = r.y + resolve(style.origin_y, r.h)
+    let m = canvas.Space.shift(ox, oy, style.origin_z)
+    for step in style.transform { m = m.then(space_step(step, r)) }
+    m.then(canvas.Space.shift(-ox, -oy, -style.origin_z))
+}
+
+fn tangent(plane: canvas.Plane, at: canvas.Pt) -> canvas.Affine {
+    let w = plane.weight(at)
+    if !(w > 0.000001) { return canvas.Affine { a: 0.0, d: 0.0 } }
+    let to = plane.apply(at)
+    let m = plane.m
+    let a = (m[0] - m[2] * to.x) / w
+    let b = (m[1] - m[2] * to.y) / w
+    let c = (m[3] - m[5] * to.x) / w
+    let d = (m[4] - m[5] * to.y) / w
+    canvas.Affine { a, b, c, d, e: to.x - a * at.x - c * at.y, f: to.y - b * at.x - d * at.y }
+}
+
+fn eye_of(style: web.style.Style, r: web.picture.Rect) -> canvas.Space {
+    let x = r.x + resolve(style.eye_x, r.w)
+    let y = r.y + resolve(style.eye_y, r.h)
+    canvas.Space.shift(x, y, 0.0).then(canvas.Space.perspective(style.perspective)).then(canvas.Space.shift(-x, -y, 0.0))
+}
+
+fn Scene.is_seen_by_eye(s: Scene, at: u64) -> bool { s.box(at).parent is .Some(parent) && s.style(parent).perspective > 0.0 }
+
+fn Scene.eye(s: Scene, at: u64) -> canvas.Space {
+    let .Some(parent) = s.box(at).parent else { return canvas.Space.flat() }
+    let style = s.style(parent)
+    if style.perspective > 0.0 { eye_of(style, s.box(parent).border_box) } else { canvas.Space.flat() }
+}
+
+fn Scene.has_transform(s: Scene, at: u64) -> bool { !s.style(at).transform.is_empty() && !s.is_plain_inline(at) }
+
+fn Scene.place(s: Scene, at: u64) -> canvas.Space { if s.has_transform(at) { space(s.style(at), s.box(at).border_box) } else { canvas.Space.flat() } }
+
+fn is_grouped(style: web.style.Style) -> bool {
+    style.opacity < 1.0 || !style.filter.is_empty() || style.blend != .Normal || style.isolate || style.clip || style.cut.is_some() || !style.mask.is_empty() || !style.svg_mask.is_empty() || !style.backdrop.is_empty()
+}
+
+fn Scene.keeps_depth(s: Scene, at: u64) -> bool {
+    let style = s.style(at)
+    style.keeps_depth && !is_grouped(style) && !s.is_plain_inline(at) && !is_replaced(s.tag(at))
+}
+
+@derive(Copy)
+struct Leaf { at: u64, m: canvas.Space, whole: bool, depth: i64 }
+
+fn collect_leaves(s: Scene, w: Work, at: u64, m: canvas.Space, mut out: Vec<Leaf>) {
+    let own = Leaf { at, m, whole: false, depth: depth_of(s, at, m) }
+    let lifts: Vec<Lifted> = []
+    for child in w.children[at] { if s.is_lifted(child) { lifts.push(Lifted { at: child, z: s.z(child) }) } }
+    lifts.sort_by_key { l => l.z }
+    let shown = false
+    let style = s.style(at)
+    let base = if style.perspective > 0.0 { m.then(eye_of(style, s.box(at).border_box)) } else { m }
+    for item in lifts {
+        if item.z >= 0 && !shown {
+            out.push(own)
+            shown = true
+        }
+        let there = base.then(s.place(item.at))
+        if s.keeps_depth(item.at) { collect_leaves(s, w, item.at, there, mut out) } else { out.push(Leaf { at: item.at, m: there, whole: true, depth: depth_of(s, item.at, there) }) }
+    }
+    if !shown { out.push(own) }
+}
+
+fn depth_of(s: Scene, at: u64, m: canvas.Space) -> i64 {
+    let r = s.box(at).border_box
+    (std.f64.clamp(m.depth(r.x + r.w * 0.5, r.y + r.h * 0.5), -1.0e12, 1.0e12) * 1024.0).to_i64()
+}
+
+fn paint_depth(s: Scene, mut w: Work, at: u64, m: canvas.Space) needs { text.Shaper } {
+    let leaves: Vec<Leaf> = []
+    collect_leaves(s, w, at, m, mut leaves)
+    leaves.sort_by_key { leaf => leaf.depth }
+    for leaf in leaves {
+        if s.style(leaf.at).hides_back && leaf.m.plane().det() < 0.0 { continue }
+        if leaf.whole {
+            paint_sheet(s, mut w, leaf.at, leaf.m, true)
+            continue
+        }
+        let opened = open_layers(s, mut w, leaf.at, leaf.m, true)
+        paint_inside(s, mut w, leaf.at, true)
+        for _ in 0..opened { w.close() }
+    }
+}

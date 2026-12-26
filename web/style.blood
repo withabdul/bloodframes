@@ -31,7 +31,10 @@ pub enum TextCase { AsWritten, Upper, Lower, Capitalize }
 pub enum ObjectFit { Fill, Contain, Cover, None }
 
 @derive(Copy, Eq, Show)
-pub enum Blend { Normal, Multiply, Screen, Overlay, SoftLight, PlusLighter }
+pub enum Blend { Normal, Multiply, Screen, Overlay, SoftLight, PlusLighter, Darken, Lighten, ColorDodge, ColorBurn, HardLight, Difference, Exclusion, Hue, Saturation, Color, Luminosity }
+
+@derive(Copy, Eq, Show)
+pub enum SvgLine { Alphabetic, Middle, Central, Hanging }
 
 @derive(Copy)
 pub struct Edges { top: Length = .Px(0.0), right: Length = .Px(0.0), bottom: Length = .Px(0.0), left: Length = .Px(0.0) }
@@ -43,14 +46,95 @@ pub struct EdgeColors { top: Rgba = Rgba {}, right: Rgba = Rgba {}, bottom: Rgba
 pub struct Corners { top_left: Length = .Px(0.0), top_right: Length = .Px(0.0), bottom_right: Length = .Px(0.0), bottom_left: Length = .Px(0.0) }
 
 @derive(Copy)
-pub struct Stop { at: f64, color: Rgba }
+pub struct Stop { at: f64, color: Rgba, px: f64 = 0.0 }
+
+@derive(Copy)
+pub enum Extent {
+    Given { rx: Length, ry: Length }
+    Fitted { circle: bool, far: bool, corner: bool }
+}
 
 pub enum Fill {
     Color(Rgba)
-    Linear { degrees: f64, stops: Vec<Stop> }
-    Radial { x: Length, y: Length, rx: Length, ry: Length, stops: Vec<Stop> }
-    Image { url: str, fit: ObjectFit, x: Length, y: Length, repeat: bool }
+    Linear { degrees: f64, corner: Option<canvas.Pt>, stops: Vec<Stop>, repeats: bool }
+    Radial { x: Length, y: Length, extent: Extent, stops: Vec<Stop>, repeats: bool }
+    Conic { degrees: f64, x: Length, y: Length, stops: Vec<Stop>, repeats: bool }
+    Image { url: str }
 }
+
+@derive(Copy)
+pub enum Sizing { Natural, Cover, Contain, Exact { w: Length, h: Length } }
+
+@derive(Copy, Eq, Show)
+pub enum Repeat { Tile, Once, Space, Round }
+
+@derive(Copy, Eq, Show)
+pub enum Area { Border, Padding, Content }
+
+@derive(Copy)
+pub struct Tile {
+    size: Sizing = .Natural
+    x: Length = .Percent(0.0)
+    y: Length = .Percent(0.0)
+    across: Repeat = .Tile
+    down: Repeat = .Tile
+    origin: Area = .Padding
+    clip: Area = .Border
+}
+
+pub struct Ground { fill: Fill, tile: Tile = Tile {} }
+
+@derive(Copy, Eq, Show)
+pub enum Composite { Add, Subtract, Intersect, Exclude }
+
+@derive(Copy)
+pub enum Reach { Size(Length), Near, Far }
+
+pub enum Cut {
+    Inset { edges: Edges, radius: Corners }
+    Round { circle: bool, rx: Reach, ry: Reach, x: Length, y: Length }
+    Polygon { points: Vec<(Length, Length)>, even_odd: bool }
+    Path { text: str, steps: Vec<web.picture.Step>, even_odd: bool }
+    Shape(str)
+}
+
+@derive(Copy, Eq, Show)
+pub enum Line { None, Solid, Dashed, Dotted, Double }
+
+@derive(Copy, Eq, Show)
+pub enum Containment { None, Inline, Size }
+
+@derive(Copy)
+pub enum Lift { Baseline, Middle, Top, Bottom, TextTop, TextBottom, Sub, Super, By(Length) }
+
+@derive(Copy, Eq, Show)
+pub enum WordWrap { Normal, Break, Anywhere }
+
+@derive(Copy)
+pub enum Track { Length(Length), Share(f64), Auto, MinContent, MaxContent, FitContent(Length) }
+
+@derive(Copy)
+pub struct TrackSize { low: Track, high: Track }
+
+pub enum TrackPart {
+    Size(TrackSize)
+    Name(str)
+    Fill { stretch: bool, parts: Vec<TrackPart> }
+}
+
+pub enum GridLine { Auto, At(i64), Span(u64), Named { name: str, at: i64 }, SpanNamed { name: str, count: u64 } }
+
+pub struct Grid {
+    columns: Vec<TrackPart> = []
+    rows: Vec<TrackPart> = []
+    auto_columns: Vec<TrackSize> = []
+    auto_rows: Vec<TrackSize> = []
+    areas: Vec<Vec<str>> = []
+    by_column: bool = false
+    dense: bool = false
+}
+
+pub struct GridSpot { row_start: GridLine = .Auto, column_start: GridLine = .Auto, row_end: GridLine = .Auto, column_end: GridLine = .Auto }
 
 @derive(Copy)
 pub struct Shadow { x: f64, y: f64, blur: f64, spread: f64, color: Rgba, inset: bool = false }
@@ -62,15 +146,23 @@ pub enum Transform {
     Rotate { degrees: f64 }
     Skew { x: f64, y: f64 }
     Matrix(canvas.Affine)
+    Move3 { x: Length, y: Length, z: f64 }
+    Scale3 { x: f64, y: f64, z: f64 }
+    Turn { x: f64, y: f64, z: f64, degrees: f64 }
+    Perspective(f64)
+    Space(canvas.Space)
 }
 
 @derive(Copy)
-pub enum Filter { Blur(f64), Brightness(f64), Contrast(f64), Saturate(f64), Grayscale(f64) }
+pub enum Filter { Blur(f64), Brightness(f64), Contrast(f64), Saturate(f64), Grayscale(f64), HueRotate(f64), Sepia(f64), Invert(f64), Opacity(f64), Shadow(Shadow) }
 
 pub struct Style {
     display: Display = .Inline
     starts_inline: bool = false
+    flows_inline: bool = false
     position: Position = .Static
+    fixed: bool = false
+    containment: Containment = .None
     visible: bool = true
     z_index: Option<i64> = .None
     isolate: bool = false
@@ -81,16 +173,26 @@ pub struct Style {
     max_width: Length = .Auto
     max_height: Length = .Auto
     border_box: bool = false
+    ratio: Option<f64> = .None
+    ratio_or_auto: bool = false
     inset: Edges = Edges { top: .Auto, right: .Auto, bottom: .Auto, left: .Auto }
     margin: Edges = Edges {}
     padding: Edges = Edges {}
     border: Edges = Edges {}
     border_colors: EdgeColors = EdgeColors {}
+    border_lines: [Line; 4] = [.None, .None, .None, .None]
+    outline_width: f64 = 0.0
+    outline_line: Line = .None
+    outline_color: Rgba = Rgba {}
+    outline_offset: f64 = 0.0
     radius: Corners = Corners {}
     clip: bool = false
+    grid: Grid = Grid {}
+    spot: GridSpot = GridSpot {}
     direction: Direction = .Row
     wrap: bool = false
-    justify: Align = .Start
+    wrap_back: bool = false
+    justify: Align = .Auto
     align_items: Align = .Stretch
     align_content: Align = .Stretch
     align_self: Align = .Auto
@@ -103,7 +205,12 @@ pub struct Style {
     row_gap: Length = .Px(0.0)
     column_gap: Length = .Px(0.0)
     color: Rgba = Rgba { a: 1.0 }
-    background: Vec<Fill> = []
+    background: Vec<Ground> = []
+    mask: Vec<Ground> = []
+    mask_joins: Vec<Composite> = []
+    mask_light: bool = false
+    cut: Option<Cut> = .None
+    backdrop: Vec<Filter> = []
     clip_background_to_text: bool = false
     box_shadow: Vec<Shadow> = []
     text_shadow: Vec<Shadow> = []
@@ -111,9 +218,17 @@ pub struct Style {
     transform: Vec<Transform> = []
     origin_x: Length = .Percent(50.0)
     origin_y: Length = .Percent(50.0)
+    origin_z: f64 = 0.0
+    perspective: f64 = 0.0
+    eye_x: Length = .Percent(50.0)
+    eye_y: Length = .Percent(50.0)
+    keeps_depth: bool = false
+    hides_back: bool = false
     filter: Vec<Filter> = []
     blend: Blend = .Normal
     object_fit: ObjectFit = .Fill
+    object_x: Length = .Percent(50.0)
+    object_y: Length = .Percent(50.0)
     font_family: Vec<str> = []
     font_size: f64 = 16.0
     font_weight: u64 = 400
@@ -123,6 +238,20 @@ pub struct Style {
     text_align: TextAlign = .Left
     white_space: WhiteSpace = .Normal
     underline: bool = false
+    strike: bool = false
+    overline: bool = false
+    line_color: Option<Rgba> = .None
+    line_size: Option<f64> = .None
+    line_offset: Option<f64> = .None
+    lift: Lift = .Baseline
+    ellipsis: bool = false
+    most_lines: u64 = 0
+    wrapping: WordWrap = .Normal
+    balanced: bool = false
+    tab: f64 = 8.0
+    even_digits: bool = false
+    ink_width: f64 = 0.0
+    ink_color: Option<Rgba> = .None
     text_case: TextCase = .AsWritten
     svg_fill: Option<Rgba> = .Some(Rgba { a: 1.0 })
     svg_stroke: Option<Rgba> = .None
@@ -130,5 +259,21 @@ pub struct Style {
     svg_dashes: Vec<f64> = []
     svg_dash_offset: f64 = 0.0
     svg_even_odd: bool = false
-    svg_round_cap: bool = false
+    svg_cap: canvas.Cap = .Butt
+    svg_join: canvas.Join = .Miter
+    svg_miter: f64 = 4.0
+    svg_fill_from: str = ""
+    svg_stroke_from: str = ""
+    svg_fill_alpha: f64 = 1.0
+    svg_stroke_alpha: f64 = 1.0
+    svg_stroke_first: bool = false
+    svg_steady: bool = false
+    svg_own_box: bool = false
+    svg_anchor: f64 = 0.0
+    svg_line: SvgLine = .Alphabetic
+    svg_cut_even_odd: bool = false
+    svg_mask: str = ""
+    svg_shape: Vec<(str, Length)> = []
+    stop_color: Rgba = Rgba { a: 1.0 }
+    stop_alpha: f64 = 1.0
 }

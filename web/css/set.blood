@@ -1,31 +1,26 @@
 namespace web.css
 
 @derive(Copy, Eq, Show)
-pub enum Outcome { Applied, Approximate, NoEffect, BadValue, UnknownProperty }
+pub enum Outcome { Applied, NoEffect, NotTimed, BadValue, UnknownProperty }
 
 fn outcome(ok: bool) -> Outcome { if ok { .Applied } else { .BadValue } }
 
 pub fn Draft.set(mut d: Draft, name: str, value: str, units: Units) -> Outcome {
     if value.is_empty() { return .BadValue }
-    if d.set_split(name, value, units) is .Some(result) {
-        return if result == .Applied && is_approximate(value) { .Approximate } else { result }
-    }
+    if d.set_split(name, value, units) is .Some(result) { return result }
     if d.set_box(name, value, units) is .Some(ok) { return outcome(ok) }
     if d.set_arrangement(name, lower(value), units) is .Some(ok) { return outcome(ok) }
     if d.set_text(name, value, units) is .Some(ok) { return outcome(ok) }
-    if d.set_paint(name, value, units) is .Some(ok) {
-        return if ok && is_approximate(value) { .Approximate } else { outcome(ok) }
-    }
+    if d.set_paint(name, value, units) is .Some(ok) { return outcome(ok) }
     if d.set_svg(name, value, units) is .Some(ok) { return outcome(ok) }
+    if d.set_more(name, value, units) is .Some(ok) { return outcome(ok) }
     if d.motions.set(name, value) is .Some(ok) { return outcome(ok) }
+    if is_normal_only(name, lower(value)) is .Some(ok) { return outcome(ok) }
     match name {
-        "will-change" | "cursor" | "user-select" | "-webkit-user-select" | "pointer-events" | "-webkit-font-smoothing" => .NoEffect
-        "-moz-osx-font-smoothing" | "text-rendering" | "backface-visibility" | "contain" | "scroll-behavior" => .NoEffect
-        "touch-action" | "-webkit-tap-highlight-color" | "caret-color" | "color-scheme" | "resize" | "appearance" => .NoEffect
-        "transition" | "outline" | "float" | "clear" | "backdrop-filter" | "clip-path" | "mask" | "perspective" => outcome(value == "none" || (name == "outline" && value == "0"))
-        "transform-style" => outcome(value == "flat")
-        "vertical-align" => outcome(value == "baseline")
-        "word-spacing" => outcome(value == "normal" || value == "0")
+        "will-change" | "cursor" | "user-select" | "pointer-events" | "-webkit-font-smoothing" => .NoEffect
+        "-moz-osx-font-smoothing" | "contain" | "scroll-behavior" | "shape-rendering" | "content-visibility" => .NoEffect
+        "touch-action" | "-webkit-tap-highlight-color" | "caret-color" | "color-scheme" | "resize" | "appearance" | "accent-color" => .NoEffect
+        "transition" | "transition-property" | "transition-duration" | "transition-delay" | "transition-timing-function" | "transition-behavior" => if lower(value) == "none" { .Applied } else { .NotTimed }
         _ => .UnknownProperty
     }
 }

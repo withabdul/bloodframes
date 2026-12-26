@@ -205,7 +205,9 @@ fn hex_channel(hex: u32, shift: u32) -> f64 { ((hex >> shift) & 255).to_f64() / 
 fn color(text: str, current: web.style.Rgba) -> Option<web.style.Rgba> {
     if text.starts_with("#") { return from_hex(text[1..text.len()]) }
     if call_of(text) is .Some(call) {
+        if call.name == "color-mix" { return color_mix(call.args, current) }
         let parts = color_args(call.args)
+        if call.name == "color" && parts.len() > 3 { parts = parts[1..parts.len()].to_vec() }
         if parts.len() != 3 && parts.len() != 4 { return .None }
         let a = 1.0
         if parts.len() == 4 {
@@ -218,7 +220,7 @@ fn color(text: str, current: web.style.Rgba) -> Option<web.style.Rgba> {
             let .Some(b) = channel(parts[2]) else { return .None }
             return .Some(web.style.Rgba { r, g, b, a })
         }
-        if call.name != "hsl" && call.name != "hsla" { return .None }
+        if call.name != "hsl" && call.name != "hsla" { return wide_color(call.name, call.args, a) }
         let hue = number(parts[0])
         if hue.is_none() { hue = degrees(parts[0]) }
         let .Some(h) = hue else { return .None }
@@ -229,6 +231,8 @@ fn color(text: str, current: web.style.Rgba) -> Option<web.style.Rgba> {
     let name = lower(text)
     if name == "transparent" { return .Some(web.style.Rgba {}) }
     if name == "currentcolor" { return .Some(current) }
-    let .Some(hex) = named_color(name) else { return .None }
+    let known = named_color(name)
+    if known.is_none() { known = system_color(name) }
+    let .Some(hex) = known else { return .None }
     .Some(web.style.Rgba { r: hex_channel(hex, 16), g: hex_channel(hex, 8), b: hex_channel(hex, 0), a: 1.0 })
 }

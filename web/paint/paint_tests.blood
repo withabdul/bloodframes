@@ -45,13 +45,13 @@ test "even odd leaves a hole and nonzero does not" {
 }
 
 test "gradients hit their stops and keep hard edges" {
-    let soft: web.picture.Paint = .Linear { x0: 0.0, y0: 0.0, x1: 100.0, y1: 0.0, stops: [
+    let soft: web.picture.Paint = .Linear { x0: 0.0, y0: 0.0, x1: 100.0, y1: 0.0, spread: .Pad, stops: [
         web.style.Stop { at: 0.0, color: BLACK }, web.style.Stop { at: 1.0, color: WHITE },
     ] }
-    let hard: web.picture.Paint = .Linear { x0: 0.0, y0: 0.0, x1: 100.0, y1: 0.0, stops: [
+    let hard: web.picture.Paint = .Linear { x0: 0.0, y0: 0.0, x1: 100.0, y1: 0.0, spread: .Pad, stops: [
         web.style.Stop { at: 0.5, color: RED }, web.style.Stop { at: 0.5, color: BLUE },
     ] }
-    let round: web.picture.Paint = .Radial { x: 50.0, y: 2.5, rx: 50.0, ry: 50.0, stops: [
+    let round: web.picture.Paint = .Radial { x: 50.0, y: 2.5, rx: 50.0, ry: 50.0, spread: .Pad, stops: [
         web.style.Stop { at: 0.0, color: WHITE }, web.style.Stop { at: 1.0, color: fade(WHITE, 0.0) },
     ] }
     let img = show(100, 15, [
@@ -216,10 +216,10 @@ test "color filters respect alpha" {
 }
 
 test "a closed stroke joins its corner" {
-    let img = show(20, 20, [.Stroke { path: box_steps(5.0, 5.0, 10.0, 10.0), paint: .Color(RED), width: 4.0, round: false }])
+    let img = show(20, 20, [.Stroke { path: box_steps(5.0, 5.0, 10.0, 10.0), paint: .Color(RED), width: 4.0, cap: .Butt, join: .Round }])
     assert alpha(img, 4, 4) > 200
     assert alpha(img, 10, 10) == 0
-    let line = show(20, 20, [.Stroke { path: [.Move { x: 5.0, y: 10.0 }, .Line { x: 15.0, y: 10.0 }], paint: .Color(RED), width: 4.0, round: false }])
+    let line = show(20, 20, [.Stroke { path: [.Move { x: 5.0, y: 10.0 }, .Line { x: 15.0, y: 10.0 }], paint: .Color(RED), width: 4.0, cap: .Butt, join: .Round }])
     assert alpha(line, 4, 10) == 0 && alpha(line, 5, 10) == 255
 }
 

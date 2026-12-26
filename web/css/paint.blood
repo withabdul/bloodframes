@@ -1,9 +1,23 @@
 namespace web.css
 
 @derive(Copy)
-struct Mark { at: Option<f64>, color: web.style.Rgba }
+struct Mark { at: Option<Term>, color: web.style.Rgba }
 
-fn gradient_stops(parts: [str], current: web.style.Rgba) -> Option<Vec<web.style.Stop>> {
+fn stop_place(word: str, units: Units, turns: bool) -> Option<Term> {
+    if turns {
+        if degrees(word) is .Some(v) { return .Some(Term { percent: v / 3.6 }) }
+        if number_with(word, "%") is .Some(v) { return .Some(Term { percent: v }) }
+        return .None
+    }
+    match length(word, units) ?? return .None {
+        .Auto => .None
+        .Px(v) => .Some(Term { px: v })
+        .Percent(v) => .Some(Term { percent: v })
+        .Calc { px, percent } => .Some(Term { px, percent })
+    }
+}
+
+fn gradient_stops(parts: [str], units: Units, current: web.style.Rgba, turns: bool) -> Option<Vec<web.style.Stop>> {
     let marks: Vec<Mark> = []
     for part in parts {
         let words = split_top(part, SPACE)
@@ -11,61 +25,62 @@ fn gradient_stops(parts: [str], current: web.style.Rgba) -> Option<Vec<web.style
         let .Some(tint) = color(words[0], current) else { return .None }
         if words.len() == 1 { marks.push(Mark { at: .None, color: tint }) }
         for i in 1..words.len() {
-            let at = number_with(words[i], "%")
-            if words[i] == "0" { at = .Some(0.0) }
-            let .Some(v) = at else { return .None }
-            marks.push(Mark { at: .Some(v / 100.0), color: tint })
+            let .Some(v) = stop_place(words[i], units, turns) else { return .None }
+            marks.push(Mark { at: .Some(v), color: tint })
         }
     }
     let n = marks.len()
-    if n < 2 { return .None }
-    if marks[0].at.is_none() { marks[0].at = .Some(0.0) }
-    if marks[n - 1].at.is_none() { marks[n - 1].at = .Some(1.0) }
+    if n == 0 { return .None }
+    if n == 1 { marks.push(marks[0]) }
+    let last = marks.len() - 1
+    if marks[0].at.is_none() { marks[0].at = .Some(Term {}) }
+    if marks[last].at.is_none() { marks[last].at = .Some(Term { percent: 100.0 }) }
+    let plain = true
+    for mark in marks { if mark.at is .Some(at) && at.px != 0.0 { plain = false } }
     let out: Vec<web.style.Stop> = []
-    let floor = marks[0].at ?? 0.0
-    for i in 0..n {
+    let floor = marks[0].at ?? Term {}
+    for i in 0..marks.len() {
         if marks[i].at is .Some(at) {
-            floor = std.f64.max(floor, at)
-            out.push(web.style.Stop { at: floor, color: marks[i].color })
+            floor = if plain { Term { percent: std.f64.max(floor.percent, at.percent) } } else { at }
+            out.push(web.style.Stop { at: floor.percent / 100.0, color: marks[i].color, px: floor.px })
             continue
         }
         let next = i
         while marks[next].at.is_none() { next += 1 }
-        let goal = std.f64.max(floor, marks[next].at ?? 1.0)
+        let goal = marks[next].at ?? Term { percent: 100.0 }
+        if plain { goal.percent = std.f64.max(floor.percent, goal.percent) }
         let steps = (next - i + 1).to_f64()
-        floor = floor + (goal - floor) / steps
-        out.push(web.style.Stop { at: floor, color: marks[i].color })
+        floor = Term { px: floor.px + (goal.px - floor.px) / steps, percent: floor.percent + (goal.percent - floor.percent) / steps }
+        out.push(web.style.Stop { at: floor.percent / 100.0, color: marks[i].color, px: floor.px })
     }
     .Some(out)
 }
 
-fn side_degrees(text: str) -> Option<f64> {
-    .Some(match text {
-        "to top" => 0.0
-        "to top right" | "to right top" => 45.0
-        "to right" => 90.0
-        "to bottom right" | "to right bottom" => 135.0
-        "to bottom" => 180.0
-        "to bottom left" | "to left bottom" => 225.0
-        "to left" => 270.0
-        "to top left" | "to left top" => 315.0
-        _ => return .None
-    })
-}
-
-fn is_approximate(value: str) -> bool {
-    for corner in ["to top right", "to right top", "to top left", "to left top", "to bottom right", "to right bottom", "to bottom left", "to left bottom"] {
-        if value.contains(corner) { return true }
+fn side_turn(text: str) -> Option<(f64, Option<canvas.Pt>)> {
+    let words = split_top(text, SPACE)
+    if words.len() < 2 || words.len() > 3 || words[0] != "to" { return .None }
+    let x: f64 = 0.0
+    let y: f64 = 0.0
+    for i in 1..words.len() {
+        match words[i] {
+            "left" if x == 0.0 => { x = -1.0 }
+            "right" if x == 0.0 => { x = 1.0 }
+            "top" if y == 0.0 => { y = -1.0 }
+            "bottom" if y == 0.0 => { y = 1.0 }
+            _ => return .None
+        }
     }
-    false
+    let turn = std.f64.rem_euclid(std.f64.round(std.f64.atan2(x, -y) * 180.0 / std.f64.PI), 360.0)
+    .Some((turn, if x != 0.0 && y != 0.0 { Option.Some(canvas.pt(x, y)) } else { Option.None<canvas.Pt> }))
 }
 
-fn linear(parts: [str], current: web.style.Rgba) -> Option<web.style.Fill> {
-    let turn = degrees(parts[0])
-    if turn.is_none() { turn = side_degrees(lower(parts[0])) }
+fn linear(parts: [str], units: Units, current: web.style.Rgba, repeats: bool) -> Option<web.style.Fill> {
+    let head = lower(parts[0])
+    let turn: Option<(f64, Option<canvas.Pt>)> = if degrees(head) is .Some(v) { .Some((v, .None)) } else { side_turn(head) }
     let from: u64 = if turn.is_some() { 1 } else { 0 }
-    let .Some(stops) = gradient_stops(parts[from..parts.len()], current) else { return .None }
-    .Some(.Linear { degrees: turn ?? 180.0, stops })
+    let .Some(stops) = gradient_stops(parts[from..parts.len()], units, current, false) else { return .None }
+    let way = turn ?? (180.0, .None)
+    .Some(.Linear { degrees: way.0, corner: way.1, stops, repeats })
 }
 
 fn place_word(word: str, units: Units) -> Option<web.style.Length> {
@@ -80,9 +95,43 @@ fn place_word(word: str, units: Units) -> Option<web.style.Length> {
     }
 }
 
+fn from_far_side(v: web.style.Length) -> web.style.Length {
+    match v {
+        .Px(n) => .Calc { px: -n, percent: 100.0 }
+        .Percent(n) => .Percent(100.0 - n)
+        .Calc { px, percent } => .Calc { px: -px, percent: 100.0 - percent }
+        .Auto => .Auto
+    }
+}
+
+fn long_place(words: [str], units: Units) -> Option<(web.style.Length, web.style.Length)> {
+    let x: Option<web.style.Length> = .None
+    let y: Option<web.style.Length> = .None
+    let i: u64 = 0
+    while i < words.len() {
+        let side = words[i].clone()
+        let v = place_word(side, units) ?? return .None
+        if !(side is "left" | "right" | "top" | "bottom" | "center") { return .None }
+        i += 1
+        if side != "center" && i < words.len() && length(words[i], units) is .Some(own) {
+            v = if side == "right" || side == "bottom" { from_far_side(own) } else { own }
+            i += 1
+        }
+        if side == "left" || side == "right" || (side == "center" && x.is_none() && !(i < words.len() && (words[i] is "left" | "right"))) {
+            if x.is_some() { return .None }
+            x = .Some(v)
+        } else {
+            if y.is_some() { return .None }
+            y = .Some(v)
+        }
+    }
+    if x is .Some(a) && y is .Some(b) { .Some((a, b)) } else { .None }
+}
+
 fn place(text: str, units: Units) -> Option<(web.style.Length, web.style.Length)> {
     let words = split_top(lower(text), SPACE)
-    if words.is_empty() || words.len() > 2 { return .None }
+    if words.is_empty() || words.len() > 4 { return .None }
+    if words.len() > 2 { return long_place(words, units) }
     let first = words[0].clone()
     let second = if words.len() == 2 { words[1].clone() } else { "center" }
     let vertical_first = first == "top" || first == "bottom" || second == "left" || second == "right"
@@ -93,13 +142,7 @@ fn place(text: str, units: Units) -> Option<(web.style.Length, web.style.Length)
     .Some((x, y))
 }
 
-fn reach(at: web.style.Length, corner: bool, far: bool) -> Option<web.style.Length> {
-    let .Percent(p) = at else { return .None }
-    let side = if far { std.f64.max(p, 100.0 - p) } else { std.f64.min(p, 100.0 - p) }
-    .Some(.Percent(if corner { side * std.f64.sqrt(2.0) } else { side }))
-}
-
-fn radial(parts: [str], units: Units, current: web.style.Rgba) -> Option<web.style.Fill> {
+fn radial(parts: [str], units: Units, current: web.style.Rgba, repeats: bool) -> Option<web.style.Fill> {
     let head = lower(parts[0])
     let words = split_top(head, SPACE)
     let has_shape = !words.is_empty() && color(words[0], current).is_none()
@@ -109,50 +152,70 @@ fn radial(parts: [str], units: Units, current: web.style.Rgba) -> Option<web.sty
     let extent = "farthest-corner"
     let sizes: Vec<web.style.Length> = []
     if has_shape {
-        let shape = head.clone()
-        if head.starts_with("at ") || head.contains(" at ") {
-            let at = head.find("at ") catch { NotFound => return .None }
-            let .Some(spot) = place(head[at + 3..head.len()], units) else { return .None }
+        let at = words.index_of("at") ?? words.len()
+        if at < words.len() {
+            let .Some(spot) = place(std.text.join(words[at + 1..words.len()].to_vec(), " "), units) else { return .None }
             x = spot.0
             y = spot.1
-            shape = head[0..at].clone()
         }
-        for word in split_top(shape, SPACE) {
-            match word {
+        for i in 0..at {
+            match words[i] {
                 "circle" => { circle = true }
                 "ellipse" => {}
-                "farthest-corner" | "farthest-side" | "closest-corner" | "closest-side" => { extent = word.clone() }
+                "farthest-corner" | "farthest-side" | "closest-corner" | "closest-side" => { extent = words[i].clone() }
                 _ => {
-                    let .Some(size) = length(word, units) else { return .None }
+                    let .Some(size) = length(words[i], units) else { return .None }
+                    if size is .Auto || is_below_zero(size) { return .None }
                     sizes.push(size)
                 }
             }
         }
     }
     let from: u64 = if has_shape { 1 } else { 0 }
-    let .Some(stops) = gradient_stops(parts[from..parts.len()], current) else { return .None }
-    if sizes.len() == 2 { return .Some(.Radial { x, y, rx: sizes[0], ry: sizes[1], stops }) }
-    if sizes.len() == 1 { return .Some(.Radial { x, y, rx: sizes[0], ry: sizes[0], stops }) }
-    if circle {
-        if extent != "farthest-corner" { return .None }
-        return .Some(.Radial { x, y, rx: .Auto, ry: .Auto, stops })
+    let .Some(stops) = gradient_stops(parts[from..parts.len()], units, current, false) else { return .None }
+    if sizes.len() > 2 || (circle && sizes.len() == 2) { return .None }
+    if !sizes.is_empty() { return .Some(.Radial { x, y, extent: .Given { rx: sizes[0], ry: sizes[sizes.len() - 1] }, stops, repeats }) }
+    .Some(.Radial { x, y, extent: .Fitted { circle, far: extent.starts_with("farthest"), corner: extent.ends_with("corner") }, stops, repeats })
+}
+
+fn conic(parts: [str], units: Units, current: web.style.Rgba, repeats: bool) -> Option<web.style.Fill> {
+    let words = split_top(lower(parts[0]), SPACE)
+    let has_shape = !words.is_empty() && (words[0] == "from" || words[0] == "at")
+    let turn = 0.0
+    let spot = (web.style.Length.Percent(50.0), web.style.Length.Percent(50.0))
+    if has_shape {
+        let rest = words[0..words.len()].to_vec()
+        if rest[0] == "from" {
+            if rest.len() < 2 { return .None }
+            let .Some(v) = degrees(rest[1]) else { return .None }
+            turn = v
+            rest = rest[2..rest.len()].to_vec()
+        }
+        if !rest.is_empty() {
+            if rest[0] != "at" { return .None }
+            let .Some(found) = place(std.text.join(rest[1..rest.len()].to_vec(), " "), units) else { return .None }
+            spot = found
+        }
     }
-    let to_corner = extent.ends_with("corner")
-    let far = extent.starts_with("farthest")
-    let .Some(rx) = reach(x, to_corner, far) else { return .None }
-    let .Some(ry) = reach(y, to_corner, far) else { return .None }
-    .Some(.Radial { x, y, rx, ry, stops })
+    let from: u64 = if has_shape { 1 } else { 0 }
+    let .Some(stops) = gradient_stops(parts[from..parts.len()], units, current, true) else { return .None }
+    .Some(.Conic { degrees: turn, x: spot.0, y: spot.1, stops, repeats })
 }
 
 fn image(text: str, units: Units, current: web.style.Rgba) -> Option<web.style.Fill> {
     let .Some(call) = call_of(text) else { return .None }
     if call.name == "url" {
-        return .Some(.Image { url: unquote(call.args), fit: .None, x: .Percent(0.0), y: .Percent(0.0), repeat: true })
+        let url = unquote(call.args)
+        return if url.is_empty() || url.starts_with("#") { .None } else { .Some(.Image { url }) }
     }
     let parts = split_top(call.args, COMMA)
     match call.name {
-        "linear-gradient" => linear(parts, current)
-        "radial-gradient" => radial(parts, units, current)
+        "linear-gradient" => linear(parts, units, current, false)
+        "repeating-linear-gradient" => linear(parts, units, current, true)
+        "radial-gradient" => radial(parts, units, current, false)
+        "repeating-radial-gradient" => radial(parts, units, current, true)
+        "conic-gradient" => conic(parts, units, current, false)
+        "repeating-conic-gradient" => conic(parts, units, current, true)
         _ => .None
     }
 }
@@ -200,13 +263,17 @@ fn move_by(parts: [str], units: Units) -> Option<web.style.Transform> {
         sizes.push(size)
     }
     if sizes.is_empty() || sizes.len() > 3 { return .None }
-    if sizes.len() == 3 && !is_zero(sizes[2]) { return .None }
+    if sizes.len() == 3 {
+        let .Px(z) = sizes[2] else { return .None }
+        return .Some(moved_in_space(sizes[0], sizes[1], z))
+    }
     .Some(.Translate { x: sizes[0], y: if sizes.len() > 1 { sizes[1] } else { .Px(0.0) } })
 }
 
 fn scale_by(parts: [str], units: Units) -> Option<web.style.Transform> {
     let .Some(v) = numbers(parts, units) else { return .None }
-    if v.is_empty() || v.len() > 3 || (v.len() == 3 && v[2] != 1.0) { return .None }
+    if v.is_empty() || v.len() > 3 { return .None }
+    if v.len() == 3 && v[2] != 1.0 { return .Some(.Scale3 { x: v[0], y: v[1], z: v[2] }) }
     .Some(.Scale { x: v[0], y: if v.len() > 1 { v[1] } else { v[0] } })
 }
 
@@ -237,7 +304,7 @@ fn one_transform(call: Call, units: Units) -> Option<web.style.Transform> {
             if v.len() != 6 { return .None }
             .Some(.Matrix(canvas.Affine { a: v[0], b: v[1], c: v[2], d: v[3], e: v[4], f: v[5] }))
         }
-        _ => .None
+        _ => space_transform(call, parts, units)
     }
 }
 
@@ -262,14 +329,13 @@ fn transforms(text: str, units: Units) -> Option<Vec<web.style.Transform>> {
     let .Some(list) = calls(text) else { return .None }
     let out: Vec<web.style.Transform> = []
     for call in list {
-        if call.name == "perspective" { return .None }
         let .Some(t) = one_transform(call, units) else { return .None }
         out.push(t)
     }
     .Some(out)
 }
 
-fn filters(text: str, units: Units) -> Option<Vec<web.style.Filter>> {
+fn filters(text: str, units: Units, current: web.style.Rgba) -> Option<Vec<web.style.Filter>> {
     let .Some(list) = calls(text) else { return .None }
     let out: Vec<web.style.Filter> = []
     for call in list {
@@ -278,13 +344,28 @@ fn filters(text: str, units: Units) -> Option<Vec<web.style.Filter>> {
             out.push(.Blur(std.f64.max(v, 0.0)))
             continue
         }
+        if call.name == "hue-rotate" {
+            let .Some(v) = degrees(if call.args.is_empty() { "0" } else { call.args.clone() }) else { return .None }
+            out.push(.HueRotate(v))
+            continue
+        }
+        if call.name == "drop-shadow" {
+            let .Some(found) = shadows(call.args, units, current) else { return .None }
+            if found.len() != 1 || found[0].inset || found[0].spread != 0.0 { return .None }
+            out.push(.Shadow(found[0]))
+            continue
+        }
         let .Some(v) = fraction(if call.args.is_empty() { "1" } else { call.args.clone() }) else { return .None }
         let amount = std.f64.max(v, 0.0)
+        let part = std.f64.min(amount, 1.0)
         out.push(match call.name {
             "brightness" => .Brightness(amount)
             "contrast" => .Contrast(amount)
             "saturate" => .Saturate(amount)
-            "grayscale" => .Grayscale(std.f64.min(amount, 1.0))
+            "grayscale" => .Grayscale(part)
+            "sepia" => .Sepia(part)
+            "invert" => .Invert(part)
+            "opacity" => .Opacity(part)
             _ => return .None
         })
     }

@@ -1,0 +1,130 @@
+namespace canvas
+
+@derive(Copy)
+pub struct Space { m: [f64; 16] }
+
+@derive(Copy)
+pub struct Plane { m: [f64; 9] }
+
+pub fn Space.flat() -> Space { Space { m: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0] } }
+
+pub fn Space.of(m: Affine) -> Space { Space { m: [m.a, m.b, 0.0, 0.0, m.c, m.d, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, m.e, m.f, 0.0, 1.0] } }
+
+pub fn Space.shift(x: f64, y: f64, z: f64) -> Space { Space { m: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, x, y, z, 1.0] } }
+
+pub fn Space.scale(x: f64, y: f64, z: f64) -> Space { Space { m: [x, 0.0, 0.0, 0.0, 0.0, y, 0.0, 0.0, 0.0, 0.0, z, 0.0, 0.0, 0.0, 0.0, 1.0] } }
+
+pub fn Space.perspective(d: f64) -> Space {
+    let out = Space.flat()
+    out.m[11] = -1.0 / std.f64.max(d, 1.0)
+    out
+}
+
+pub fn Space.turn(x: f64, y: f64, z: f64, degrees: f64) -> Space {
+    let size = std.f64.sqrt(x * x + y * y + z * z)
+    if !(size > 0.0) || !std.f64.is_finite(size) { return Space.flat() }
+    let ux = x / size
+    let uy = y / size
+    let uz = z / size
+    let (s, c) = std.f64.sin_cos(degrees * std.f64.PI / 180.0)
+    let k = 1.0 - c
+    Space { m: [
+        ux * ux * k + c, uy * ux * k + uz * s, uz * ux * k - uy * s, 0.0
+        ux * uy * k - uz * s, uy * uy * k + c, uz * uy * k + ux * s, 0.0
+        ux * uz * k + uy * s, uy * uz * k - ux * s, uz * uz * k + c, 0.0
+        0.0, 0.0, 0.0, 1.0
+    ] }
+}
+
+pub fn Space.then(a: Space, b: Space) -> Space {
+    let out = Space.flat()
+    for column in 0..4u64 {
+        for row in 0..4u64 {
+            let sum = 0.0
+            for k in 0..4u64 { sum += a.m[k * 4 + row] * b.m[column * 4 + k] }
+            out.m[column * 4 + row] = sum
+        }
+    }
+    out
+}
+
+pub fn Space.det(s: Space) -> f64 {
+    let m = s.m
+    let out = 0.0
+    for skip in 0..4u64 {
+        let minor: [f64; 9] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        let at: u64 = 0
+        for column in 0..4u64 {
+            if column == skip { continue }
+            for row in 1..4u64 {
+                minor[at] = m[column * 4 + row]
+                at += 1
+            }
+        }
+        let part = m[skip * 4] * Plane { m: minor }.det()
+        out += if skip % 2 == 0 { part } else { -part }
+    }
+    out
+}
+
+pub fn Space.is_sound(s: Space) -> bool {
+    for v in s.m { if !std.f64.is_finite(v) { return false } }
+    true
+}
+
+pub fn Space.flattened(s: Space) -> Space {
+    let out = s
+    for i in [2u64, 6, 8, 9, 11, 14] { out.m[i] = 0.0 }
+    out.m[10] = 1.0
+    out
+}
+
+pub fn Space.depth(s: Space, x: f64, y: f64) -> f64 {
+    let w = s.m[3] * x + s.m[7] * y + s.m[15]
+    let z = s.m[2] * x + s.m[6] * y + s.m[14]
+    if w > 0.000001 { z / w } else { 1.0e30 }
+}
+
+pub fn Space.plane(s: Space) -> Plane { Plane { m: [s.m[0], s.m[1], s.m[3], s.m[4], s.m[5], s.m[7], s.m[12], s.m[13], s.m[15]] } }
+
+pub fn Plane.of(m: Affine) -> Plane { Plane { m: [m.a, m.b, 0.0, m.c, m.d, 0.0, m.e, m.f, 1.0] } }
+
+pub fn Plane.after(p: Plane, m: Affine) -> Plane {
+    let out = p
+    for column in 0..3u64 {
+        let x = p.m[column * 3]
+        let y = p.m[column * 3 + 1]
+        let w = p.m[column * 3 + 2]
+        out.m[column * 3] = m.a * x + m.c * y + m.e * w
+        out.m[column * 3 + 1] = m.b * x + m.d * y + m.f * w
+    }
+    out
+}
+
+pub fn Plane.affine(p: Plane) -> Option<Affine> {
+    let w = p.m[8]
+    if std.f64.abs(p.m[2]) + std.f64.abs(p.m[5]) > 0.000000001 || !(w > 0.0) { return .None }
+    .Some(Affine { a: p.m[0] / w, b: p.m[1] / w, c: p.m[3] / w, d: p.m[4] / w, e: p.m[6] / w, f: p.m[7] / w })
+}
+
+pub fn Plane.weight(p: Plane, at: Pt) -> f64 { p.m[2] * at.x + p.m[5] * at.y + p.m[8] }
+
+pub fn Plane.apply(p: Plane, at: Pt) -> Pt {
+    let w = p.weight(at)
+    pt((p.m[0] * at.x + p.m[3] * at.y + p.m[6]) / w, (p.m[1] * at.x + p.m[4] * at.y + p.m[7]) / w)
+}
+
+pub fn Plane.det(p: Plane) -> f64 {
+    let m = p.m
+    m[0] * (m[4] * m[8] - m[7] * m[5]) - m[3] * (m[1] * m[8] - m[7] * m[2]) + m[6] * (m[1] * m[5] - m[4] * m[2])
+}
+
+pub fn Plane.inverse(p: Plane) -> Plane {
+    let m = p.m
+    let k = 1.0 / p.det()
+    Plane { m: [
+        (m[4] * m[8] - m[7] * m[5]) * k, (m[7] * m[2] - m[1] * m[8]) * k, (m[1] * m[5] - m[4] * m[2]) * k
+        (m[6] * m[5] - m[3] * m[8]) * k, (m[0] * m[8] - m[6] * m[2]) * k, (m[3] * m[2] - m[0] * m[5]) * k
+        (m[3] * m[7] - m[6] * m[4]) * k, (m[6] * m[1] - m[0] * m[7]) * k, (m[0] * m[4] - m[3] * m[1]) * k
+    ] }
+}

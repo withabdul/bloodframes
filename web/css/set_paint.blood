@@ -1,15 +1,5 @@
 namespace web.css
 
-fn background_fit(value: str) -> Option<web.style.ObjectFit> {
-    match value {
-        "cover" => .Some(.Cover)
-        "contain" => .Some(.Contain)
-        "100% 100%" => .Some(.Fill)
-        "auto" | "auto auto" => .Some(.None)
-        _ => .None
-    }
-}
-
 fn blending(value: str) -> Option<web.style.Blend> {
     .Some(match value {
         "normal" => .Normal
@@ -18,6 +8,17 @@ fn blending(value: str) -> Option<web.style.Blend> {
         "overlay" => .Overlay
         "soft-light" => .SoftLight
         "plus-lighter" => .PlusLighter
+        "darken" => .Darken
+        "lighten" => .Lighten
+        "color-dodge" => .ColorDodge
+        "color-burn" => .ColorBurn
+        "hard-light" => .HardLight
+        "difference" => .Difference
+        "exclusion" => .Exclusion
+        "hue" => .Hue
+        "saturation" => .Saturation
+        "color" => .Color
+        "luminosity" => .Luminosity
         _ => return .None
     })
 }
@@ -29,43 +30,15 @@ fn Draft.set_paint(mut d: Draft, name: str, value: str, units: Units) -> Option<
             let .Some(tint) = color(value, d.style.color) else { return .Some(false) }
             d.backdrop = tint
         }
-        "background-image" => {
-            let found: Vec<web.style.Fill> = []
-            for part in split_top(value, COMMA) {
-                if part == "none" { continue }
-                let .Some(fill) = image(part, units, d.style.color) else { return .Some(false) }
-                found.push(fill)
-            }
-            d.images = move found
+        "background-clip" if word == "text" => {
+            d.style.clip_background_to_text = true
+            d.ground.clips = []
         }
-        "background-size" => {
-            let fits: Vec<web.style.ObjectFit> = []
-            for part in split_top(word, COMMA) {
-                let .Some(fit) = background_fit(part) else { return .Some(false) }
-                fits.push(fit)
-            }
-            d.fits = move fits
+        "background-image" | "background-size" | "background-position" | "background-repeat" | "background-origin" | "background-clip" => {
+            if name == "background-clip" { d.style.clip_background_to_text = false }
+            return d.ground.set(name[11..name.len()], value, units, d.style.color)
         }
-        "background-position" => {
-            let places: Vec<web.style.Transform> = []
-            for part in split_top(word, COMMA) {
-                let .Some(spot) = place(part, units) else { return .Some(false) }
-                places.push(.Translate { x: spot.0, y: spot.1 })
-            }
-            d.places = move places
-        }
-        "background-repeat" => {
-            let repeats: Vec<bool> = []
-            for part in split_top(word, COMMA) {
-                if part != "repeat" && part != "no-repeat" { return .Some(false) }
-                repeats.push(part == "repeat")
-            }
-            d.repeats = move repeats
-        }
-        "background-clip" | "-webkit-background-clip" => {
-            if word != "text" && word != "border-box" { return .Some(false) }
-            d.style.clip_background_to_text = word == "text"
-        }
+        "background-position-x" | "background-position-y" => return .Some(d.ground.set_axis(name.ends_with("x"), value, units))
         "box-shadow" => {
             let .Some(found) = shadows(value, units, d.style.color) else { return .Some(false) }
             d.style.box_shadow = move found
@@ -87,7 +60,7 @@ fn Draft.set_paint(mut d: Draft, name: str, value: str, units: Units) -> Option<
                 let one = match name {
                     "translate" => move_by(parts, units)
                     "scale" => scale_by(parts, units)
-                    _ => turn_by(parts)
+                    _ => turn_by(parts, units)
                 }
                 let .Some(t) = one else { return .Some(false) }
                 found.push(t)
@@ -97,14 +70,16 @@ fn Draft.set_paint(mut d: Draft, name: str, value: str, units: Units) -> Option<
         "transform-origin" => {
             let parts = split_top(word, SPACE)
             if parts.len() == 3 {
-                if pixels(parts[2], units) is .Some(z) && z == 0.0 { parts.truncate(2) } else { return .Some(false) }
-            }
+                let .Some(z) = pixels(parts[2], units) else { return .Some(false) }
+                d.style.origin_z = z
+                parts.truncate(2)
+            } else { d.style.origin_z = 0.0 }
             let .Some(spot) = place(std.text.join(parts, " "), units) else { return .Some(false) }
             d.style.origin_x = spot.0
             d.style.origin_y = spot.1
         }
         "filter" => {
-            let .Some(found) = filters(value, units) else { return .Some(false) }
+            let .Some(found) = filters(value, units, d.style.color) else { return .Some(false) }
             d.style.filter = move found
         }
         "mix-blend-mode" => {
@@ -120,22 +95,45 @@ fn Draft.set_paint(mut d: Draft, name: str, value: str, units: Units) -> Option<
                 _ => return .Some(false)
             }
         }
-        "object-position" => return .Some(word == "center" || word == "50% 50%" || word == "center center")
-        _ => return .None
+        _ => return d.set_mask_part(name, value, units)
     }
     .Some(true)
 }
 
-fn turn_by(parts: [str]) -> Option<web.style.Transform> {
+fn turn_by(parts: [str], units: Units) -> Option<web.style.Transform> {
+    if parts.len() == 2 && (parts[0] is "x" | "y" | "z") {
+        let .Some(v) = degrees(parts[1]) else { return .None }
+        return .Some(turned(if parts[0] == "x" { 1.0 } else { 0.0 }, if parts[0] == "y" { 1.0 } else { 0.0 }, if parts[0] == "z" { 1.0 } else { 0.0 }, v))
+    }
+    if parts.len() == 4 {
+        let .Some(axis) = numbers(parts[0..3], units) else { return .None }
+        let .Some(v) = degrees(parts[3]) else { return .None }
+        return .Some(turned(axis[0], axis[1], axis[2], v))
+    }
     if parts.len() != 1 { return .None }
     let .Some(v) = degrees(parts[0]) else { return .None }
     .Some(.Rotate { degrees: v })
 }
 
-fn svg_paint(value: str, current: web.style.Rgba) -> Option<Option<web.style.Rgba>> {
-    if value == "none" { return .Some(.None) }
+struct SvgInk { color: Option<web.style.Rgba>, from: str }
+
+fn svg_paint(value: str, current: web.style.Rgba) -> Option<SvgInk> {
+    if value == "none" { return .Some(SvgInk { color: .None, from: "" }) }
+    if value.starts_with("url(") {
+        let close = closing_paren(value, 3)
+        if close >= value.len() { return .None }
+        let name = unquote(value[4..close].trim())
+        if !name.starts_with("#") || name.len() < 2 { return .None }
+        let rest = value[close + 1..value.len()].trim()
+        let backup: Option<web.style.Rgba> = .None
+        if !rest.is_empty() && rest != "none" {
+            backup = color(rest, current)
+            if backup.is_none() { return .None }
+        }
+        return .Some(SvgInk { color: backup, from: name[1..name.len()].clone() })
+    }
     let .Some(tint) = color(value, current) else { return .None }
-    .Some(.Some(tint))
+    .Some(SvgInk { color: .Some(tint), from: "" })
 }
 
 fn svg_size(value: str, units: Units) -> Option<f64> {
@@ -147,11 +145,13 @@ fn Draft.set_svg(mut d: Draft, name: str, value: str, units: Units) -> Option<bo
     match name {
         "fill" => {
             let .Some(tint) = svg_paint(value, d.style.color) else { return .Some(false) }
-            d.style.svg_fill = tint
+            d.style.svg_fill = tint.color
+            d.style.svg_fill_from = tint.from.clone()
         }
         "stroke" => {
             let .Some(tint) = svg_paint(value, d.style.color) else { return .Some(false) }
-            d.style.svg_stroke = tint
+            d.style.svg_stroke = tint.color
+            d.style.svg_stroke_from = tint.from.clone()
         }
         "stroke-width" => return .Some(put_size(mut d.style.svg_stroke_width, svg_size(value, units)))
         "stroke-dashoffset" => {
@@ -174,8 +174,74 @@ fn Draft.set_svg(mut d: Draft, name: str, value: str, units: Units) -> Option<bo
             d.style.svg_even_odd = value == "evenodd"
         }
         "stroke-linecap" => {
-            if value != "round" && value != "butt" { return .Some(false) }
-            d.style.svg_round_cap = value == "round"
+            d.style.svg_cap = match value {
+                "butt" => .Butt
+                "round" => .Round
+                "square" => .Square
+                _ => return .Some(false)
+            }
+        }
+        "stroke-linejoin" => {
+            d.style.svg_join = match value {
+                "miter" => .Miter
+                "round" => .Round
+                "bevel" => .Bevel
+                _ => return .Some(false)
+            }
+        }
+        "stroke-miterlimit" => {
+            let .Some(v) = number(value) else { return .Some(false) }
+            if v < 1.0 { return .Some(false) }
+            d.style.svg_miter = v
+        }
+        "fill-opacity" | "stroke-opacity" | "stop-opacity" => {
+            let .Some(v) = fraction(value) else { return .Some(false) }
+            let held = std.f64.clamp(v, 0.0, 1.0)
+            if name == "fill-opacity" { d.style.svg_fill_alpha = held } else if name == "stroke-opacity" { d.style.svg_stroke_alpha = held } else { d.style.stop_alpha = held }
+        }
+        "stop-color" => {
+            let .Some(tint) = color(value, d.style.color) else { return .Some(false) }
+            d.style.stop_color = tint
+        }
+        "clip-rule" => {
+            let .Some(rule) = fill_rule(value) else { return .Some(false) }
+            d.style.svg_cut_even_odd = rule
+        }
+        "paint-order" => {
+            let words = split_top(value, SPACE)
+            for word in words { if !(word is "normal" | "fill" | "stroke" | "markers") { return .Some(false) } }
+            d.style.svg_stroke_first = words[0] == "stroke" || (words[0] == "markers" && words.len() > 1 && words[1] == "stroke")
+        }
+        "vector-effect" => {
+            if value != "none" && value != "non-scaling-stroke" { return .Some(false) }
+            d.style.svg_steady = value != "none"
+        }
+        "transform-box" => {
+            if value != "view-box" && value != "fill-box" { return .Some(false) }
+            d.style.svg_own_box = value == "fill-box"
+        }
+        "text-anchor" => {
+            d.style.svg_anchor = match value {
+                "start" => 0.0
+                "middle" => 0.5
+                "end" => 1.0
+                _ => return .Some(false)
+            }
+        }
+        "dominant-baseline" | "alignment-baseline" => {
+            d.style.svg_line = match value {
+                "auto" | "alphabetic" | "baseline" => .Alphabetic
+                "middle" => .Middle
+                "central" => .Central
+                "hanging" => .Hanging
+                _ => return .Some(false)
+            }
+        }
+        "cx" | "cy" | "r" | "rx" | "ry" | "x" | "y" => {
+            let .Some(v) = length(value, units) else { return .Some(false) }
+            let kept = [pair.clone() for pair in d.style.svg_shape if pair.0 != name]
+            if !(v is .Auto) { kept.push((name.clone(), v)) }
+            d.style.svg_shape = move kept
         }
         _ => return .None
     }

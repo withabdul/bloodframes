@@ -15,9 +15,13 @@ enum Test {
     Class(str)
     Attr { name: str, how: Match, value: str }
     Root
-    Nth { step: i64, offset: i64, from_end: bool }
+    Nth { step: i64, offset: i64, from_end: bool, same_tag: bool = false }
     Not(Vec<Selector>)
     Any(Vec<Selector>)
+    Has { link: Link, inner: Selector }
+    HasOne(Vec<Test>)
+    Empty
+    Never
 }
 
 struct Compound { link: Link, tests: Vec<Test> }
@@ -117,7 +121,7 @@ fn read_compound(text: str, from: u64, mut compound: Compound, mut out: Selector
                 if end != text.len() { return .None }
                 return .Some(end)
             }
-            if start == i + 2 { return .None }
+            if start == i + 2 && !is_unseen(name) { return .None }
             let args = ""
             i = end
             if end < text.len() && text.byte(end) == 40 {
@@ -206,8 +210,40 @@ fn pseudo_class(name: str, args: str, mut compound: Compound, mut out: Selector)
         compound.tests.push(if name == "not" { .Not(inner) } else { .Any(inner) })
         return true
     }
+    if name == "has" {
+        let best: u64 = 0
+        let tests: Vec<Test> = []
+        for part in split_top(args, COMMA) {
+            let link: Link = if part.starts_with(">") { .Child } else if part.starts_with("+") { .Next } else if part.starts_with("~") { .Following } else { .Descendant }
+            let bare = if link == .Descendant { part.clone() } else { part[1..part.len()].trim() }
+            let .Some(inner) = selector(bare) else { return false }
+            if inner.compounds.len() != 1 || inner.pseudo != .Itself { return false }
+            best = std.num.max(best, inner.weight)
+            tests.push(.Has { link, inner })
+        }
+        if tests.is_empty() { return false }
+        out.weight += best
+        compound.tests.push(.HasOne(tests))
+        return true
+    }
     out.weight += CLASS_WEIGHT
     match name {
+        "hover" | "focus" | "focus-visible" | "focus-within" | "active" | "visited" | "target" | "fullscreen" | "autofill" => compound.tests.push(.Never)
+        "link" | "any-link" => {
+            compound.tests.push(.Tag("a"))
+            compound.tests.push(.Attr { name: "href", how: .Exists, value: "" })
+        }
+        "disabled" | "checked" | "required" => compound.tests.push(.Attr { name: name.clone(), how: .Exists, value: "" })
+        "empty" => compound.tests.push(.Empty)
+        "first-of-type" | "last-of-type" => compound.tests.push(.Nth { step: 0, offset: 1, from_end: name == "last-of-type", same_tag: true })
+        "only-of-type" => {
+            compound.tests.push(.Nth { step: 0, offset: 1, from_end: false, same_tag: true })
+            compound.tests.push(.Nth { step: 0, offset: 1, from_end: true, same_tag: true })
+        }
+        "nth-of-type" | "nth-last-of-type" => {
+            let .Some(pattern) = nth_pattern(args) else { return false }
+            compound.tests.push(.Nth { step: pattern.0, offset: pattern.1, from_end: name == "nth-last-of-type", same_tag: true })
+        }
         "root" => compound.tests.push(.Root)
         "first-child" => compound.tests.push(.Nth { step: 0, offset: 1, from_end: false })
         "last-child" => compound.tests.push(.Nth { step: 0, offset: 1, from_end: true })
@@ -219,9 +255,35 @@ fn pseudo_class(name: str, args: str, mut compound: Compound, mut out: Selector)
             let .Some(pattern) = nth_pattern(args) else { return false }
             compound.tests.push(.Nth { step: pattern.0, offset: pattern.1, from_end: name == "nth-last-child" })
         }
-        _ => return false
+        _ => {
+            if !is_unseen(name) { return false }
+            compound.tests.push(.Never)
+        }
     }
     true
+}
+
+fn is_unseen(name: str) -> bool { name == "selection" || name == "placeholder" || name == "backdrop" || name == "file-selector-button" || name.starts_with("-webkit-scrollbar") || name == "-moz-selection" }
+
+fn has_near(d: web.dom.Document, node: u64, link: Link, inner: Selector) -> bool {
+    match link {
+        .Child => {
+            for child in d.nodes[node].children { if d.is_element(child) && inner.matches(d, child) { return true } }
+            false
+        }
+        .Descendant => {
+            for child in d.nodes[node].children { if d.is_element(child) && (inner.matches(d, child) || has_near(d, child, link, inner)) { return true } }
+            false
+        }
+        .Next | .Following => {
+            let (all, at) = sibling_place(d, node)
+            for i in at + 1..all.len() {
+                if inner.matches(d, all[i]) { return true }
+                if link == .Next { return false }
+            }
+            false
+        }
+    }
 }
 
 fn siblings(d: web.dom.Document, node: u64) -> Vec<u64> {
@@ -253,8 +315,25 @@ fn passes(d: web.dom.Document, node: u64, check: Test) -> bool {
             }
         }
         .Root => node == d.root
-        .Nth { step, offset, from_end } => {
+        .Has { link, inner } => has_near(d, node, link, inner)
+        .HasOne(tests) => {
+            for one in tests { if passes(d, node, one) { return true } }
+            false
+        }
+        .Never => false
+        .Empty => {
+            for child in d.nodes[node].children {
+                if d.tag(child).starts_with("::") { continue }
+                if d.is_element(child) || !d.text(child).is_empty() { return false }
+            }
+            true
+        }
+        .Nth { step, offset, from_end, same_tag } => {
             let (all, at) = sibling_place(d, node)
+            if same_tag {
+                all = [each for each in all if d.tag(each) == d.tag(node)]
+                at = all.index_of(node) ?? 0
+            }
             let place = (if from_end { all.len() - at } else { at + 1 }).to_i64()
             let distance = place - offset
             if step == 0 { return distance == 0 }
@@ -274,6 +353,7 @@ pub fn Selector.reads(s: Selector, name: str) -> bool {
     for compound in s.compounds { for check in compound.tests {
         match check {
             .Attr { name: own, .. } => { if own == name { return true } }
+            .HasOne(tests) => { for one in tests { if one is .Has { inner, .. } && inner.reads(name) { return true } } }
             .Not(inner) | .Any(inner) => { for each in inner { if each.reads(name) { return true } } }
             _ => {}
         }

@@ -1,0 +1,290 @@
+namespace web.css
+
+pub fn plain_name(name: str) -> str {
+    if !name.starts_with("-webkit-") { return name.clone() }
+    let rest = name[8..name.len()].clone()
+    let same = rest.starts_with("mask") || rest.starts_with("animation") || rest.starts_with("transform") || rest.starts_with("transition") || rest.starts_with("perspective")
+        || (rest is "clip-path" | "backdrop-filter" | "filter" | "box-sizing" | "box-shadow" | "backface-visibility" | "background-clip" | "background-size" | "background-origin")
+        || (rest is "border-radius" | "line-clamp" | "appearance" | "user-select" | "opacity" | "flex" | "order" | "flex-direction" | "align-items" | "justify-content")
+    if same { rest } else { name.clone() }
+}
+
+fn ratio_of(value: str, units: Units) -> Option<(Option<f64>, bool)> {
+    let words = [word.clone() for word in split_top(value.replace("/", " / "), SPACE)]
+    let numbers_only = [word.clone() for word in words if word != "auto"]
+    let has_auto = numbers_only.len() != words.len()
+    if words.len() > numbers_only.len() + 1 { return .None }
+    if numbers_only.is_empty() { return if has_auto { .Some((.None, false)) } else { .None } }
+    if numbers_only.len() != 1 && (numbers_only.len() != 3 || numbers_only[1] != "/") { return .None }
+    let .Some(across) = plain_number(numbers_only[0], units) else { return .None }
+    let .Some(down) = (if numbers_only.len() == 3 { plain_number(numbers_only[2], units) } else { Option.Some(1.0f64) }) else { return .None }
+    if across < 0.0 || down < 0.0 { return .None }
+    if across == 0.0 || down == 0.0 { return .Some((.None, false)) }
+    .Some((.Some(across / down), has_auto))
+}
+
+fn overflow_word(word: str) -> Option<bool> {
+    match word {
+        "visible" => .Some(false)
+        "hidden" | "auto" | "scroll" => .Some(true)
+        _ => .None
+    }
+}
+
+fn Draft.set_overflow(mut d: Draft, name: str, value: str) -> bool {
+    if name == "overflow" {
+        let words = split_top(value, SPACE)
+        if words.len() == 1 && value == "clip" {
+            d.hides = [true, true]
+            return true
+        }
+        if words.is_empty() || words.len() > 2 { return false }
+        let .Some(across) = overflow_word(words[0]) else { return false }
+        let .Some(down) = overflow_word(words[words.len() - 1]) else { return false }
+        d.hides = [across, down]
+        return true
+    }
+    let .Some(found) = overflow_word(value) else { return false }
+    if name == "overflow-x" { d.hides[0] = found } else { d.hides[1] = found }
+    true
+}
+
+fn Draft.set_outline(mut d: Draft, name: str, value: str, units: Units) -> bool {
+    match name {
+        "outline-width" => {
+            let .Some(v) = border_width(value, units) else { return false }
+            if v < 0.0 { return false }
+            d.style.outline_width = v
+        }
+        "outline-style" => {
+            let .Some(line) = border_line(value) else { return false }
+            d.style.outline_line = line
+        }
+        "outline-color" => {
+            if lower(value) == "currentcolor" {
+                d.outline_colored = false
+                return true
+            }
+            let .Some(tint) = color(value, d.style.color) else { return false }
+            d.style.outline_color = tint
+            d.outline_colored = true
+        }
+        _ => {
+            let .Some(v) = pixels(value, units) else { return false }
+            d.style.outline_offset = v
+        }
+    }
+    true
+}
+
+fn contains(value: str) -> Option<web.style.Containment> {
+    match value {
+        "normal" => .Some(.None)
+        "inline-size" => .Some(.Inline)
+        "size" => .Some(.Size)
+        _ => .None
+    }
+}
+
+fn lift(value: str, units: Units) -> Option<web.style.Lift> {
+    .Some(match value {
+        "baseline" => .Baseline
+        "middle" => .Middle
+        "top" => .Top
+        "bottom" => .Bottom
+        "text-top" => .TextTop
+        "text-bottom" => .TextBottom
+        "sub" => .Sub
+        "super" => .Super
+        _ => {
+            let .Some(v) = length(value, units) else { return .None }
+            if v is .Auto { return .None }
+            .By(v)
+        }
+    })
+}
+
+fn Draft.set_more(mut d: Draft, name: str, value: str, units: Units) -> Option<bool> {
+    let word = lower(value)
+    match name {
+        "aspect-ratio" => {
+            let .Some(found) = ratio_of(word, units) else { return .Some(false) }
+            d.style.ratio = found.0
+            d.style.ratio_or_auto = found.1
+        }
+        "overflow" | "overflow-x" | "overflow-y" => return .Some(d.set_overflow(name, word))
+        "outline-width" | "outline-style" | "outline-color" | "outline-offset" => return .Some(d.set_outline(name, if name == "outline-color" { value } else { word }, units))
+        "container-type" => {
+            let .Some(found) = contains(word) else { return .Some(false) }
+            d.style.containment = found
+        }
+        "container-name" => {}
+        "container" => {
+            let halves = split_top(word, SLASH)
+            let .Some(found) = contains(if halves.len() == 2 { halves[1] } else { "normal" }) else { return .Some(false) }
+            d.style.containment = found
+        }
+        "clip-path" => {
+            if word == "none" || word == "border-box" {
+                d.style.cut = .None
+                return .Some(true)
+            }
+            let .Some(found) = cut_of(value, units) else { return .Some(false) }
+            d.style.cut = .Some(found)
+        }
+        "backdrop-filter" => {
+            let .Some(found) = filters(value, units, d.style.color) else { return .Some(false) }
+            d.style.backdrop = move found
+        }
+        "perspective" => {
+            if word == "none" {
+                d.style.perspective = 0.0
+                return .Some(true)
+            }
+            let .Some(v) = pixels(word, units) else { return .Some(false) }
+            if v < 0.0 { return .Some(false) }
+            d.style.perspective = std.f64.max(v, 1.0)
+        }
+        "perspective-origin" => {
+            let .Some(spot) = place(word, units) else { return .Some(false) }
+            d.style.eye_x = spot.0
+            d.style.eye_y = spot.1
+        }
+        "transform-style" => {
+            if word != "flat" && word != "preserve-3d" { return .Some(false) }
+            d.style.keeps_depth = word == "preserve-3d"
+        }
+        "backface-visibility" => {
+            if word != "visible" && word != "hidden" { return .Some(false) }
+            d.style.hides_back = word == "hidden"
+        }
+        "object-position" => {
+            let .Some(spot) = place(word, units) else { return .Some(false) }
+            d.style.object_x = spot.0
+            d.style.object_y = spot.1
+        }
+        "text-overflow" => {
+            if word != "clip" && word != "ellipsis" { return .Some(false) }
+            d.style.ellipsis = word == "ellipsis"
+        }
+        "line-clamp" => {
+            if word == "none" {
+                d.style.most_lines = 0
+                return .Some(true)
+            }
+            let .Some(v) = whole(word) else { return .Some(false) }
+            if v < 1 { return .Some(false) }
+            d.style.most_lines = v.to_u64()
+        }
+        "-webkit-box-orient" => return .Some(word == "vertical" || word == "block-axis")
+        "vertical-align" => {
+            let .Some(found) = lift(word, units) else { return .Some(false) }
+            d.style.lift = found
+        }
+        "overflow-wrap" | "word-wrap" => {
+            d.style.wrapping = match word {
+                "normal" => .Normal
+                "break-word" => .Break
+                "anywhere" => .Anywhere
+                _ => return .Some(false)
+            }
+        }
+        "word-break" => {
+            if word != "normal" && word != "break-word" { return .Some(false) }
+            if word == "break-word" { d.style.wrapping = .Anywhere }
+        }
+        "font-variant-numeric" => {
+            if word != "normal" && word != "tabular-nums" { return .Some(false) }
+            d.style.even_digits = word == "tabular-nums"
+        }
+        "font-feature-settings" => {
+            let even = false
+            if word != "normal" {
+                for part in split_top(value, COMMA) {
+                    let words = split_top(part, SPACE)
+                    if words.is_empty() || words.len() > 2 { return .Some(false) }
+                    let on = words.len() == 1 || words[1] == "1" || words[1] == "on"
+                    let tag = unquote(words[0])
+                    if tag == "tnum" { even = on } else if !on || !(tag is "kern" | "liga" | "calt" | "clig") { return .Some(false) }
+                }
+            }
+            d.style.even_digits = even
+        }
+        "tab-size" => return .Some(put_size(mut d.style.tab, plain_number(word, units)))
+        "text-wrap" | "text-wrap-style" | "text-wrap-mode" => {
+            match word {
+                "wrap" | "auto" => { d.style.balanced = false }
+                "balance" => { d.style.balanced = true }
+                "nowrap" => { d.style.white_space = if d.style.white_space is .Pre | .PreWrap { .Pre } else { .NoWrap } }
+                _ => return .Some(false)
+            }
+        }
+        "-webkit-text-stroke-width" => {
+            let .Some(v) = border_width(word, units) else { return .Some(false) }
+            if v < 0.0 { return .Some(false) }
+            d.style.ink_width = v
+        }
+        "-webkit-text-stroke-color" => {
+            if word == "currentcolor" {
+                d.style.ink_color = .None
+                return .Some(true)
+            }
+            let .Some(tint) = color(value, d.style.color) else { return .Some(false) }
+            d.style.ink_color = .Some(tint)
+        }
+        "text-decoration-line" => {
+            let words = split_top(word, SPACE)
+            for each in words { if !(each is "none" | "underline" | "line-through" | "overline") || (each == "none" && words.len() > 1) { return .Some(false) } }
+            d.style.underline = words.contains("underline")
+            d.style.strike = words.contains("line-through")
+            d.style.overline = words.contains("overline")
+        }
+        "text-decoration-color" => {
+            if word == "currentcolor" {
+                d.style.line_color = .None
+                return .Some(true)
+            }
+            let .Some(tint) = color(value, d.style.color) else { return .Some(false) }
+            d.style.line_color = .Some(tint)
+        }
+        "text-decoration-style" => return .Some(word == "solid")
+        "text-decoration-thickness" | "text-underline-offset" => {
+            let size: Option<f64> = .None
+            if word != "auto" && word != "from-font" {
+                let .Some(v) = length(word, units) else { return .Some(false) }
+                size = match v {
+                    .Px(n) => .Some(n)
+                    .Percent(n) => .Some(n * units.em / 100.0)
+                    .Calc { px, percent } => .Some(px + percent * units.em / 100.0)
+                    .Auto => .None
+                }
+            }
+            if name == "text-underline-offset" { d.style.line_offset = size } else { d.style.line_size = size }
+        }
+        _ => return d.set_grid(name, value, units)
+    }
+    .Some(true)
+}
+
+fn is_normal_only(name: str, word: str) -> Option<bool> {
+    .Some(match name {
+        "zoom" => word == "1" || word == "normal" || word == "100%"
+        "float" | "clear" | "mask-border" | "offset-path" | "filter-origin" => word == "none"
+        "word-spacing" => word == "normal" || word == "0" || word == "0px"
+        "direction" => word == "ltr"
+        "writing-mode" => word == "horizontal-tb"
+        "text-orientation" => word == "mixed"
+        "unicode-bidi" => word == "normal" || word == "isolate"
+        "hyphens" => word == "none" || word == "manual"
+        "font-kerning" | "font-optical-sizing" | "image-rendering" => word == "auto" || word == "normal"
+        "font-synthesis" => word == "weight style" || word == "weight style small-caps"
+        "font-stretch" | "font-width" => word == "normal" || word == "100%"
+        "font-variant" | "font-variant-caps" | "font-variant-ligatures" | "line-break" => word == "normal"
+        "text-indent" => word == "0" || word == "0px"
+        "text-align-last" | "background-attachment" => word == "auto" || word == "scroll"
+        "columns" | "column-count" | "column-width" => word == "auto" || word == "auto auto"
+        "border-image" | "border-image-source" => word == "none"
+        "text-rendering" | "-webkit-text-size-adjust" | "text-size-adjust" => true
+        _ => return .None
+    })
+}

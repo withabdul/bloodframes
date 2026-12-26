@@ -1,7 +1,7 @@
 namespace web.css
 
 @derive(Copy)
-pub struct Units { em: f64 = 16.0, rem: f64 = 16.0, vw: f64 = 19.2, vh: f64 = 10.8 }
+pub struct Units { em: f64 = 16.0, rem: f64 = 16.0, vw: f64 = 19.2, vh: f64 = 10.8, cqw: f64 = 19.2, cqh: f64 = 10.8 }
 
 @derive(Copy)
 struct Term { px: f64 = 0.0, percent: f64 = 0.0, number: bool = false }
@@ -59,7 +59,10 @@ pub fn number_with(text: str, unit: str) -> Option<f64> {
 
 fn fraction(text: str) -> Option<f64> {
     if number_with(text, "%") is .Some(v) { return .Some(v / 100.0) }
-    number(text)
+    if !text.ends_with(")") { return number(text) }
+    let .Some(term) = single(text, Units {}) else { return .None }
+    if term.number { return .Some(term.px) }
+    if term.px == 0.0 { .Some(term.percent / 100.0) } else { .None }
 }
 
 fn degrees(text: str) -> Option<f64> {
@@ -81,8 +84,12 @@ fn unit_px(unit: str, units: Units) -> Option<f64> {
         "px" => 1.0
         "em" => units.em
         "rem" => units.rem
-        "vw" => units.vw
-        "vh" => units.vh
+        "vw" | "dvw" | "svw" | "lvw" | "vi" => units.vw
+        "vh" | "dvh" | "svh" | "lvh" | "vb" => units.vh
+        "cqw" | "cqi" => units.cqw
+        "cqh" | "cqb" => units.cqh
+        "cqmin" => std.f64.min(units.cqw, units.cqh)
+        "cqmax" => std.f64.max(units.cqw, units.cqh)
         "vmin" => std.f64.min(units.vw, units.vh)
         "vmax" => std.f64.max(units.vw, units.vh)
         "pt" => 96.0 / 72.0
@@ -90,6 +97,7 @@ fn unit_px(unit: str, units: Units) -> Option<f64> {
         "in" => 96.0
         "cm" => 96.0 / 2.54
         "mm" => 96.0 / 25.4
+        "q" => 96.0 / 101.6
         _ => return .None
     })
 }

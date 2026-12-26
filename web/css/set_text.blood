@@ -97,10 +97,6 @@ fn Draft.set_text(mut d: Draft, name: str, value: str, units: Units) -> Option<b
                 _ => return .Some(false)
             }
         }
-        "text-decoration" | "text-decoration-line" => {
-            if word != "none" && word != "underline" { return .Some(false) }
-            d.style.underline = word == "underline"
-        }
         "text-shadow" => {
             let .Some(found) = shadows(value, units, d.style.color) else { return .Some(false) }
             for shadow in found { if shadow.inset || shadow.spread != 0.0 { return .Some(false) } }
