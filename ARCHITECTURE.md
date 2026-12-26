@@ -15,7 +15,7 @@ A namespace has the same name as its folder. Large folders under `web/` have the
 | `script/` | JavaScript. Blood side in `*.blood`, browser objects in `js/`, QuickJS connection in `shim/host.c` |
 | `gl/` | WebGL 1 and WebGL 2 for scripts. Browser objects in `js/`, ANGLE connection in `shim/webgl.c` |
 | `canvas2d/` | The 2D canvas for scripts. Browser objects in `js/`, call recorder in `shim/recorder.c`, drawing in `*.blood` |
-| `text/` | Fonts, line breaks, shaping and glyph outlines |
+| `text/` | Fonts, fallback, text direction, line breaks, shaping, glyph outlines and color glyphs |
 | `canvas/` | Pixels: paths, coverage, blur, images and NV12 |
 | `media/` | Asset rules and cache, images, video frames, sound mix, ffmpeg calls |
 | `pipeline/` | Codec choice, the ffmpeg encoder, and the frame loops for films written in Blood |

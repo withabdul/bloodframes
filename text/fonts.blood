@@ -11,6 +11,7 @@ const BOLD: i32 = 1
 const SLANT: i32 = 2
 const PLAIN: i32 = 4
 const EVEN: i32 = 8
+const BACKWARD: i32 = 16
 
 @derive(Eq, Show)
 pub enum FontError { Unreadable, BadWoff }
@@ -23,6 +24,10 @@ pub struct Face {
     weight_max: u64
     italic: bool
     color: bool
+    unread: bool
+    supplied: bool
+    priv packed: bool
+    priv covers: Vec<(u32, u32)>
     priv handle: u64
     priv units: f64
     priv optical_min: f64
@@ -39,7 +44,7 @@ pub struct Look { face: u32, weight: i32, optical: i32, flags: i32 }
 @derive(Copy)
 pub struct Metrics { ascent: f64, descent: f64, line_gap: f64, x_height: f64, cap_height: f64, underline_offset: f64, underline_size: f64 }
 
-pub struct Choice { looks: Vec<Look>, missing: Vec<str> }
+pub struct Choice { looks: Vec<Look>, missing: Vec<str>, replaced: Vec<(str, str)> }
 
 fn new_face(source: FaceSource, handle: u64) -> Face needs { Shaper } {
     let range = [0.0f32, 0.0, 0.0]
@@ -50,6 +55,10 @@ fn new_face(source: FaceSource, handle: u64) -> Face needs { Shaper } {
         weight_max: source.weight_max
         italic: source.italic
         color: Shaper.color(handle) == 1
+        unread: Shaper.color(handle) == 2
+        supplied: false
+        packed: false
+        covers: []
         handle
         units: Shaper.units(handle).to_f64()
         optical_min: if found { range[0].to_f64() } else { 0.0 }
@@ -74,13 +83,23 @@ pub fn FontSet.bundled() -> FontSet needs { Shaper } {
         }
         set.faces.push(new_face(source, handle))
     }
+    let handle: u64 = 0
+    for font in packed_fonts() {
+        set.faces.push(Face {
+            family: font.family.clone(), weight_min: font.weight_min, weight_max: font.weight_max, italic: false, color: font.color, unread: false, supplied: false
+            packed: true, covers: font.covers.clone(), handle, units: font.units, optical_min: 0.0, optical_max: 0.0
+        })
+        handle += 1
+    }
     set
 }
 
 pub fn FontSet.add(mut set: FontSet, source: FaceSource, bytes: [u8]) needs { Shaper } fails { FontError } {
     let handle = if is_woff(bytes) { Shaper.open(unpack_woff(bytes)?, 0) } else { Shaper.open(bytes, 0) }
     if handle == 0 { fail FontError.Unreadable }
-    set.faces.push(new_face(source, handle))
+    let face = new_face(source, handle)
+    face.supplied = true
+    set.faces.push(move face)
 }
 
 pub fn FontSet.close(move set: FontSet) needs { Shaper } {
@@ -88,15 +107,6 @@ pub fn FontSet.close(move set: FontSet) needs { Shaper } {
 }
 
 pub fn FontSet.face(set: FontSet, look: Look) -> view Face { set.faces[look.face.to_u64()] }
-
-fn generic_family(name: str) -> Option<str> {
-    match web.css.lower(name) {
-        "sans-serif" | "system-ui" | "ui-sans-serif" | "-apple-system" | "blinkmacsystemfont" => .Some(SANS.clone())
-        "serif" | "ui-serif" => .Some(SERIF.clone())
-        "monospace" | "ui-monospace" => .Some(MONO.clone())
-        _ => .None
-    }
-}
 
 fn weight_distance(wanted: u64, low: u64, high: u64) -> u64 {
     if wanted >= low && wanted <= high { return 0 }
@@ -115,8 +125,8 @@ fn face_distance(face: Face, style: TextStyle) -> u64 {
 
 fn look_at(face: Face, index: u64, style: TextStyle) -> Look {
     let flags: i32 = 0
-    if style.weight >= 600 && face.weight_max < 600 { flags |= BOLD }
-    if style.italic && !face.italic { flags |= SLANT }
+    if style.weight >= 600 && face.weight_max < 600 && !face.color { flags |= BOLD }
+    if style.italic && !face.italic && !face.color { flags |= SLANT }
     if style.letter_spacing != 0.0 || style.split_letters { flags |= PLAIN }
     if style.even_digits { flags |= EVEN }
     Look {
@@ -130,11 +140,11 @@ fn look_at(face: Face, index: u64, style: TextStyle) -> Look {
 fn FontSet.collect(set: FontSet, family: str, style: TextStyle, mut looks: Vec<Look>) -> bool {
     let name = web.css.lower(family)
     let best = std.u64.MAX
-    for face in set.faces { if web.css.lower(face.family) == name { best = std.num.min(best, face_distance(face, style)) } }
+    for face in set.faces { if face.is_named(name) { best = std.num.min(best, face_distance(face, style)) } }
     if best == std.u64.MAX { return false }
     let index: u64 = 0
     for face in set.faces {
-        if web.css.lower(face.family) == name && face_distance(face, style) == best {
+        if face.is_named(name) && face_distance(face, style) == best {
             let look = look_at(face, index, style)
             if !looks.contains(look) { looks.push(look) }
         }
@@ -143,21 +153,58 @@ fn FontSet.collect(set: FontSet, family: str, style: TextStyle, mut looks: Vec<L
     true
 }
 
+fn Face.is_named(face: Face, name: str) -> bool { (face.supplied || !face.color) && web.css.lower(face.family) == name }
+
+fn FontSet.knows(set: FontSet, family: str) -> bool {
+    let name = web.css.lower(family)
+    for face in set.faces { if face.is_named(name) { return true } }
+    false
+}
+
+fn FontSet.knows_any(set: FontSet, families: [str]) -> bool {
+    for family in families { if set.knows(family) { return true } }
+    false
+}
+
 pub fn FontSet.resolve(set: FontSet, style: TextStyle) -> Choice {
-    let looks: Vec<Look> = []
-    let missing: Vec<str> = []
-    for family in style.families {
-        if set.collect(family, style, mut looks) { continue }
-        if generic_family(family) is .Some(actual) {
-            let _ = set.collect(actual, style, mut looks)
-        } else { missing.push(family.clone()) }
+    let choice = Choice { looks: [], missing: [], replaced: [] }
+    let settled = false
+    for i in 0..style.families.len() {
+        let family = style.families[i]
+        if set.knows(family) {
+            let _ = set.collect(family, style, mut choice.looks)
+            continue
+        }
+        match alias_of(family) {
+            .Some(.Generic(actual)) => {
+                settled = true
+                let _ = set.collect(actual, style, mut choice.looks)
+            }
+            .Some(.Common(actual)) => {
+                if settled || set.knows_any(style.families.view_of()[i + 1..]) { continue }
+                let _ = set.collect(actual, style, mut choice.looks)
+                choice.replaced.push((family.clone(), actual))
+            }
+            .Some(.Emoji) => {}
+            .None => if !settled { choice.missing.push(family.clone()) }
+        }
     }
-    for family in [SANS, SERIF, MONO] { let _ = set.collect(family, style, mut looks) }
-    Choice { looks, missing }
+    for family in [SANS, SERIF, MONO] { let _ = set.collect(family, style, mut choice.looks) }
+    set.add_packed(style, mut choice.looks)
+    choice
+}
+
+fn FontSet.add_packed(set: FontSet, style: TextStyle, mut looks: Vec<Look>) {
+    for i in 0..set.faces.len() {
+        if !set.faces[i].packed { continue }
+        let look = look_at(set.faces[i], i, style)
+        if !looks.contains(look) { looks.push(look) }
+    }
 }
 
 pub fn FontSet.metrics_of(set: FontSet, look: Look, size: f64) -> Metrics needs { Shaper } {
     let face = set.face(look)
+    if face.packed { wake(face.handle) }
     let raw = [0i32, 0, 0, 0, 0, 0, 0]
     Shaper.metrics(face.handle, look.weight, look.optical, look.flags, mut raw)
     let k = size / (face.units * UNIT)

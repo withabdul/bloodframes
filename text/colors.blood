@@ -1,0 +1,369 @@
+namespace text
+
+const ROW_HEAD: u64 = 2
+const COLOR_STOP: u64 = 6
+const MOST_WEIGHT: u64 = 65536
+const WIDE: web.picture.Rect = web.picture.Rect { x: -8.0, y: -8.0, w: 16.0, h: 16.0 }
+
+struct Hole { path: Vec<web.picture.Step>, is_box: bool, opened: bool }
+
+struct Sheet { marks: Vec<web.picture.Mark>, weight: u64, blends: bool }
+
+struct Easel { ink: web.style.Rgba, matrices: Vec<canvas.Affine>, holes: Vec<Hole>, sheets: Vec<Sheet>, uses_ink: bool, too_large: bool }
+
+struct Drawing { marks: Vec<web.picture.Mark>, shade: Vec<web.picture.Step>, uses_ink: bool }
+
+fn box_steps(r: web.picture.Rect) -> Vec<web.picture.Step> {
+    [.Move { x: r.x, y: r.y }, .Line { x: r.x + r.w, y: r.y }, .Line { x: r.x + r.w, y: r.y + r.h }, .Line { x: r.x, y: r.y + r.h }, .Close]
+}
+
+fn read_step(r: [f32], m: canvas.Affine) -> web.picture.Step {
+    let a = m.apply(canvas.pt(r[1].to_f64(), r[2].to_f64()))
+    let b = m.apply(canvas.pt(r[3].to_f64(), r[4].to_f64()))
+    let c = m.apply(canvas.pt(r[5].to_f64(), r[6].to_f64()))
+    match r[0].to_u64() {
+        0 => .Move { x: a.x, y: a.y }
+        1 => .Line { x: a.x, y: a.y }
+        2 => .Quad { cx: a.x, cy: a.y, x: b.x, y: b.y }
+        3 => .Cubic { ax: a.x, ay: a.y, bx: b.x, by: b.y, x: c.x, y: c.y }
+        _ => .Close
+    }
+}
+
+fn target_of(step: web.picture.Step) -> Option<canvas.Pt> {
+    match step {
+        .Move { x, y } | .Line { x, y } => .Some(canvas.pt(x, y))
+        .Quad { x, y, .. } => .Some(canvas.pt(x, y))
+        .Cubic { x, y, .. } => .Some(canvas.pt(x, y))
+        .Close => .None
+    }
+}
+
+fn push_reversed(ring: [web.picture.Step], mut out: Vec<web.picture.Step>) {
+    if ring.len() < 2 { return }
+    let ends = [target_of(step) ?? canvas.pt(0.0, 0.0) for step in ring]
+    let last = ring.len() - 1
+    out.push(.Move { x: ends[last].x, y: ends[last].y })
+    for back in 0..last {
+        let i = last - back
+        let to = ends[i - 1]
+        out.push(match ring[i] {
+            .Quad { cx, cy, .. } => .Quad { cx, cy, x: to.x, y: to.y }
+            .Cubic { ax, ay, bx, by, .. } => .Cubic { ax: bx, ay: by, bx: ax, by: ay, x: to.x, y: to.y }
+            _ => .Line { x: to.x, y: to.y }
+        })
+    }
+    out.push(.Close)
+}
+
+fn reversed(path: [web.picture.Step]) -> Vec<web.picture.Step> {
+    let out: Vec<web.picture.Step> = []
+    let from: u64 = 0
+    for i in 0..path.len() {
+        if path[i] is .Move { .. } {
+            push_reversed(path[from..i], mut out)
+            from = i
+        } else if path[i] is .Close {
+            push_reversed(path[from..i], mut out)
+            from = i + 1
+        }
+    }
+    push_reversed(path[from..], mut out)
+    out
+}
+
+fn is_mirrored(m: canvas.Affine) -> bool { m.a * m.d - m.b * m.c < 0.0 }
+
+fn Easel.matrix(e: Easel) -> canvas.Affine { e.matrices[e.matrices.len() - 1] }
+
+fn Easel.color(mut e: Easel, r: [f32]) -> web.style.Rgba {
+    let alpha = r[4].to_f64()
+    if r[0] != 0.0 {
+        e.uses_ink = true
+        return web.style.Rgba { a: alpha, ..e.ink }
+    }
+    web.style.Rgba { r: r[1].to_f64(), g: r[2].to_f64(), b: r[3].to_f64(), a: alpha }
+}
+
+fn Easel.stops(mut e: Easel, r: [f32]) -> Vec<web.style.Stop> {
+    let out: Vec<web.style.Stop> = []
+    for i in 0..r.len() / COLOR_STOP {
+        let own = r[i * COLOR_STOP..(i + 1) * COLOR_STOP]
+        out.push(web.style.Stop { at: own[0].to_f64(), color: e.color(own[1..]) })
+    }
+    out.sort_by_key { stop => stop.at }
+    out
+}
+
+fn spread_of(v: f32) -> web.picture.Spread { if v == 1.0 { .Repeat } else if v == 2.0 { .Reflect } else { .Pad } }
+
+fn moved_stops(stops: [web.style.Stop], start: f64, size: f64) -> Vec<web.style.Stop> { [web.style.Stop { at: start + stop.at * size, color: stop.color } for stop in stops] }
+
+fn turned_stops(stops: [web.style.Stop]) -> Vec<web.style.Stop> {
+    let out = [web.style.Stop { at: 1.0 - stop.at, color: stop.color } for stop in stops]
+    out.reverse()
+    out
+}
+
+fn Easel.linear(mut e: Easel, r: [f32]) -> web.picture.Paint {
+    let v = [r[i].to_f64() for i in 0..6u64]
+    let stops = e.stops(r[7..])
+    let ax = v[2] - v[0]
+    let ay = v[3] - v[1]
+    let across = canvas.pt(v[5] - v[1], v[0] - v[4])
+    let square = across.x * across.x + across.y * across.y
+    if square <= 0.0 || stops.is_empty() { return .Color(web.style.Rgba {}) }
+    let k = (ax * across.x + ay * across.y) / square
+    let first = stops[0].at
+    let span = stops[stops.len() - 1].at - first
+    let used = if span > 0.0 { moved_stops(stops, -first / span, 1.0 / span) } else { stops.clone() }
+    let from = if span > 0.0 { first } else { 0.0 }
+    let size = if span > 0.0 { span } else { 1.0 }
+    let x0 = v[0] + across.x * k * from
+    let y0 = v[1] + across.y * k * from
+    .Linear { x0, y0, x1: x0 + across.x * k * size, y1: y0 + across.y * k * size, stops: used, spread: spread_of(r[6]) }
+}
+
+fn Easel.radial(mut e: Easel, r: [f32]) -> web.picture.Paint {
+    let v = [r[i].to_f64() for i in 0..6u64]
+    let stops = e.stops(r[7..])
+    let spread = spread_of(r[6])
+    if stops.is_empty() { return .Color(web.style.Rgba {}) }
+    if v[2] > v[5] {
+        v = [v[3], v[4], v[5], v[0], v[1], v[2]]
+        stops = turned_stops(stops)
+    }
+    let growth = v[5] - v[2]
+    if growth <= 0.0 { return .Color(stops[stops.len() - 1].color) }
+    let start = -v[2] / growth
+    let fx = v[0] + (v[3] - v[0]) * start
+    let fy = v[1] + (v[4] - v[1]) * start
+    let used = moved_stops(stops, -start / (1.0 - start), 1.0 / (1.0 - start))
+    if fx == v[3] && fy == v[4] { return .Radial { x: fx, y: fy, rx: v[5], ry: v[5], stops: used, spread } }
+    .Focal { x: v[3], y: v[4], r: v[5], fx, fy, stops: used, spread }
+}
+
+fn Easel.sweep(mut e: Easel, r: [f32]) -> web.picture.Paint {
+    let stops = e.stops(r[5..])
+    let from = r[2].to_f64() / std.f64.TAU
+    let to = r[3].to_f64() / std.f64.TAU
+    let around = moved_stops(stops, 1.0 - from, from - to)
+    if to > from { around.reverse() }
+    .Conic { x: r[0].to_f64(), y: r[1].to_f64(), degrees: 90.0, stops: around, spread: .Pad }
+}
+
+fn Easel.top(mut e: Easel, move mark: web.picture.Mark, weight: u64) {
+    let last = e.sheets.len() - 1
+    e.sheets[last].marks.push(move mark)
+    e.sheets[last].weight += weight
+    if e.sheets[last].weight > MOST_WEIGHT { e.too_large = true }
+}
+
+fn Easel.open_hole(mut e: Easel) {
+    if e.holes.is_empty() { return }
+    let last = e.holes.len() - 1
+    if e.holes[last].opened || e.holes[last].is_box { return }
+    e.holes[last].opened = true
+    let clip = e.holes[last].path.clone()
+    e.top(.Open(web.picture.Layer { clip }), 1)
+}
+
+fn Easel.close_hole(mut e: Easel) {
+    let hole = e.holes.pop() ?? return
+    if hole.opened { e.top(.Close, 1) }
+}
+
+fn Easel.area(e: Easel) -> Vec<web.picture.Step> {
+    if e.holes.is_empty() || e.holes[e.holes.len() - 1].opened { box_steps(WIDE) } else { e.holes[e.holes.len() - 1].path.clone() }
+}
+
+fn Easel.fill(mut e: Easel, move paint: web.picture.Paint) {
+    let path = e.area()
+    let m = e.matrix()
+    let placed: web.picture.Paint = if paint is .Color(_) { paint } else {
+        let inner: Vec<web.picture.Paint> = []
+        inner.push(move paint)
+        .Placed { map: m, paint: inner }
+    }
+    e.top(.Fill { path, paint: placed, even_odd: false }, 1)
+}
+
+fn wrapped(layer: web.picture.Layer, marks: [web.picture.Mark]) -> Vec<web.picture.Mark> {
+    let out: Vec<web.picture.Mark> = [.Open(layer.clone())]
+    for mark in marks { out.push(mark.clone()) }
+    out.push(.Close)
+    out
+}
+
+fn masked(marks: [web.picture.Mark], by: [web.picture.Mark], inverted: bool) -> Vec<web.picture.Mark> {
+    let veils: Vec<web.picture.Veil> = []
+    if inverted { veils.push(web.picture.Veil { marks: [.Fill { path: box_steps(WIDE), paint: .Color(web.style.Rgba { a: 1.0 }), even_odd: false }], join: .Subtract }) }
+    veils.push(web.picture.Veil { marks: by.to_vec(), join: .Add })
+    wrapped(web.picture.Layer { effects: [.Mask { veils, by_light: false }] }, marks)
+}
+
+fn is_same_box(a: [web.picture.Step], b: [web.picture.Step]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        let p = target_of(a[i]) ?? canvas.pt(0.0, 0.0)
+        let q = target_of(b[i]) ?? canvas.pt(0.0, 0.0)
+        if p.x != q.x || p.y != q.y { return false }
+    }
+    true
+}
+
+fn even_alpha(marks: [web.picture.Mark], area: [web.picture.Step]) -> Option<f64> {
+    if marks.len() == 1 && marks[0] is .Fill { path, paint, .. } && paint is .Color(c) && is_same_box(path, area) { .Some(c.a) } else { .None }
+}
+
+fn blend_of(mode: u64) -> Option<web.style.Blend> {
+    match mode {
+        12 => .Some(.PlusLighter)
+        13 => .Some(.Screen)
+        14 => .Some(.Overlay)
+        15 => .Some(.Darken)
+        16 => .Some(.Lighten)
+        17 => .Some(.ColorDodge)
+        18 => .Some(.ColorBurn)
+        19 => .Some(.HardLight)
+        20 => .Some(.SoftLight)
+        21 => .Some(.Difference)
+        22 => .Some(.Exclusion)
+        23 => .Some(.Multiply)
+        24 => .Some(.Hue)
+        25 => .Some(.Saturation)
+        26 => .Some(.Color)
+        27 => .Some(.Luminosity)
+        _ => .None
+    }
+}
+
+fn both(move under: Vec<web.picture.Mark>, over: [web.picture.Mark]) -> Vec<web.picture.Mark> {
+    for mark in over { under.push(mark.clone()) }
+    under
+}
+
+fn combined(under: [web.picture.Mark], over: [web.picture.Mark], mode: u64, area: [web.picture.Step]) -> Vec<web.picture.Mark> {
+    match mode {
+        0 => []
+        1 => over.to_vec()
+        2 => under.to_vec()
+        4 => both(over.to_vec(), under)
+        5 => if even_alpha(under, area) is .Some(opacity) { wrapped(web.picture.Layer { opacity }, over) } else { masked(over, under, false) }
+        6 => if even_alpha(over, area) is .Some(opacity) { wrapped(web.picture.Layer { opacity }, under) } else { masked(under, over, false) }
+        7 => masked(over, under, true)
+        8 => masked(under, over, true)
+        9 => both(under.to_vec(), masked(over, under, false))
+        10 => both(over.to_vec(), masked(under, over, false))
+        11 => both(masked(under, over, true), masked(over, under, true))
+        _ => if blend_of(mode) is .Some(blend) { both(under.to_vec(), wrapped(web.picture.Layer { blend }, over)) } else { both(under.to_vec(), over) }
+    }
+}
+
+fn Easel.close_sheet(mut e: Easel, mode: u64) {
+    if e.sheets.len() < 2 { return }
+    let over = e.sheets.pop() ?? return
+    let last = e.sheets.len() - 1
+    let own = if mode == 3 && over.blends { wrapped(web.picture.Layer { isolate: true }, over.marks) } else { over.marks.clone() }
+    let weight = e.sheets[last].weight * (if mode >= 9 && mode <= 11 { 2 } else { 1 }) + over.weight * 2 + 4
+    let marks = std.mem.take(mut e.sheets[last].marks)
+    if mode == 3 {
+        e.sheets[last].marks = both(move marks, own)
+        weight = e.sheets[last].weight + over.weight + 2
+    } else {
+        e.sheets[last].marks = combined(marks, own, mode, e.area())
+        e.sheets[last].blends = e.sheets[last].blends || blend_of(mode).is_some()
+    }
+    e.sheets[last].weight = weight
+    if weight > MOST_WEIGHT { e.too_large = true }
+}
+
+fn Easel.take(mut e: Easel, op: u64, r: [f32], mut shade: Vec<web.picture.Step>) {
+    match op {
+        0 => e.matrices.push(e.matrix().then(canvas.Affine { a: r[0].to_f64(), b: r[1].to_f64(), c: r[2].to_f64(), d: r[3].to_f64(), e: r[4].to_f64(), f: r[5].to_f64() }))
+        1 => if e.matrices.len() > 1 { let _ = e.matrices.pop() ?? canvas.Affine {} }
+        2 => {
+            e.open_hole()
+            let m = e.matrix()
+            let path = [read_step(r[i * ROW..(i + 1) * ROW], m) for i in 0..r.len() / ROW]
+            for step in (if is_mirrored(m) { reversed(path) } else { path.clone() }) { shade.push(step) }
+            e.holes.push(Hole { path, is_box: false, opened: false })
+        }
+        3 => {
+            e.open_hole()
+            let m = e.matrix()
+            let path: Vec<web.picture.Step> = []
+            for (x, y) in [(r[0], r[1]), (r[2], r[1]), (r[2], r[3]), (r[0], r[3])] {
+                let p = m.apply(canvas.pt(x.to_f64(), y.to_f64()))
+                path.push(if path.is_empty() { .Move { x: p.x, y: p.y } } else { .Line { x: p.x, y: p.y } })
+            }
+            path.push(.Close)
+            e.holes.push(Hole { path, is_box: true, opened: false })
+        }
+        4 => e.close_hole()
+        5 => e.fill(.Color(e.color(r)))
+        6 => e.fill(e.linear(r))
+        7 => e.fill(e.radial(r))
+        8 => e.fill(e.sweep(r))
+        9 => {
+            e.open_hole()
+            e.sheets.push(Sheet { marks: [], weight: 0, blends: false })
+        }
+        _ => e.close_sheet(r[0].to_u64())
+    }
+}
+
+fn read_drawing(rows: [f32], ink: web.style.Rgba) -> Drawing {
+    let e = Easel { ink, matrices: [canvas.Affine {}], holes: [], sheets: [Sheet { marks: [], weight: 0, blends: false }], uses_ink: false, too_large: false }
+    let shade: Vec<web.picture.Step> = []
+    let at: u64 = 0
+    while at + ROW_HEAD <= rows.len() && !e.too_large {
+        let from = at + ROW_HEAD
+        let to = from + rows[at + 1].to_u64()
+        if to > rows.len() { break }
+        e.take(rows[at].to_u64(), rows[from..to], mut shade)
+        at = to
+    }
+    while e.sheets.len() > 1 { e.close_sheet(3) }
+    let sheet = e.sheets.pop() ?? Sheet { marks: [], weight: 0, blends: false }
+    if e.too_large { return Drawing { marks: [], shade, uses_ink: false } }
+    let marks = if sheet.blends { wrapped(web.picture.Layer { isolate: true }, sheet.marks) } else { sheet.marks.clone() }
+    Drawing { marks, shade, uses_ink: e.uses_ink }
+}
+
+fn paint_rows(set: FontSet, look: Look, glyph: u32) -> Vec<f32> needs { Shaper } {
+    let handle = set.face(look).handle
+    let rows = Vec.filled<f32>(8192, 0.0)
+    let used = Shaper.paint(handle, glyph, mut rows)
+    if used > rows.len() {
+        rows = Vec.filled<f32>(used, 0.0)
+        let _ = Shaper.paint(handle, glyph, mut rows)
+    }
+    rows.truncate(used)
+    rows
+}
+
+pub fn FontSet.is_colored(set: FontSet, part: Part) -> bool { !part.is_box && set.face(part.look).color }
+
+pub fn Outlines.colored(mut cache: Outlines, set: FontSet, part: Part, x: f64, baseline: f64, ink: web.style.Rgba) -> Vec<web.picture.Mark> needs { Shaper } {
+    let out: Vec<web.picture.Mark> = []
+    let solid = web.style.Rgba { a: 1.0, ..ink }
+    for glyph in part.glyphs {
+        let key = OutlineKey { look: part.look, glyph: glyph.id }
+        cache.learn(set, key)
+        let spot = canvas.Affine { a: part.size, d: part.size, e: x + part.x + glyph.x, f: baseline + glyph.y }
+        if cache.drawings.get_view(key) is .Some(drawing) {
+            if drawing.marks.is_empty() { continue }
+            out.push(.Open(web.picture.Layer { transform: spot }))
+            if drawing.uses_ink {
+                let own = read_drawing(paint_rows(set, part.look, glyph.id), solid)
+                for mark in own.marks { out.push(mark.clone()) }
+            } else { for mark in drawing.marks.view_of() { out.push(mark.clone()) } }
+            out.push(.Close)
+        } else {
+            let path = [place(step, part.size, x + part.x + glyph.x, baseline + glyph.y) for step in em_outline(set, part.look, glyph.id)]
+            if !path.is_empty() { out.push(.Fill { path, paint: .Color(solid), even_odd: false }) }
+        }
+    }
+    if ink.a >= 1.0 || out.is_empty() { out } else { wrapped(web.picture.Layer { opacity: ink.a }, out) }
+}

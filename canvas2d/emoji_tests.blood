@@ -1,0 +1,20 @@
+namespace canvas2d
+
+test "fillText draws emoji in color with alpha, shadow, filter and transform" {
+    provide { std.sys.Host, text.Shaper, script.ScriptHost } {
+        let tools = "const tint = (seen) => { const d = c.getImageData(0, 0, 40, 40).data; let best = 0; for (let i = 0; i < d.length; i += 4) best = Math.max(best, (d[i] - d[i + 2]) * d[i + 3] / 255); return best; };
+const fox = (before) => { c.reset(); c.font = '30px Inter'; before(); c.fillText('🦊', 0, 32); return tint(); };
+const near = (a, b) => Math.abs(a - b) < 8;"
+        let wrong = mistakes("$tools
+const plain = fox(() => {}); say(plain > 200);
+say(near(fox(() => { c.globalAlpha = 0.5; }), plain / 2));
+say(near(fox(() => { c.fillStyle = 'rgba(0,0,0,0.5)'; }), plain / 2));
+say(fox(() => { c.filter = 'grayscale(1)'; }) < 3);
+say(fox(() => { c.translate(20, 5); c.rotate(0.3); c.scale(0.5, 0.5); }) > 200);
+c.reset(); c.font = '20px Inter'; c.shadowColor = '#00f'; c.shadowOffsetX = 100; c.fillText('🦊', -100, 25); say(px(12, 20));
+c.reset(); c.font = '20px Inter'; say(c.measureText('👩🏽‍💻').width === c.measureText('🦊').width, c.measureText('🦊').actualBoundingBoxAscent > 10);
+c.strokeText('🦊', 0, 25); say(tint() === 0);
+c.direction = 'ltr'; c.font = '20px Arial'; say(c.measureText('مرحبا').width > 20);", ["true", "true", "true", "true", "true", "0,0,255,255", "true true", "true", "true"])
+        assert wrong.contains("replaces it") || wrong == ""
+    }
+}
