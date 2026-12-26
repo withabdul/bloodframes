@@ -105,7 +105,7 @@ fn Scripted.value_of(s: Scripted, name: str, node: u64, styles: [web.style.Style
 
 fn Scripted.reference_box(s: Scripted, node: u64, own: web.style.Style) -> Option<web.picture.Rect> {
     if own.svg_own_box {
-        let outline = s.outline(node) catch { _ => return .None }
+        let .Ok(outline) = (try s.outline(node)) else { return .None }
         return outline.bounds()
     }
     let frame = web.compose.shape_frame(s.page.source, node)

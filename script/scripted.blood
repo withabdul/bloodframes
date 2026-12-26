@@ -160,7 +160,7 @@ fn Scripted.dress(mut s: Scripted, styles: [web.style.Style]) -> web.compose.She
 }
 
 pub fn Scripted.pass(mut s: Scripted, t: f64) needs { std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } {
-    let changes = s.run_frame("$t", "seek")
+    let changes = s.run_frame("$t ${s.fps}", "seek")
     s.apply(changes)
     if changes.ends_with("w\u{1f}") { s.apply(s.run_frame("", "flush")) }
     s.reuse_sheets()

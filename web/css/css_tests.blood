@@ -36,7 +36,7 @@ test "lengths and calc" {
     assert length("12", Units {}).is_none()
     assert length("12furlongs", Units {}).is_none()
     assert length("calc(100% - 20px)", Units {}) is .Some(.Calc { px, percent }) && px == -20.0 && percent == 100.0
-    for case in [("min(1040px, 82%)", 1000.0f64, 820.0f64), ("min(1040px,82%)", 2000.0, 1040.0), ("max(5%, 24px)", 100.0, 24.0), ("clamp(200px, 50% - 10px, 900px)", 1000.0, 490.0), ("clamp(50%, 10px, 20px)", 10.0, 10.0), ("clamp(50%, 10px, 20px)", 100.0, 50.0), ("clamp(10px, 800px, 100%)", 300.0, 300.0), ("clamp(400px, 800px, 100%)", 300.0, 400.0)] {
+    for case in [("min(1040px, 82%)", 1000.0f64, 820.0f64), ("min(1040px,82%)", 2000.0, 1040.0), ("max(5%, 24px)", 100.0, 24.0), ("clamp(200px, 50% - 10px, 900px)", 1000.0, 490.0), ("clamp(10px, 50%, 20px)", 10.0, 10.0), ("clamp(10px, 50%, 20px)", 100.0, 20.0), ("clamp(10px, 800px, 100%)", 300.0, 300.0), ("clamp(400px, 800px, 100%)", 300.0, 400.0)] {
         std.r#test.assert_eq(case.0, web.compose.resolve(length(case.0, Units {}) ?? .Auto, case.1), case.2)
     }
     for wrong in ["min(10%, 20% + 1px)", "min(3, 10%)", "clamp(1px, 5%)", "min(10px, 5%) 3px"] { assert length(wrong, Units {}).is_none() }

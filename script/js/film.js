@@ -7,7 +7,8 @@
   let rootId = "";
   let filmEnd = 0;
   let rootNode = null;
-  let startsDepend = false;
+  let erases = false;
+  let openings = [];
   let visits = 0;
 
   bf.begin = (text) => {
@@ -95,19 +96,19 @@
       start = above.startTime() + start / scale;
       rate *= scale;
     }
-    return { start, end: start + tween.totalDuration() / rate, given: Boolean(tween.vars.startAt || tween.vars.runBackwards) };
+    return { start, end: start + tween.totalDuration() / rate, given: Boolean(tween.vars.startAt || tween.vars.runBackwards), erases: tween.vars.overwrite === "auto" };
   };
-  const overlap = (spans) => {
+  const insiders = (spans) => {
     spans.sort((a, b) => a.start - b.start);
     let end = -1;
-    return spans.some((span) => {
+    return spans.filter((span) => {
       const inside = !span.given && span.start < end - TOUCH;
       end = Math.max(end, span.end);
       return inside;
     });
   };
-  const startsInsideAnother = (timeline) => {
-    if (typeof timeline.getChildren !== "function") return false;
+  const lateStarts = (timeline) => {
+    if (typeof timeline.getChildren !== "function") return [];
     const uses = new Map();
     for (const tween of timeline.getChildren(true, true, false)) {
       const span = windowOf(tween, timeline);
@@ -118,7 +119,7 @@
         for (const name of moved(tween.vars)) own.has(name) ? own.get(name).push(span) : own.set(name, [span]);
       }
     }
-    return [...uses.values()].some((own) => [...own.values()].some(overlap));
+    return [...uses.values()].flatMap((own) => [...own.values()].flatMap(insiders));
   };
 
   bf.prime = () => {
@@ -151,7 +152,10 @@
         c.timeline.pause();
         if (typeof c.timeline.progress === "function") c.timeline.progress(lengthOf(c.timeline) > 0 ? FIRST_STEP : 1, true).progress(0, true);
         for (const child of childrenOf(c.timeline)) owned.add(child);
-        startsDepend ||= startsInsideAnother(c.timeline);
+        for (const late of lateStarts(c.timeline)) {
+          erases ||= late.erases;
+          openings.push(c.span.start + (late.start - c.span.lead) / c.span.rate);
+        }
       } catch (e) { bf.fault(e); }
     }
     const loose = globalThis.gsap?.globalTimeline?.getChildren?.(true, true, true) ?? [];
@@ -161,6 +165,7 @@
       bf.scriptLine = first._line || 1;
       bf.report("warning", "unregistered-animation", `${lost.length} GSAP animation(s) are not in a timeline on \`window.__timelines\`, so seeking does not control them`, "");
     }
+    openings = [...new Set(openings)].sort((a, b) => a - b);
     bf.setNow(0);
     bf.startTimers();
     bf.rewindPlayers();
@@ -193,7 +198,7 @@
     filmTime = t;
   };
   bf.seek = (text) => {
-    const t = Number(text);
+    const [t, fps] = text.split(" ").map(Number);
     if (t < filmTime || filmTime < 0) {
       if (filmTime >= 0) {
         for (const c of compositions) { try { moveTo(c.timeline, 0, true); } catch (e) { bf.fault(e); } }
@@ -204,10 +209,14 @@
       }
       show(0);
     }
+    for (const opening of openings) {
+      const first = Math.ceil(opening * fps - TOUCH) / fps;
+      if (first > filmTime && first < t) show(first);
+    }
     if (t > filmTime) show(t);
     bf.flushPens();
     const changes = bf.flush();
     return bf.isDrawing() ? `${changes}${changes ? "\x1e" : ""}w\x1f` : changes;
   };
-  bf.fingerprint = () => startsDepend ? `${bf.printOf(document)}${visits++}` : bf.printOf(document);
+  bf.fingerprint = () => erases ? `${bf.printOf(document)}${visits++}` : bf.printOf(document);
 })();

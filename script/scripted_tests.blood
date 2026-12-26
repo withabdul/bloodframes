@@ -334,6 +334,10 @@ test "a tween that starts inside another one takes the value of that moment" {
         assert list(s) == CLEAN && s.call("fingerprint", "") != s.call("fingerprint", "")
         for t in [0.0f64, 0.25, 0.5] { let _ = s.at(t) }
         assert near(slide(s.at(1.0), "a"), 100.0)
+        let jump = open_film(stage(body, "$first tl.to('#a', { x: 0, duration: 1, ease: 'none' }, 0.51);"))
+        defer jump.close()
+        assert jump.call("fingerprint", "") == jump.call("fingerprint", "")
+        for t in [1.3f64, 0.2, 1.3] { assert std.f64.abs(slide(jump.at(t), "a") - (0.51 + 1.0 - t) * 400.0 * 16.0 / 30.0) < 0.1 || t == 0.2 }
         for later in ["tl.to('#a', { x: 0, duration: 1 }, 1);", "tl.to('#a', { opacity: 0.5, duration: 1 }, 0.5);"] {
             let calm = open_film(stage(body, "$first $later"))
             assert calm.call("fingerprint", "") == calm.call("fingerprint", "")
