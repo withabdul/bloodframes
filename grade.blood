@@ -1,0 +1,59 @@
+namespace grade
+
+const TILE: u64 = 512
+const GRAIN: f64 = 0.3
+
+pub struct Grade { tile: Vec<u8>, soft: Vec<u8>, shade: Vec<u16> }
+
+pub fn Grade.new(w: u64, h: u64) -> Grade {
+    let r = noise.Rng.new(77)
+    let tile = Vec.with_capacity<u8>(TILE * TILE)
+    for _ in 0..(TILE * TILE) { tile.push(std.f64.clamp(std.f64.round(128.0 + (r.next() - 0.5) * 190.0), 0.0, 255.0).to_u8()) }
+    let soft = Vec.with_capacity<u8>(65536)
+    for over in 0..256u64 {
+        for under in 0..256u64 {
+            let b = under.to_f64() / 255.0
+            let v = ease.lerp(b, canvas.soft_light(b, over.to_f64() / 255.0), GRAIN)
+            soft.push((std.f64.clamp(v, 0.0, 1.0) * 255.0 + 0.5).to_u8())
+        }
+    }
+    let center_x = w.to_f64() * 0.5
+    let center_y = h.to_f64() * 0.5
+    let scale = h.to_f64() / 1080.0
+    let shade = Vec.with_capacity<u16>(w * h)
+    for y in 0..h {
+        for x in 0..w {
+            let dx = x.to_f64() + 0.5 - center_x
+            let dy = y.to_f64() + 0.5 - center_y
+            let k = std.f64.clamp((std.f64.sqrt(dx * dx + dy * dy) - 620.0 * scale) / (580.0 * scale), 0.0, 1.0)
+            shade.push((k * 65535.0).to_u16())
+        }
+    }
+    Grade { tile: move tile, soft: move soft, shade: move shade }
+}
+
+@overflow(wrap)
+pub fn Grade.apply(g: Grade, mut img: canvas.Image, t: f64, vignette: f64) {
+    let strength = (vignette * 65536.0).to_u32()
+    let step = std.f64.floor(t * 8.0)
+    let ox = (noise.hash(step) * 500.0).to_u64()
+    let oy = (noise.hash(step + 9.0) * 500.0).to_u64()
+    let edge: [u32; 3] = [36, 24, 16]
+    for y in 0..img.h {
+        for x in 0..img.w {
+            let grain = g.tile[((y + oy) % TILE) * TILE + (x + ox) % TILE].to_u64() * 256
+            let a = (g.shade[y * img.w + x].to_u32() * strength) >> 16
+            let i = (y * img.w + x) * 4
+            let p = std.bytes.load_u32_le(img.px, i)
+            let b = g.soft[grain + (p & 255).to_u64()].to_u32()
+            let green = g.soft[grain + ((p >> 8) & 255).to_u64()].to_u32()
+            let r = g.soft[grain + ((p >> 16) & 255).to_u64()].to_u32()
+            if a > 0 {
+                b = (b * (65536 - a) + edge[0] * a + 32768) >> 16
+                green = (green * (65536 - a) + edge[1] * a + 32768) >> 16
+                r = (r * (65536 - a) + edge[2] * a + 32768) >> 16
+            }
+            img.px.put_u32_le(i, 0xff000000 | (r << 16) | (green << 8) | b)
+        }
+    }
+}

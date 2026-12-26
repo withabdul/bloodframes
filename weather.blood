@@ -1,0 +1,60 @@
+namespace weather
+
+@derive(Copy)
+pub struct Rain {
+    n: u64
+    w: f64 = 1920.0
+    h: f64 = 1080.0
+    a: f64
+    slant: f64 = 0.1
+    len: f64 = 46.0
+    wid: f64 = 2.4
+    speed: f64 = 1900.0
+    seed: f64 = 0.0
+    color: u32 = 0xeaf3ee
+}
+
+pub fn rain(mut c: canvas.Canvas, t: f64, o: Rain) { rain_where(mut c, t, o, { _, _ => false }) }
+
+pub fn rain_where(mut c: canvas.Canvas, t: f64, o: Rain, dry: |f64, f64| -> bool) {
+    c.save()
+    let span = o.h + 300.0
+    for i in 0..o.n {
+        let seed = i.to_f64() + o.seed * 1000.0
+        let depth = noise.hash(seed + 0.3)
+        let fall = noise.hash(seed) * span + t * o.speed * (0.6 + depth * 0.6)
+        let lap = std.f64.floor(fall / span)
+        let y = fall - lap * span - 150.0
+        let x = noise.hash(seed * 1.7 + lap * 3.1) * (o.w + 500.0) - 250.0 - y * o.slant
+        if dry(x, y) { continue }
+        let len = o.len * (0.5 + depth)
+        c.set_alpha(o.a * (0.3 + depth * 0.7))
+        shapes.line(mut c, x, y, x - len * o.slant, y + len, canvas.rgb(o.color), o.wid * (0.5 + depth * 0.7))
+    }
+    c.restore()
+}
+
+pub fn splashes(mut c: canvas.Canvas, t: f64, n: u64, x0: f64, w: f64, y0: f64, h: f64, a: f64) {
+    let color = canvas.rgb(0xeaf3ee)
+    c.save()
+    for index in 0..n {
+        let i = index.to_f64()
+        let p = t * (2.2 + noise.hash(i + 5.0) * 1.4) + noise.hash(i)
+        let k = noise.fract(p)
+        let lap = std.f64.floor(p)
+        let x = x0 + noise.hash(i * 3.3 + lap * 7.7) * w
+        let d = noise.hash(i * 5.1 + lap * 2.2)
+        let y = y0 + d * h
+        let s = 0.5 + d
+        c.set_alpha((1.0 - k) * a)
+        c.begin()
+        c.ellipse(x, y, 4.0 + 20.0 * k * s, 1.5 + 5.0 * k * s, 0.0, 0.0, std.f64.TAU)
+        c.stroke(color, 2.0)
+        if k < 0.5 {
+            let j = std.f64.sin(k * std.f64.TAU) * 12.0 * s
+            shapes.line(mut c, x - 6.0 * s, y - j, x - 9.0 * s, y - j - 5.0, color, 2.0)
+            shapes.line(mut c, x + 5.0 * s, y - j * 0.8, x + 8.0 * s, y - j * 0.8 - 5.0, color, 2.0)
+        }
+    }
+    c.restore()
+}

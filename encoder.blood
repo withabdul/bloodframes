@@ -1,6 +1,8 @@
 namespace bloodframes
 
-pub struct Encode { width: u64, height: u64, fps: u64, frames: u64, output: str, audio: str = "", fade_out: f64 = 0.3 }
+pub struct Sound { path: str = "", fade_out: f64 = 0.3 }
+
+pub struct Encode { width: u64, height: u64, fps: u64, frames: u64, output: str, sound: Sound = Sound {} }
 
 pub fn encoder_command(o: Encode, codec: str) -> std.sys.Command {
     let cmd = std.sys.command("ffmpeg")
@@ -10,11 +12,11 @@ pub fn encoder_command(o: Encode, codec: str) -> std.sys.Command {
         "-f", "rawvideo", "-pix_fmt", "nv12", "-color_range", "tv", "-colorspace", "bt709",
         "-s", "${o.width}x${o.height}", "-r", "${o.fps}", "-i", "-",
     ]
-    if !o.audio.is_empty() {
-        let fade = seconds - o.fade_out
-        for a in ["-i", o.audio.clone(), "-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "192k"] { args.push(a.clone()) }
+    if !o.sound.path.is_empty() {
+        let fade = seconds - o.sound.fade_out
+        for a in ["-i", o.sound.path.clone(), "-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "192k"] { args.push(a.clone()) }
         args.push("-af")
-        args.push("afade=t=in:d=0.15,afade=t=out:st=$fade:d=${o.fade_out}")
+        args.push("afade=t=in:d=0.15,afade=t=out:st=$fade:d=${o.sound.fade_out}")
     }
     args.push("-c:v")
     args.push(codec.clone())

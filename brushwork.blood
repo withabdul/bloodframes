@@ -1,0 +1,111 @@
+namespace brushwork
+
+pub fn dark(c: canvas.Color, k: f64) -> canvas.Color { canvas.mix(c, canvas.rgb(0x14202b), k) }
+pub fn light(c: canvas.Color, k: f64) -> canvas.Color { canvas.mix(c, canvas.rgb(0xfff1d0), k) }
+
+@derive(Copy)
+pub struct Dabs {
+    x: f64 = 0.0
+    y: f64 = 0.0
+    w: f64 = 0.0
+    h: f64 = 0.0
+    n: u64 = 160
+    len: f64 = 120.0
+    wid: f64 = 26.0
+    ang: f64 = 0.0
+    spread: f64 = 0.5
+    a: f64 = 0.22
+    seed: u32 = 3
+}
+
+pub fn dabs(mut c: canvas.Canvas, o: Dabs, colors: [canvas.Color]) {
+    let r = noise.Rng.new(o.seed)
+    c.save()
+    for _ in 0..o.n {
+        let x = o.x + r.next() * o.w
+        let y = o.y + r.next() * o.h
+        let len = o.len * (0.5 + r.next())
+        let ang = o.ang + (r.next() - 0.5) * o.spread
+        let across = std.f64.sin(ang)
+        let along = std.f64.cos(ang)
+        let dx = along * len * 0.5
+        let dy = across * len * 0.5
+        let color = r.pick(colors)
+        let bend = (r.next() - 0.5) * len * 0.18
+        for b in 0..5u64 {
+            let off = (b.to_f64() - 2.0) * o.wid * 0.24
+            let nx = -across * off
+            let ny = along * off
+            c.set_alpha(o.a * (0.35 + r.next() * 0.65))
+            let width = o.wid * (0.16 + r.next() * 0.2)
+            let trim = 0.75 + r.next() * 0.35
+            c.begin()
+            c.move_to(x - dx * trim + nx, y - dy * trim + ny)
+            c.quad_to(x + nx - across * bend, y + ny + along * bend, x + dx * trim + nx, y + dy * trim + ny)
+            c.stroke(color, width)
+        }
+    }
+    c.restore()
+}
+
+pub fn painted_in(mut c: canvas.Canvas, color: canvas.Color, o: Dabs, colors: [canvas.Color]) {
+    c.save()
+    c.fill(color)
+    c.clip()
+    dabs(mut c, o, colors)
+    c.restore()
+}
+
+pub fn painted(mut c: canvas.Canvas, color: canvas.Color, o: Dabs) {
+    painted_in(mut c, color, o, [light(color, 0.28), dark(color, 0.25), canvas.mix(color, canvas.rgb(0xe08a5a), 0.2), light(color, 0.14)])
+}
+
+pub fn sky(mut c: canvas.Canvas, w: f64, h: f64, stops: [(f64, canvas.Color)], seed: u32) {
+    c.vertical_gradient(h, stops)
+    for i in 0..9u32 {
+        let p = i.to_f64() / 8.0
+        let k: u64 = 1
+        while k + 1 < stops.len() && stops[k].0 < p { k += 1 }
+        let (from, a) = stops[k - 1]
+        let (to, b) = stops[k]
+        let base = canvas.mix(a, b, std.f64.clamp((p - from) / (to - from), 0.0, 1.0))
+        dabs(mut c, Dabs {
+            x: -100.0, y: (p - 0.08) * h, w: w + 200.0, h: h * 0.18, n: std.f64.round(w / 26.0).to_u64()
+            len: 330.0, wid: 46.0, spread: 0.22, a: 0.2, seed: seed + i
+        }, [light(base, 0.22), dark(base, 0.12), base])
+    }
+}
+
+pub fn ridge_path(mut c: canvas.Canvas, w: f64, bottom: f64, y: f64, amp: f64, freq: f64, seed: f64, rough: f64) {
+    let pts: Vec<canvas.Pt> = [canvas.pt(-20.0, bottom + 20.0)]
+    let x = -20.0
+    while x <= w + 20.0 {
+        pts.push(canvas.pt(x, y + noise.wave(x * freq, seed) * amp + (noise.hash(x + seed) - 0.5) * rough))
+        x += 12.0
+    }
+    pts.push(canvas.pt(w + 20.0, bottom + 20.0))
+    shapes.poly(mut c, pts)
+}
+
+pub fn ridge(mut c: canvas.Canvas, w: f64, bottom: f64, y: f64, amp: f64, freq: f64, color: canvas.Color, rough: f64, o: Dabs) {
+    ridge_path(mut c, w, bottom, y, amp, freq, o.seed.to_f64(), rough)
+    painted(mut c, color, Dabs { x: 0.0, y: y - amp, w, h: bottom - y + amp, ..o })
+}
+
+pub fn blades(w: f64, h: f64, colors: [canvas.Color], seed: u32, count: u64) -> canvas.Image {
+    let c = canvas.Canvas.new(w.to_u64(), h.to_u64())
+    let r = noise.Rng.new(seed)
+    for _ in 0..count {
+        let x = r.next() * w
+        let len = h * (0.45 + r.next() * 0.5)
+        let lean = (r.next() - 0.4) * len * 0.5
+        let wide = 3.0 + r.next() * 6.0
+        let color = r.pick(colors)
+        c.begin()
+        c.move_to(x - wide, h + 5.0)
+        c.quad_to(x, h - len * 0.6, x + lean, h - len)
+        c.quad_to(x + wide * 1.6, h - len * 0.55, x + wide, h + 5.0)
+        c.fill(color)
+    }
+    c.into_image()
+}

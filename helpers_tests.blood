@@ -1,0 +1,55 @@
+namespace bloodframes
+
+fn painted_alpha(c: canvas.Canvas, x: u64, y: u64) -> u8 { c.img.px[(y * c.img.w + x) * 4 + 3] }
+
+test "easing holds its ends and meets in the middle" {
+    assert ease.unit(-2.0) == 0.0
+    assert ease.unit(3.0) == 1.0
+    for t in [1.0f64, 2.0] { assert ease.ramp(t, 1.0, 2.0) == t - 1.0 }
+    for t in [0.0f64, 1.0] { assert ease.glide(t, 1.0, 2.0) == 0.0 }
+    for t in [2.0f64, 9.0] { assert ease.glide(t, 1.0, 2.0) == 1.0 }
+    assert ease.glide(1.5, 1.0, 2.0) == 0.5
+}
+
+test "noise repeats for a seed and stays in range" {
+    let a = noise.Rng.new(9)
+    let b = noise.Rng.new(9)
+    for i in 0..200u64 {
+        let v = a.next()
+        assert v == b.next()
+        assert v >= 0.0 && v < 1.0
+        let h = noise.hash(i.to_f64())
+        assert h >= 0.0 && h < 1.0
+    }
+}
+
+test "a ridge fills from its line to the given bottom" {
+    let c = canvas.Canvas.new(60, 60)
+    brushwork.ridge(mut c, 60.0, 40.0, 20.0, 0.0, 0.01, canvas.rgb(0x336633), 0.0, brushwork.Dabs { n: 0 })
+    assert painted_alpha(c, 30, 10) == 0
+    assert painted_alpha(c, 30, 40) == 255
+}
+
+test "rain follows its own frame size" {
+    let c = canvas.Canvas.new(80, 60)
+    weather.rain(mut c, 0.5, weather.Rain { n: 400, a: 1.0, w: 80.0, h: 60.0 })
+    let wet: u64 = 0
+    for i in 0..80u64 * 60 { if c.img.px[i * 4 + 3] > 0 { wet += 1 } }
+    assert wet > 0
+}
+
+test "grade darkens the corners at any frame size" {
+    let finish = grade.Grade.new(96, 54)
+    let c = canvas.Canvas.new(96, 54)
+    c.fill_rect(canvas.rgb(0xffffff), 0.0, 0.0, 96.0, 54.0)
+    finish.apply(mut c.img, 0.0, 1.0)
+    let center = c.img.px[(27 * 96 + 48) * 4]
+    assert c.img.px[0] < center
+}
+
+test "arguments choose the output and sound but keep the fade" {
+    let (same, quiet) = output_and_sound([], "a.mp4", Sound { path: "a.wav", fade_out: 1.6 })
+    assert same == "a.mp4" && quiet.path == "a.wav" && quiet.fade_out == 1.6
+    let (chosen, sound) = output_and_sound(["b.mp4", "b.wav"], "a.mp4", Sound { fade_out: 1.6 })
+    assert chosen == "b.mp4" && sound.path == "b.wav" && sound.fade_out == 1.6
+}

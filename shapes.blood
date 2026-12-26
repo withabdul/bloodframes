@@ -1,0 +1,49 @@
+namespace shapes
+
+pub fn line(mut c: canvas.Canvas, x0: f64, y0: f64, x1: f64, y1: f64, color: canvas.Color, width: f64) {
+    c.begin()
+    c.move_to(x0, y0)
+    c.line_to(x1, y1)
+    c.stroke(color, width)
+}
+
+pub fn poly(mut c: canvas.Canvas, pts: [canvas.Pt]) {
+    c.begin()
+    for p in pts { c.line_to(p.x, p.y) }
+    c.close()
+}
+
+pub fn blob(mut c: canvas.Canvas, pts: [canvas.Pt]) {
+    let n = pts.len()
+    c.begin()
+    c.move_to((pts[n - 1].x + pts[0].x) * 0.5, (pts[n - 1].y + pts[0].y) * 0.5)
+    for i in 0..n {
+        let p = pts[i]
+        let q = pts[(i + 1) % n]
+        c.quad_to(p.x, p.y, (p.x + q.x) * 0.5, (p.y + q.y) * 0.5)
+    }
+    c.close()
+}
+
+pub fn bone(mut c: canvas.Canvas, x1: f64, y1: f64, r1: f64, x2: f64, y2: f64, r2: f64, color: canvas.Color) {
+    let a = std.f64.atan2(y2 - y1, x2 - x1)
+    let q = std.f64.PI * 0.5
+    c.begin()
+    c.arc(x1, y1, r1, a + q, a + q * 3.0)
+    c.arc(x2, y2, r2, a - q, a + q)
+    c.close()
+    c.fill(color)
+}
+
+pub fn oval(mut c: canvas.Canvas, x: f64, y: f64, rx: f64, ry: f64, turn: f64, color: canvas.Color) {
+    c.begin()
+    c.ellipse(x, y, rx, ry, turn, 0.0, std.f64.TAU)
+    c.fill(color)
+}
+
+pub fn curve(mut c: canvas.Canvas, a: canvas.Pt, b: canvas.Pt, d: canvas.Pt, color: canvas.Color, width: f64) {
+    c.begin()
+    c.move_to(a.x, a.y)
+    c.quad_to(b.x, b.y, d.x, d.y)
+    c.stroke(color, width)
+}

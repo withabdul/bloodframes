@@ -1,0 +1,20 @@
+namespace bloodframes
+
+pub fn output_and_sound(args: [str], output: str, sound: Sound) -> (str, Sound) {
+    let chosen = if args.len() > 0 { args[0].clone() } else { output.clone() }
+    let path = if args.len() > 1 { args[1].clone() } else { sound.path.clone() }
+    (chosen, Sound { path, fade_out: sound.fade_out })
+}
+
+pub fn report(error: RenderError) -> u8 needs { std.sys.Stdio } {
+    match error {
+        .Surface => {
+            std.sys.Stdio.eprintln("GPU offscreen surface failed")
+            2
+        }
+        .Encoder => {
+            std.sys.Stdio.eprintln("ffmpeg failed")
+            3
+        }
+    }
+}

@@ -1,0 +1,35 @@
+namespace bloodframes
+
+@derive(Copy)
+struct Ramp { width: u64, height: u64 }
+
+impl Drawing for Ramp {
+    fn frame(ramp: Ramp, t: f64) -> canvas.Image {
+        let c = canvas.Canvas.new(ramp.width, ramp.height)
+        let level = (t * 200.0 + 20.0).to_u8()
+        c.fill_rect(canvas.Color { r: level, g: level, b: level }, 0.0, 0.0, ramp.width.to_f64(), ramp.height.to_f64())
+        c.into_image()
+    }
+}
+
+fn ramp_film(frames: u64) -> Encode { Encode { width: 32, height: 16, fps: 30, frames, output: "" } }
+
+test "batches keep frame order and stop at the last frame" {
+    provide { std.tasks.PoolTasks } {
+        let ramp = Ramp { width: 32, height: 16 }
+        let film = ramp_film(30)
+        let first = draw_batch(0, film, ramp)
+        let second = draw_batch(FRAMES_PER_BATCH, film, ramp)
+        assert first.len() == 24
+        assert second.len() == 6
+        assert draw_batch(48, film, ramp).is_empty()
+        for i in 1..first.len() { assert first[i][0] > first[i - 1][0] }
+        assert second[0][0] > first[23][0]
+    }
+}
+
+test "the encoder command adds sound only when a path is set" {
+    let quiet = encoder_command(ramp_film(30), "libx264")
+    let loud = encoder_command(Encode { width: 32, height: 16, fps: 30, frames: 30, output: "a.mp4", sound: Sound { path: "a.wav" } }, "libx264")
+    assert loud.args.len() == quiet.args.len() + 12
+}

@@ -1,0 +1,26 @@
+namespace noise
+
+pub fn fract(v: f64) -> f64 { v - std.f64.floor(v) }
+pub fn hash(n: f64) -> f64 { fract(std.f64.sin(n * 127.1 + 11.7) * 43758.5453) }
+
+pub fn wave(x: f64, seed: f64) -> f64 {
+    std.f64.sin(x + seed) * 0.5 + std.f64.sin(x * 2.3 + seed * 1.7) * 0.3 + std.f64.sin(x * 5.1 + seed * 2.9) * 0.2
+}
+
+@derive(Copy)
+pub struct Rng { a: u32 }
+
+@overflow(wrap)
+pub fn Rng.new(seed: u32) -> Rng { Rng { a: seed * 2654435761 } }
+
+@overflow(wrap)
+pub fn Rng.next(mut r: Rng) -> f64 {
+    r.a = r.a + 0x6d2b79f5
+    let v = (r.a ^ (r.a >> 15)) * (1 | r.a)
+    v = (v + (v ^ (v >> 7)) * (61 | v)) ^ v
+    (v ^ (v >> 14)).to_f64() / 4294967296.0
+}
+
+pub fn Rng.pick(mut r: Rng, colors: [canvas.Color]) -> canvas.Color {
+    colors[(r.next() * colors.len().to_f64()).to_u64()]
+}
