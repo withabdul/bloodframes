@@ -85,8 +85,7 @@ fn Lab.key(lab: Lab, graph: web.picture.Graph, target: u64) -> Vec<u8> {
     let out: Vec<u8> = []
     let m = lab.m
     put_numbers(mut out, [m.a, m.b, m.c, m.d, m.e, m.f, lab.corner.x, lab.corner.y, lab.room.x1.to_f64(), lab.room.y1.to_f64()])
-    let wires = [web.filter.Wire { node: 0, feeds: step.feeds.clone() } for step in graph.steps[0..target + 1]]
-    let used = web.filter.needed(wires)
+    let used = web.filter.wanted_for([step.feeds.clone() for step in graph.steps], target)
     for i in 0..target + 1 {
         if !used[i] { continue }
         let step = graph.steps[i]

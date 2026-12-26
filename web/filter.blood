@@ -109,35 +109,73 @@ pub fn wiring(d: web.dom.Document, filter: u64) -> Wiring {
     out
 }
 
-pub fn needed(wires: [Wire]) -> Vec<bool> {
-    let out = Vec.filled<bool>(wires.len(), false)
-    for back in 0..wires.len() {
-        let i = wires.len() - 1 - back
-        if back == 0 { out[i] = true }
-        if !out[i] { continue }
-        for feed in wires[i].feeds { if feed is .Wire(from) { out[from] = true } }
+fn wanted_for(feeds: [Vec<Feed>], target: u64) -> Vec<bool> {
+    let out = Vec.filled<bool>(feeds.len(), false)
+    out[target] = true
+    for back in 0..target + 1 {
+        if !out[target - back] { continue }
+        for feed in feeds[target - back] { if feed is .Wire(from) { out[from] = true } }
     }
     out
 }
 
-fn most_held(wires: [Wire]) -> u64 {
-    let used = needed(wires)
-    let last = [i for i in 0..wires.len()]
-    for i in 0..wires.len() {
-        if !used[i] { continue }
-        for feed in wires[i].feeds { if feed is .Wire(from) { last[from] = i } }
-    }
+pub fn last_uses(feeds: [Vec<Feed>], order: [u64]) -> Vec<u64> {
+    let out = Vec.filled<u64>(feeds.len(), order.len())
+    for at in 0..order.len() { for feed in feeds[order[at]] { if feed is .Wire(from) { out[from] = at } } }
+    out
+}
+
+fn held_by(feeds: [Vec<Feed>], order: [u64]) -> u64 {
+    let last = last_uses(feeds, order)
+    let ending = Vec.filled<u64>(order.len() + 1, 0)
+    for step in order { ending[last[step]] += 1 }
     let held: u64 = 0
     let most: u64 = 0
-    let ending = Vec.filled<u64>(wires.len(), 0)
-    for i in 0..wires.len() {
-        if !used[i] { continue }
+    for at in 0..order.len() {
         held += 1
-        ending[last[i]] += 1
         most = std.num.max(most, held)
-        held -= ending[i]
+        held -= ending[at]
     }
     most
+}
+
+fn by_need(feeds: [Feed], needs: [u64]) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for feed in feeds { if feed is .Wire(from) && !out.contains((1000 - needs[from], from)) { out.push((1000 - needs[from], from)) } }
+    out.sort()
+    out
+}
+
+fn visit(feeds: [Vec<Feed>], needs: [u64], step: u64, mut seen: [bool], mut order: Vec<u64>) {
+    if seen[step] { return }
+    seen[step] = true
+    for (_, from) in by_need(feeds[step], needs) { visit(feeds, needs, from, mut seen, mut order) }
+    order.push(step)
+}
+
+pub fn run_order(feeds: [Vec<Feed>], target: u64) -> Vec<u64> {
+    let wanted = wanted_for(feeds, target)
+    let written = [i for i in 0..target + 1 if wanted[i]]
+    let needs: Vec<u64> = []
+    for step in feeds {
+        let need: u64 = 1
+        let before: u64 = 0
+        for (short, _) in by_need(step, needs) {
+            need = std.num.max(need, 1000 - short + before)
+            before += 1
+        }
+        needs.push(std.num.min(std.num.max(need, before + 1), 1000))
+    }
+    let order: Vec<u64> = []
+    let seen = Vec.filled<bool>(feeds.len(), false)
+    visit(feeds, needs, target, mut seen, mut order)
+    if held_by(feeds, order) < held_by(feeds, written) { order } else { written }
+}
+
+fn most_held(wires: [Wire]) -> u64 {
+    if wires.is_empty() { return 0 }
+    let feeds = [wire.feeds.clone() for wire in wires]
+    held_by(feeds, run_order(feeds, wires.len() - 1))
 }
 
 fn is_choice(name: str, value: str) -> bool {

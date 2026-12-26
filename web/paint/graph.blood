@@ -1,6 +1,7 @@
 namespace web.paint
 
 const MOST_GRAPH_AREA: f64 = 24000000.0
+const MOST_KEPT_STEPS: u64 = 8
 
 struct Lab { source: Sheet, light: Option<Sheet>, sheets: Vec<Option<Sheet>>, m: canvas.Affine, corner: canvas.Pt, room: canvas.Region }
 
@@ -138,58 +139,63 @@ fn is_heavy(graph: web.picture.Graph) -> Vec<bool> {
     out
 }
 
-fn Lab.run(mut lab: Lab, graph: web.picture.Graph, t: Tone, store: std.sync.Mutex<Store>) -> Sheet {
+fn kept_steps(graph: web.picture.Graph) -> Vec<bool> {
     let count = graph.steps.len()
-    for _ in 0..count { lab.sheets.push(.None) }
-    let used = lab.wanted(graph, count - 1)
     let own = is_own(graph)
     let heavy = is_heavy(graph)
+    let out = Vec.filled<bool>(count, false)
+    let found: u64 = 0
     for i in 0..count {
-        if !used[i] || !own[i] || !heavy[i] { continue }
+        if !own[i] || !heavy[i] || found == MOST_KEPT_STEPS { continue }
         let leaves = i == count - 1
-        for later in i + 1..count { if used[later] && !own[later] && graph.steps[later].feeds.contains(.Wire(i)) { leaves = true } }
-        if !leaves { continue }
-        let key = lab.key(graph, i)
-        if recall(store, key) is .Some(img) { lab.sheets[i] = .Some(Sheet { img, linear: graph.steps[i].linear }) } else {
-            lab.work_out(graph, i, t)
-            if std.mem.take(mut lab.sheets[i]) is .Some(found) {
-                let sheet = move found
-                sheet.settle(t, graph.steps[i].linear)
-                keep(store, key, sheet.img)
-                lab.sheets[i] = .Some(move sheet)
-            }
+        for later in i + 1..count { if !own[later] && graph.steps[later].feeds.contains(.Wire(i)) { leaves = true } }
+        if leaves {
+            out[i] = true
+            found += 1
         }
-    }
-    lab.work_out(graph, count - 1, t)
-    std.mem.take(mut lab.sheets[count - 1]) ?? Sheet { img: canvas.Image.blank(lab.room.x1, lab.room.y1), linear: false }
-}
-
-fn Lab.wanted(lab: Lab, graph: web.picture.Graph, target: u64) -> Vec<bool> {
-    let out = Vec.filled<bool>(graph.steps.len(), false)
-    out[target] = true
-    for back in 0..target + 1 {
-        let i = target - back
-        if !out[i] || lab.sheets[i].is_some() { continue }
-        for feed in graph.steps[i].feeds { if feed is .Wire(from) { out[from] = true } }
     }
     out
 }
 
-fn Lab.work_out(mut lab: Lab, graph: web.picture.Graph, target: u64, t: Tone) {
-    let wanted = lab.wanted(graph, target)
-    let last = Vec.filled<u64>(target + 1, target)
-    let is_end = target == graph.steps.len() - 1
-    let kept = [sheet.is_some() for sheet in lab.sheets]
-    for i in 0..target + 1 {
-        if !wanted[i] || kept[i] { continue }
-        for feed in graph.steps[i].feeds { if feed is .Wire(from) { last[from] = i } }
-    }
-    for i in 0..target + 1 {
-        if !wanted[i] || kept[i] { continue }
-        let made = lab.step(graph.steps[i], t)
+fn Lab.run(mut lab: Lab, graph: web.picture.Graph, t: Tone, store: std.sync.Mutex<Store>) -> Sheet {
+    let kept = kept_steps(graph)
+    let feeds = [if kept[i] { [] } else { graph.steps[i].feeds.clone() } for i in 0..graph.steps.len()]
+    let order = web.filter.run_order(feeds, graph.steps.len() - 1)
+    let last = web.filter.last_uses(feeds, order)
+    for _ in graph.steps { lab.sheets.push(.None) }
+    for at in 0..order.len() {
+        let i = order[at]
+        let made = if kept[i] { lab.kept_step(graph, i, t, store) } else { lab.step(graph.steps[i], t) }
         lab.sheets[i] = .Some(move made)
-        for feed in graph.steps[i].feeds { if feed is .Wire(from) && last[from] == i && (is_end || !kept[from]) { lab.sheets[from] = .None } }
+        lab.release(feeds[i], last, at)
     }
+    lab.take(graph.steps.len() - 1)
+}
+
+fn Lab.release(mut lab: Lab, feeds: [web.filter.Feed], last: [u64], at: u64) {
+    for feed in feeds { if feed is .Wire(from) && last[from] == at { lab.sheets[from] = .None } }
+}
+
+fn Lab.take(mut lab: Lab, i: u64) -> Sheet { std.mem.take(mut lab.sheets[i]) ?? Sheet { img: canvas.Image.blank(lab.room.x1, lab.room.y1), linear: false } }
+
+fn Lab.kept_step(mut lab: Lab, graph: web.picture.Graph, target: u64, t: Tone, store: std.sync.Mutex<Store>) -> Sheet {
+    let key = lab.key(graph, target)
+    if recall(store, key) is .Some(img) { return Sheet { img, linear: graph.steps[target].linear } }
+    let feeds = [step.feeds.clone() for step in graph.steps]
+    let order = web.filter.run_order(feeds, target)
+    let last = web.filter.last_uses(feeds, order)
+    let outer = std.mem.take(mut lab.sheets)
+    for _ in graph.steps { lab.sheets.push(.None) }
+    for at in 0..order.len() {
+        let made = lab.step(graph.steps[order[at]], t)
+        lab.sheets[order[at]] = .Some(move made)
+        lab.release(feeds[order[at]], last, at)
+    }
+    let out = lab.take(target)
+    lab.sheets = move outer
+    out.settle(t, graph.steps[target].linear)
+    keep(store, key, out.img)
+    out
 }
 
 fn Lab.feed(mut lab: Lab, feed: web.filter.Feed, linear: Option<bool>, t: Tone) -> Sheet {

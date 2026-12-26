@@ -171,3 +171,28 @@ test "the store drops the oldest pictures first" {
     }
     assert store.bytes <= STORE_BYTES && store.kept.len() == 33 && store.ask([99u8]) is .Ready(_) && store.ask([0u8]) is .Absent
 }
+
+test "an average of many shifted pictures needs little memory" {
+    let feeds: Vec<Vec<web.filter.Feed>> = []
+    let level: Vec<u64> = []
+    for i in 0..64u64 {
+        feeds.push([.Source])
+        level.push(i)
+    }
+    while level.len() > 1 {
+        let next: Vec<u64> = []
+        for i in 0..level.len() / 2 {
+            next.push(feeds.len())
+            feeds.push([.Wire(level[i * 2]), .Wire(level[i * 2 + 1])])
+        }
+        level = move next
+    }
+    let order = web.filter.run_order(feeds, feeds.len() - 1)
+    assert order.len() == 127 && web.filter.held_by(feeds, order) <= 8
+    let chain: Vec<Vec<web.filter.Feed>> = [[.Source]]
+    for i in 0..60u64 {
+        chain.push([])
+        chain.push([.Wire(i * 2 + 1), .Wire(i * 2)])
+    }
+    assert web.filter.held_by(chain, web.filter.run_order(chain, 120)) <= 3
+}
