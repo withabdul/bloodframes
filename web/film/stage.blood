@@ -16,14 +16,14 @@ fn paint_stage(batch: media.video.Batch, shots: [script.Shot], first: u64, count
     })
 }
 
-fn check_mark(mut s: script.Scripted, shot: script.Shot, marks: [Mark], frame: u64, t: f64) needs { text.Shaper, script.ScriptHost } {
+fn check_mark(mut s: script.Scripted, shot: script.Shot, marks: [Mark], frame: u64, t: f64) needs { std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } {
     for mark in marks {
         if mark.frame != frame || s.print(shot) == mark.print { continue }
         s.note(.Warning, "kept-state", "The picture at $t s depends on earlier frames, and the check before the render did not find this. The MP4 is correct, but `snapshot` can show a different picture. Calculate the picture from the time only", s.page.file.clone(), 1)
     }
 }
 
-fn load_shots(mut scripted: Vec<script.Scripted>, marks: [Mark], film: pipeline.Encode, first: u64, size: u64) -> Vec<script.Shot> needs { text.Shaper, script.ScriptHost } {
+fn load_shots(mut scripted: Vec<script.Scripted>, marks: [Mark], film: pipeline.Encode, first: u64, size: u64) -> Vec<script.Shot> needs { std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } {
     let out: Vec<script.Shot> = []
     for s in mut scripted {
         for i in 0..stage_count(film, first, size) {
@@ -48,11 +48,11 @@ fn stage_count(film: pipeline.Encode, first: u64, size: u64) -> u64 {
 
 pub fn stage_size(scripted: Vec<script.Scripted>) -> u64 needs { script.ScriptHost } {
     let bytes: u64 = 0
-    for s in scripted { bytes += script.ScriptHost.canvas_bytes(s.engine.handle) }
+    for s in scripted { bytes += s.canvas_bytes() }
     if bytes == 0 { STAGE_BATCH } else { std.num.clamp(CANVAS_MEMORY / (bytes * COPIES_PER_FRAME), 1, STAGE_BATCH) }
 }
 
-fn send_stage(mut encoder: std.sys.PipeChild, film: pipeline.Encode, mut reel: media.video.Reel, mut scripted: Vec<script.Scripted>, marks: [Mark]) needs { std.sys.Process, std.tasks.Tasks, Painter, text.Shaper, script.ScriptHost } fails { std.sys.IoError, media.Failure } {
+fn send_stage(mut encoder: std.sys.PipeChild, film: pipeline.Encode, mut reel: media.video.Reel, mut scripted: Vec<script.Scripted>, marks: [Mark]) needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks, Painter, text.Shaper, script.ScriptHost } fails { std.sys.IoError, media.Failure } {
     let ready: Vec<Vec<u8>> = []
     let first: u64 = 0
     let size = stage_size(scripted)

@@ -1,14 +1,18 @@
 (() => {
   const bf = globalThis.__bf;
-  const { ArrayBuffer, Blob, Math, Number, Object, Set, TypeError, Uint32Array, Uint8Array, Uint8ClampedArray } = globalThis;
-  const { HTMLCanvasElement, HTMLImageElement, HTMLMediaElement, ask } = bf.dom;
+  const { ArrayBuffer, Blob, Math, Number, Object, RangeError, Set, TypeError, Uint32Array, Uint8Array, Uint8ClampedArray } = globalThis;
+  const { HTMLCanvasElement, HTMLImageElement, HTMLMediaElement, OffscreenCanvas, ask } = bf.dom;
   const contexts = [];
 
+  const MOST_PIXELS = 16777216;
   class ImageData {
     constructor(first, second, third) {
       const given = typeof first === "object";
-      this.width = given ? second : first;
-      this.height = given ? third ?? first.length / 4 / second : second;
+      this.width = (given ? second : first) >>> 0;
+      this.height = (given ? third ?? first.length / 4 / second : second) >>> 0;
+      if (this.width === 0 || this.height === 0) throw new RangeError("ImageData needs a width and a height");
+      if (this.width * this.height > MOST_PIXELS) throw new RangeError(`ImageData can have ${MOST_PIXELS} pixels at most`);
+      if (given && first.length !== this.width * this.height * 4) throw new RangeError("ImageData needs four bytes for each pixel");
       this.data = given ? first : new Uint8ClampedArray(this.width * this.height * 4);
       this.colorSpace = "srgb";
     }
@@ -33,8 +37,8 @@
       return { ...source._picture, raw: 1 };
     }
     if (source instanceof HTMLImageElement) return source._pixels();
-    if (source instanceof HTMLCanvasElement) return canvasPixels(source);
-    if (source instanceof HTMLMediaElement) throw bf.unsupported("A `<video>` as a WebGL texture");
+    if (source instanceof HTMLCanvasElement || source instanceof OffscreenCanvas) return canvasPixels(source);
+    if (source instanceof HTMLMediaElement) return bf.videoPixels(source);
     return source;
   };
 
@@ -58,7 +62,13 @@
     if (!(all?.width > 0 && all?.height > 0 && ArrayBuffer.isView(all.data))) throw new TypeError("createImageBitmap needs an image");
     let picture = rest.length >= 4 ? cropped(all, ...rest.map((v) => Math.trunc(v))) : cropped(all, 0, 0, all.width, all.height);
     if (options.imageOrientation === "flipY") picture = flipped(picture);
-    if (options.premultiplyAlpha !== "none" && !(source instanceof ImageBitmap)) bf.premultiply(picture.data.buffer);
+    picture.premultiplied = source instanceof ImageBitmap ? source._picture.premultiplied : options.premultiplyAlpha !== "none";
+    if (picture.premultiplied && !(source instanceof ImageBitmap)) bf.premultiply(picture.data.buffer);
+    return new ImageBitmap(picture);
+  };
+  bf.bitmapOf = (canvas) => {
+    const picture = { ...canvasPixels(canvas), premultiplied: true };
+    bf.premultiply(picture.data.buffer);
     return new ImageBitmap(picture);
   };
 
@@ -106,6 +116,7 @@
     return error;
   };
   bf.context = (canvas, kind, options) => {
+    if (kind === "2d") return bf.context2d(canvas, options);
     if (kind === "webgl" || kind === "experimental-webgl") throw refused(kind, ". Use \"webgl2\"");
     if (kind !== "webgl2") throw refused(kind, "");
     shape();

@@ -1,0 +1,116 @@
+namespace canvas2d
+
+const DEADLINE_EVERY: u64 = 32
+
+pub struct Boards {
+    known: Map<u64, Board>
+    book: Book
+    outlines: text.Outlines
+    scratch: Scratch
+    ops: Vec<u8>
+    bytes: Vec<u8>
+}
+
+pub fn Boards.new() -> Boards {
+    Boards {
+        known: Map.new<u64, Board>()
+        book: Book { pictures: Map.new<u64, web.paint.Source>(), filters: [[]], fonts: [text.TextStyle { families: ["sans-serif"], size: 10.0 }] }
+        outlines: text.Outlines.new(), scratch: Scratch.new(), ops: [], bytes: []
+    }
+}
+
+pub fn Boards.shown_bytes(b: Boards, nodes: [u64]) -> u64 {
+    let total: u64 = 0
+    for board in b.known.values_view() { for node in nodes { if board.node == node { total += board.bytes() } } }
+    total
+}
+
+pub fn Boards.is_empty(b: Boards) -> bool { b.known.len() == 0 }
+
+pub fn Boards.add_picture(mut b: Boards, id: u64, move source: web.paint.Source) { b.book.pictures.insert(id, move source) }
+
+pub fn Boards.add_filters(mut b: Boards, value: str) -> Option<u64> {
+    let list = web.css.filters(value, web.css.Units { em: 10.0 }) ?? return .None
+    if list.is_empty() { return .Some(0) }
+    b.book.filters.push(move list)
+    .Some(b.book.filters.len() - 1)
+}
+
+pub fn Boards.add_font(mut b: Boards, value: str, fonts: text.FontSet) -> str needs { text.Shaper } {
+    let style = font_from(value) ?? return ""
+    let out = "${b.book.fonts.len()}\u{1f}${font_text(style)}"
+    for name in fonts.resolve(style).missing { out.push("\u{1f}${notice_text(.MissingFamily { family: name.clone() })}") }
+    b.book.fonts.push(move style)
+    out
+}
+
+pub fn Boards.measure(mut b: Boards, id: u64, value: str, fonts: text.FontSet) -> str needs { text.Shaper } {
+    if b.known.get_view(id) is .Some(board) {
+        let style = b.book.fonts[board.state.font].clone()
+        let words = set_words(value, style, board.state.spacing, fonts, mut b.outlines)
+        return measured(words, style, board.state, fonts)
+    }
+    ""
+}
+
+pub fn Boards.notices(mut b: Boards, font: u64, value: str, fonts: text.FontSet) -> str needs { text.Shaper } {
+    let words = set_words(value, b.book.fonts[std.num.min(font, b.book.fonts.len() - 1)], 0.0, fonts, mut b.outlines)
+    std.text.join([notice_text(n) for n in words.notices if !(n is .MissingFamily { .. })], "\u{1e}")
+}
+
+pub fn Boards.matrix(b: Boards, id: u64) -> str {
+    if b.known.get_view(id) is .Some(board) {
+        let m = board.state.m
+        return "${m.a} ${m.b} ${m.c} ${m.d} ${m.e} ${m.f}"
+    }
+    "1 0 0 1 0 0"
+}
+
+pub fn Boards.board_of(b: Boards, node: u64) -> Option<u64> {
+    for id in b.known.keys_view() { if b.known.get_view(id) is .Some(board) && board.node == node { return .Some(id) } }
+    .None
+}
+
+pub fn Boards.old_frame(b: Boards, id: u64) -> u64 { if b.known.get_view(id) is .Some(board) && !board.fresh { board.frame } else { 0 } }
+
+pub fn Boards.image(mut b: Boards, id: u64) -> Option<view canvas.Image> {
+    if b.known.get_view(id) is .Some(board) && board.opaque && board.fresh {
+        let own = b.known.remove(id) ?? return .None
+        own.show_alpha()
+        b.known.insert(id, move own)
+    }
+    if b.known.get_view(id) is .Some(board) { board.source.levels.get_view(0) } else { .None }
+}
+
+pub fn Boards.keep(mut b: Boards, id: u64, frame: u64) -> u64 {
+    let board = b.known.remove(id) ?? return 0
+    let old = board.frame
+    board.frame = frame
+    board.fresh = false
+    b.known.insert(id, move board)
+    old
+}
+
+pub fn Boards.picture_bytes(b: Boards, id: u64) -> Vec<u8> {
+    if b.book.pictures.get_view(id) is .Some(source) { return bytes_of(source.levels[0], 0, 0, source.levels[0].w, source.levels[0].h) }
+    []
+}
+
+pub fn Boards.read(mut b: Boards, id: u64, x: i64, y: i64, w: u64, h: u64) -> Vec<u8> {
+    if b.image(id) is .Some(img) { bytes_of(img, x, y, w, h) } else { Vec.filled<u8>(w * h * 4, 0) }
+}
+
+fn bytes_of(img: canvas.Image, x: i64, y: i64, w: u64, h: u64) -> Vec<u8> {
+    let out = Vec.filled<u8>(w * h * 4, 0)
+    let to = out.slice_mut(0, w * h * 4)
+    for row in 0..h {
+        let from = row.to_i64() + y
+        if from < 0 || from >= img.h.to_i64() { continue }
+        for col in 0..w {
+            let at = col.to_i64() + x
+            if at < 0 || at >= img.w.to_i64() { continue }
+            std.bytes.store_u32_le_slice(mut to, (row * w + col) * 4, straight(std.bytes.load_u32_le(img.px, (from.to_u64() * img.w + at.to_u64()) * 4)))
+        }
+    }
+    out
+}

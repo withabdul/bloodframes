@@ -1,0 +1,127 @@
+namespace script
+
+const FOREVER: f64 = 1.0e9
+const READ_AHEAD: u64 = 8
+
+struct Screen { node: u64, batch: media.video.Batch, first: u64, count: u64, shown: u64 }
+
+fn number_in(parts: [str], i: u64) -> f64 { if i < parts.len() { std.num.parse_f64(parts[i]) ?? 0.0 } else { 0.0 } }
+
+fn color_text(c: web.style.Rgba) -> str { "${c.r} ${c.g} ${c.b} ${c.a}" }
+
+fn Scripted.draw_reply(mut s: Scripted, kind: str, rest: str) -> Option<Vec<u8>> needs { std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } fails { media.Failure } {
+    let parts = fields(rest, FIELD)
+    let id = id_of(parts[0])
+    match kind {
+        "pen-read" => return .Some(s.boards.read(id, number_in(parts, 1).to_i64(), number_in(parts, 2).to_i64(), id_of(parts[3]), id_of(parts[4])))
+        "pen-picture-bytes" => return .Some(s.boards.picture_bytes(id))
+        "path-code" => return .Some(canvas2d.path_numbers(rest))
+        _ => {}
+    }
+    let text: str = match kind {
+        "draw" => {
+            s.draw()?
+            ""
+        }
+        "pen-color" => if web.css.color(web.css.lower(rest.trim()), web.style.Rgba { a: 1.0 }) is .Some(c) { color_text(c) } else { "" }
+        "pen-filter" => if s.boards.add_filters(rest) is .Some(index) { "$index" } else { "" }
+        "pen-font" => s.boards.add_font(rest, s.assets.fonts)
+        "pen-notices" => s.boards.notices(id, parts[1], s.assets.fonts)
+        "pen-measure" => s.boards.measure(id, parts[1], s.assets.fonts)
+        "pen-matrix" => s.boards.matrix(id)
+        "pen-point" => {
+            let at = canvas.pt(number_in(parts, 1), number_in(parts, 2))
+            if s.boards.contains(id, at, parts[3] == "1", parts[4] == "1", parts[5] == "1") { "1" } else { "0" }
+        }
+        "pen-picture" => {
+            s.show_picture(id, parts[1])?
+            ""
+        }
+        "video-size" => if s.media_of(id) is .Some(m) { "${m.info.width} ${m.info.height}" } else { "0 0" }
+        "pen-video" => {
+            s.show_video(id, id_of(parts[1]))?
+            ""
+        }
+        _ => return .None
+    }
+    .Some(std.bytes.of_str(text))
+}
+
+fn Scripted.draw(mut s: Scripted) needs { text.Shaper, ScriptHost } fails { media.Failure } {
+    let handle = s.engine.handle
+    s.boards.ops = Vec.filled<u8>(ScriptHost.drawing_size(handle, 0), 0)
+    s.boards.bytes = Vec.filled<u8>(ScriptHost.drawing_size(handle, 1), 0)
+    ScriptHost.copy_drawing(handle, 0, mut s.boards.ops)
+    ScriptHost.copy_drawing(handle, 1, mut s.boards.bytes)
+    if !s.boards.play(s.assets.fonts, if s.loading { s.engine.limits.setup_ms } else { s.engine.limits.frame_ms }) { fail refuse("the canvas drawing took too long and was stopped") }
+}
+
+fn Scripted.show_picture(mut s: Scripted, id: u64, url: str) needs { std.sys.Fs, std.sys.Process } fails { media.Failure } {
+    let index = s.assets.shelves.shelf.urls.lookup(url)
+    if index is .Some(i) && i < s.assets.shelves.stills.len() {
+        s.boards.add_picture(id, s.assets.shelves.stills[i].clone())
+        return
+    }
+    let .Some(path) = s.assets.paths.lookup(url) else { fail too_late(url) }
+    s.boards.add_picture(id, web.paint.Source.flat(media.images.decode(path)?))
+}
+
+fn Scripted.keep_paths(mut s: Scripted) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } {
+    if s.boards.is_empty() { return }
+    for url in s.assets.shelves.shelf.urls.keys() {
+        if s.assets.paths.contains(url) { continue }
+        if (try s.assets.store.locate("", url)) is .Ok(path) { s.assets.paths.insert(url.clone(), path) }
+    }
+}
+
+fn Scripted.media_of(s: Scripted, node: u64) -> Option<web.sources.Media> {
+    for m in s.assets.media { if m.node == node { return .Some(m.clone()) } }
+    .None
+}
+
+fn even_size(v: u64) -> u64 { std.num.max(v + v % 2, 2) }
+
+fn Scripted.show_video(mut s: Scripted, node: u64, picture: u64) needs { std.sys.Process } fails { media.Failure } {
+    let .Some(m) = s.media_of(node) else { fail refuse("the video has no file") }
+    let start = s.page.clock.start_of(node)
+    let fps = s.fps
+    let frame = std.f64.round(std.f64.max(s.now.time, start) * fps.to_f64()).to_u64()
+    if frame.to_f64() / fps.to_f64() < start { frame += 1 }
+    let index: u64 = 0
+    while index < s.screens.len() && s.screens[index].node != node { index += 1 }
+    if index == s.screens.len() { s.screens.push(Screen { node, batch: media.video.Batch.empty(), first: 0, count: 0, shown: std.u64.MAX }) }
+    let screen = s.screens[index].clone()
+    if screen.shown == frame { return }
+    if frame < screen.first || frame >= screen.first + screen.count {
+        let clip = media.video.Clip { path: m.path.clone(), info: m.info.clone(), start, duration: FOREVER, media_start: m.offset, rate: m.rate, width: even_size(m.info.width), height: even_size(m.info.height) }
+        let reel = media.video.Reel.new([move clip], fps)?
+        let count = if frame == screen.first + screen.count { READ_AHEAD } else { 1 }
+        let loaded = try reel.load(frame, count)
+        reel.close()
+        screen = Screen { node, batch: loaded?, first: frame, count, shown: frame }
+    }
+    if screen.batch.image(0, frame) is .Some(img) { s.boards.add_picture(picture, web.paint.Source.flat(img.to_owned())) }
+    screen.shown = frame
+    s.screens[index] = move screen
+}
+
+fn Scripted.board_frame(mut s: Scripted, node: u64) -> u64 needs { ScriptHost } {
+    let .Some(id) = s.boards.board_of(node) else { return 0 }
+    let frame = s.boards.old_frame(id)
+    if frame == 0 {
+        if s.boards.image(id) is .Some(img) { frame = ScriptHost.keep(s.engine.handle, img.w.to_u32(), img.h.to_u32(), img.px) }
+        if frame == 0 { return 0 }
+        let old = s.boards.keep(id, frame)
+        if old != 0 { ScriptHost.release(s.engine.handle, old) }
+    }
+    ScriptHost.hold(frame)
+    frame
+}
+
+pub fn Scripted.canvas_bytes(s: Scripted) -> u64 needs { ScriptHost } {
+    if s.engine.handle == 0 { return 0 }
+    let nodes: Vec<u64> = if s.boards.is_empty() { [] } else { [node for node in s.page.order if s.page.document.tag(node) == "canvas"] }
+    ScriptHost.canvas_bytes(s.engine.handle) + s.boards.shown_bytes(nodes)
+}
+
+pub fn Scripted.set_fps(mut s: Scripted, fps: u64) { s.fps = fps }

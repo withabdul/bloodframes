@@ -15,5 +15,7 @@ uint64_t bfgl_shoot(BfGlHost *h, uint64_t node);
 uint32_t bfgl_settle(BfGlHost *h);
 uint64_t bfgl_frame_bytes(BfGlHost *h);
 void bfgl_release(BfGlHost *h, uint64_t frame);
+uint64_t bfgl_frame_size(uint64_t frame);
+void bfgl_copy_frame(uint64_t frame, uint8_t *out, size_t length);
 
 #endif

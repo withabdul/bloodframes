@@ -1,0 +1,434 @@
+namespace canvas2d
+
+const LARGEST_SIGMA: f64 = 500.0
+const LARGEST_REACH: f64 = 4000.0
+
+@derive(Copy)
+struct Shade { color: web.style.Rgba, blur: f64, x: f64, y: f64 }
+
+struct State {
+    m: canvas.Affine = canvas.Affine {}
+    fill: Style = .Color(web.style.Rgba { a: 1.0 })
+    stroke: Style = .Color(web.style.Rgba { a: 1.0 })
+    alpha: f64 = 1.0
+    mode: u64 = 0
+    width: f64 = 1.0
+    cap: Cap = .Butt
+    join: Join = .Miter
+    miter: f64 = 10.0
+    dash: Vec<f64> = []
+    dash_from: f64 = 0.0
+    shade: Shade = Shade { color: web.style.Rgba {}, blur: 0.0, x: 0.0, y: 0.0 }
+    filters: u64 = 0
+    smooth: bool = true
+    font: u64 = 0
+    spacing: f64 = 0.0
+    align: u64 = 0
+    baseline: u64 = 0
+    clip: u64 = 0
+}
+
+struct Saved { state: State, paints: u64, clips: u64 }
+
+struct Scratch { acc: Vec<f32>, cov: Vec<u8>, open: Vec<u8>, line: Vec<u8>, spare: Vec<u8>, trail: Trail }
+
+struct Board {
+    node: u64
+    opaque: bool
+    source: web.paint.Source
+    state: State
+    saved: Vec<Saved>
+    paints: Vec<Paint>
+    clips: Vec<web.paint.Clip>
+    trail: Trail
+    blank: bool
+    fresh: bool
+    frame: u64
+}
+
+fn Scratch.new() -> Scratch { Scratch { acc: [], cov: [], open: [], line: [], spare: [], trail: Trail.new() } }
+
+fn Board.new(node: u64, w: u64, h: u64, opaque: bool) -> Board {
+    let b = Board { node, opaque, source: web.paint.Source { levels: [] }, state: State {}, saved: [], paints: [], clips: [], trail: Trail.new(), blank: false, fresh: false, frame: 0 }
+    b.resize(w, h)
+    b
+}
+
+fn Board.width(b: Board) -> u64 { b.source.levels[0].w }
+
+fn Board.height(b: Board) -> u64 { b.source.levels[0].h }
+
+fn Board.bytes(b: Board) -> u64 { b.width() * b.height() * 4 }
+
+fn Board.resize(mut b: Board, w: u64, h: u64) {
+    if !(b.blank && b.width() == w && b.height() == h) { b.source = web.paint.Source.flat(canvas.Image.blank(w, h)) }
+    b.state = State {}
+    b.saved.clear()
+    b.paints.clear()
+    b.clips.clear()
+    b.clips.push(web.paint.Clip { area: canvas.Region { x0: 0, y0: 0, x1: w, y1: h }, cov: [] })
+    b.trail.clear()
+    b.blank = true
+    b.fresh = true
+}
+
+fn Board.save(mut b: Board) { b.saved.push(Saved { state: b.state.clone(), paints: b.paints.len(), clips: b.clips.len() }) }
+
+fn Board.restore(mut b: Board) {
+    let old = b.saved.pop() ?? return
+    b.paints.truncate(old.paints)
+    b.clips.truncate(old.clips)
+    b.state = old.state.clone()
+}
+
+fn Board.set_paint(mut b: Board, stroke: bool, move paint: Paint) {
+    let floor = if b.saved.is_empty() { 0 } else { b.saved[b.saved.len() - 1].paints }
+    let own = if stroke { b.state.stroke } else { b.state.fill }
+    let index = b.paints.len()
+    if own is .Kept(i) && i >= floor {
+        index = i
+        b.paints[i] = move paint
+    } else { b.paints.push(move paint) }
+    if stroke { b.state.stroke = .Kept(index) } else { b.state.fill = .Kept(index) }
+}
+
+fn Board.touch(mut b: Board) {
+    if b.source.levels.len() > 1 { b.source.levels.truncate(1) }
+    b.blank = false
+    b.fresh = true
+}
+
+fn Board.show_alpha(mut b: Board) {
+    if !b.opaque || !b.fresh { return }
+    let px = b.source.levels[0].px.slice_mut(0, b.width() * b.height() * 4)
+    for i in 0..px.len() / 4 { std.bytes.store_u32_le_slice(mut px, i * 4, std.bytes.load_u32_le(px, i * 4) | 0xff000000) }
+}
+
+fn Board.narrow(mut b: Board, path: canvas.Path, even_odd: bool, mut s: Scratch) {
+    let floor = if b.saved.is_empty() { 1 } else { b.saved[b.saved.len() - 1].clips }
+    let next = narrowed(b.clips[b.state.clip], path, even_odd, mut s)
+    if b.state.clip >= floor {
+        b.clips[b.state.clip] = move next
+        return
+    }
+    b.clips.push(move next)
+    b.state.clip = b.clips.len() - 1
+}
+
+fn narrowed(clip: web.paint.Clip, path: canvas.Path, even_odd: bool, mut s: Scratch) -> web.paint.Clip {
+    let nothing = canvas.Region { x0: clip.area.x0, y0: clip.area.y0, x1: clip.area.x0, y1: clip.area.y0 }
+    let r = canvas.path_region(path, clip.area) ?? return web.paint.Clip { area: nothing, cov: [] }
+    if clip.cov.is_empty() && web.paint.straight_box(path) is .Some(box) && web.paint.on_grid(box) {
+        let area = web.paint.region_in(web.paint.Box { x0: std.f64.round(box.x0), y0: std.f64.round(box.y0), x1: std.f64.round(box.x1), y1: std.f64.round(box.y1) }, clip.area)
+        return web.paint.Clip { area, cov: [] }
+    }
+    let wide = r.x1 - r.x0
+    let cov = Vec.filled<u8>(wide * (r.y1 - r.y0), 0)
+    let shape = web.paint.prepare(path, r, mut s.acc)
+    for y in r.y0..r.y1 {
+        let base = (y - r.y0) * wide
+        web.paint.shape_row(shape, r, y, even_odd, mut s.acc, mut cov[base..base + wide])
+        clip.limit_row(r, y, mut cov[base..base + wide])
+    }
+    web.paint.Clip { area: r, cov: move cov }
+}
+
+fn Board.ink(mut b: Board, style: Style, m: canvas.Affine, pictures: Map<u64, web.paint.Source>) -> Ink {
+    match style {
+        .Color(c) => if c.a > 0.0 { .Flat(web.paint.pack(c)) } else { .Clear }
+        .Kept(index) => {
+            let empty = Paint.Pattern(Pattern { picture: 0, across: false, down: false, m })
+            let paint = std.mem.replace(mut b.paints[index], move empty)
+            match move paint {
+                .Pattern(p) => {
+                    b.paints[index] = .Pattern(p)
+                    pattern_ink(p, m, b.state.smooth, pictures)
+                }
+                .Gradient(g) => {
+                    let ink = g.ink(index, m)
+                    b.paints[index] = .Gradient(move g)
+                    ink
+                }
+            }
+        }
+    }
+}
+
+fn pattern_ink(p: Pattern, m: canvas.Affine, smooth: bool, pictures: Map<u64, web.paint.Source>) -> Ink {
+    let own = m.then(p.m)
+    if !can_undo(own) { return .Clear }
+    if pictures.get_view(p.picture) is .Some(source) {
+        let img = source.levels[0]
+        let s = web.paint.Sampler { level: 0, blend: 0, map: own.inverse(), x0: 0.0, y0: 0.0, x1: img.w.to_f64(), y1: img.h.to_f64() }
+        if img.w == 0 || img.h == 0 { return .Clear }
+        let tile = Tile { source: s, across: p.across, down: p.down }
+        return if smooth { .Tiled(tile) } else { .SharpTiled(tile) }
+    }
+    .Clear
+}
+
+fn Style.picture(style: Style, paints: [Paint]) -> u64 {
+    if style is .Kept(index) && paints[index] is .Pattern(p) { p.picture } else { 0 }
+}
+
+fn has_shade(s: State) -> bool { s.shade.color.a > 0.0 && (s.shade.blur > 0.0 || s.shade.x != 0.0 || s.shade.y != 0.0) }
+
+fn is_plain(s: State) -> bool { s.filters == 0 && !has_shade(s) }
+
+fn Board.lay_row(mut b: Board, clip: u64, mode: u64, r: canvas.Region, y: u64, ink: Ink, source: web.paint.Source, mut s: Scratch) {
+    let wide = r.x1 - r.x0
+    let base = (y * b.source.levels[0].w + r.x0) * 4
+    let even: Option<u32> = if mode == SOURCE_OVER { ink.even_color(b.paints, y) } else { .None }
+    if even is .Some(color) {
+        b.clips[clip].limit_row(r, y, mut s.cov[0..wide])
+        web.paint.lay_flat(mut b.source.levels[0].px[base..base + wide * 4], s.cov[0..wide], color)
+        return
+    }
+    web.paint.grow(mut s.line, wide * 4)
+    ink.row(b.paints, source, r.x0, y, mut s.line[0..wide * 4], mut s.spare)
+    if fills_clip(mode) {
+        web.paint.grow(mut s.open, wide)
+        for i in 0..wide { s.open[i] = 255 }
+        b.clips[clip].limit_row(r, y, mut s.open[0..wide])
+        mode_row(mode, mut b.source.levels[0].px[base..base + wide * 4], s.cov[0..wide], s.line[0..wide * 4], s.open[0..wide])
+        return
+    }
+    b.clips[clip].limit_row(r, y, mut s.cov[0..wide])
+    match mode {
+        SOURCE_OVER => web.paint.lay_row(mut b.source.levels[0].px[base..base + wide * 4], s.cov[0..wide], s.line[0..wide * 4])
+        LIGHTER => add_row(mut b.source.levels[0].px[base..base + wide * 4], s.cov[0..wide], s.line[0..wide * 4])
+        _ => mode_row(mode, mut b.source.levels[0].px[base..base + wide * 4], s.cov[0..wide], s.line[0..wide * 4], [])
+    }
+}
+
+fn Board.lay_shape(mut b: Board, path: canvas.Path, even_odd: bool, ink: Ink, source: web.paint.Source, mut s: Scratch) {
+    let clip = b.state.clip
+    let mode = b.state.mode
+    let area = b.clips[clip].area
+    if web.paint.no_area(area) || (ink is .Clear && mode == SOURCE_OVER) { return }
+    let found = canvas.path_region(path, area)
+    let r = if fills_clip(mode) { area } else { found ?? return }
+    let inner = found ?? canvas.Region { x0: r.x0, y0: r.y0, x1: r.x0, y1: r.y0 }
+    let shape = web.paint.prepare(path, inner, mut s.acc)
+    let wide = r.x1 - r.x0
+    web.paint.grow(mut s.cov, wide)
+    b.touch()
+    for y in r.y0..r.y1 {
+        if fills_clip(mode) { for i in 0..wide { s.cov[i] = 0 } }
+        if y >= inner.y0 && y < inner.y1 {
+            web.paint.shape_row(shape, inner, y, even_odd, mut s.acc, mut s.cov[inner.x0 - r.x0..inner.x1 - r.x0])
+            web.paint.fade_row(mut s.cov[inner.x0 - r.x0..inner.x1 - r.x0], b.state.alpha)
+        }
+        b.lay_row(clip, mode, r, y, ink, source, mut s)
+    }
+}
+
+fn shifted(path: canvas.Path, x: f64, y: f64) -> canvas.Path { canvas.Path { pts: [canvas.pt(p.x + x, p.y + y) for p in path.pts], starts: path.starts.clone() } }
+
+fn path_box(path: canvas.Path) -> web.paint.Box {
+    let box = web.paint.Box {}
+    for p in path.pts { box.add(p) }
+    box
+}
+
+fn rounded_out(b: web.paint.Box) -> web.paint.Box { web.paint.Box { x0: std.f64.floor(b.x0), y0: std.f64.floor(b.y0), x1: std.f64.ceil(b.x1), y1: std.f64.ceil(b.y1) } }
+
+struct Layer { source: web.paint.Source, at: canvas.Pt }
+
+fn Board.layer(mut b: Board, path: canvas.Path, even_odd: bool, style: Look, needed: web.paint.Box, source: web.paint.Source, book: Book, mut s: Scratch) -> Option<Layer> {
+    let filters = book.filters[b.state.filters].view_of()
+    let reach = std.f64.min(web.paint.blur_reach(filters, 1.0), LARGEST_REACH)
+    let box = rounded_out(path_box(path).meet(needed.grown(reach))).grown(reach)
+    if box.is_empty() { return .None }
+    let size = canvas.Region { x0: 0, y0: 0, x1: (box.x1 - box.x0).to_u64(), y1: (box.y1 - box.y0).to_u64() }
+    let image = canvas.Image.blank(size.x1, size.y1)
+    let ink = b.look_ink(style, canvas.Affine { e: -box.x0, f: -box.y0 }, source, book.pictures)
+    let own = shifted(path, -box.x0, -box.y0)
+    if !(ink is .Clear) && canvas.path_region(own, size) is .Some(r) {
+        let shape = web.paint.prepare(own, r, mut s.acc)
+        let wide = r.x1 - r.x0
+        web.paint.grow(mut s.cov, wide)
+        web.paint.grow(mut s.line, wide * 4)
+        for y in r.y0..r.y1 {
+            web.paint.shape_row(shape, r, y, even_odd, mut s.acc, mut s.cov[0..wide])
+            ink.row(b.paints, source, r.x0, y, mut s.line[0..wide * 4], mut s.spare)
+            let base = (y * image.w + r.x0) * 4
+            web.paint.lay_row(mut image.px[base..base + wide * 4], s.cov[0..wide], s.line[0..wide * 4])
+        }
+    }
+    for filter in filters { web.paint.apply_filter(mut image, filter, 1.0) }
+    .Some(Layer { source: web.paint.Source.flat(move image), at: canvas.pt(box.x0, box.y0) })
+}
+
+fn Board.lay_layer(mut b: Board, layer: Layer, mut s: Scratch) {
+    let clip = b.state.clip
+    let mode = b.state.mode
+    let area = b.clips[clip].area
+    let box = web.paint.Box { x0: layer.at.x, y0: layer.at.y, x1: layer.at.x + layer.source.levels[0].w.to_f64(), y1: layer.at.y + layer.source.levels[0].h.to_f64() }
+    let inner = web.paint.region_in(box, area)
+    let r = if fills_clip(mode) { area } else { inner }
+    if web.paint.no_area(r) { return }
+    let wide = r.x1 - r.x0
+    web.paint.grow(mut s.cov, wide)
+    b.touch()
+    let sampler = web.paint.Sampler { level: 0, blend: 0, map: canvas.Affine { e: -layer.at.x, f: -layer.at.y }, x0: 0.0, y0: 0.0, x1: layer.source.levels[0].w.to_f64(), y1: layer.source.levels[0].h.to_f64() }
+    for y in r.y0..r.y1 {
+        for i in 0..wide { s.cov[i] = 0 }
+        if y >= inner.y0 && y < inner.y1 { for x in inner.x0..inner.x1 { s.cov[x - r.x0] = 255 } }
+        web.paint.fade_row(mut s.cov[0..wide], b.state.alpha)
+        b.lay_row(clip, mode, r, y, .Smooth(sampler), layer.source, mut s)
+    }
+}
+
+fn shade_plane(layer: Layer, box: web.paint.Box, shrink: u64) -> web.paint.Plane {
+    let w = std.f64.ceil((box.x1 - box.x0) / shrink.to_f64()).to_u64() + 1
+    let h = std.f64.ceil((box.y1 - box.y0) / shrink.to_f64()).to_u64() + 1
+    let px = Vec.filled<f32>(w * h, 0.0)
+    let share = 1.0 / (shrink * shrink).to_f32()
+    let left = (layer.at.x - box.x0).to_i64()
+    let top = (layer.at.y - box.y0).to_i64()
+    let image = layer.source.levels[0]
+    for y in 0..image.h {
+        let row = y.to_i64() + top
+        if row < 0 || row.to_u64() / shrink >= h { continue }
+        let base = row.to_u64() / shrink * w
+        for x in 0..image.w {
+            let v = image.px[(y * image.w + x) * 4 + 3]
+            let col = x.to_i64() + left
+            if v == 0 || col < 0 || col.to_u64() / shrink >= w { continue }
+            px[base + col.to_u64() / shrink] += v.to_f32() * share
+        }
+    }
+    web.paint.Plane { w, h, px: move px }
+}
+
+fn Board.cast(mut b: Board, layer: Layer, mut s: Scratch) {
+    let shade = b.state.shade
+    let clip = b.state.clip
+    let mode = b.state.mode
+    let sigma = std.f64.min(shade.blur * 0.5, LARGEST_SIGMA)
+    let reach = if sigma > 0.05 { std.f64.ceil(sigma * 3.0) + 1.0 } else { 0.0 }
+    let area = b.clips[clip].area
+    let whole = web.paint.Box { x0: layer.at.x, y0: layer.at.y, x1: layer.at.x + layer.source.levels[0].w.to_f64(), y1: layer.at.y + layer.source.levels[0].h.to_f64() }
+    let inner = web.paint.region_in(rounded_out(whole.grown(reach).moved(shade.x, shade.y)), area)
+    let r = if fills_clip(mode) { area } else { inner }
+    if web.paint.no_area(r) { return }
+    let shrink = web.paint.shrink_for(sigma)
+    let base = web.paint.Box { x0: inner.x0.to_f64(), y0: inner.y0.to_f64(), x1: inner.x1.to_f64(), y1: inner.y1.to_f64() }
+    let part_x = shade.x - std.f64.floor(shade.x)
+    let part_y = shade.y - std.f64.floor(shade.y)
+    let from = base.grown(reach + 1.0).moved(-std.f64.floor(shade.x), -std.f64.floor(shade.y))
+    let plane = shade_plane(layer, from, shrink)
+    if sigma > 0.05 { plane.blur(web.paint.kernel_for(sigma, shrink)) }
+    let ink = Ink.Flat(web.paint.pack(shade.color))
+    let wide = r.x1 - r.x0
+    let span = inner.x1 - inner.x0
+    let row = Vec.filled<f32>(plane.w, 0.0)
+    let level = Vec.filled<f32>(span, 0.0)
+    web.paint.grow(mut s.cov, wide)
+    b.touch()
+    let nothing = web.paint.Source { levels: [] }
+    for y in r.y0..r.y1 {
+        for i in 0..wide { s.cov[i] = 0 }
+        if y >= inner.y0 && y < inner.y1 && span > 0 {
+            plane.row_at((y - inner.y0).to_f64() + reach + 1.0 - part_y, shrink.to_f64(), mut row)
+            web.paint.stretch_row(row, reach + 1.0 - part_x, shrink.to_f64(), mut level)
+            web.paint.level_row(mut s.cov[inner.x0 - r.x0..inner.x1 - r.x0], level)
+            web.paint.fade_row(mut s.cov[inner.x0 - r.x0..inner.x1 - r.x0], b.state.alpha)
+        }
+        b.lay_row(clip, mode, r, y, ink, nothing, mut s)
+    }
+}
+
+enum Look {
+    Style(Style)
+    Picture { from: web.picture.Rect, to: web.picture.Rect, m: canvas.Affine }
+}
+
+struct Book { pictures: Map<u64, web.paint.Source>, filters: Vec<Vec<web.style.Filter>>, fonts: Vec<text.TextStyle> }
+
+fn Board.look_ink(mut b: Board, look: Look, shift: canvas.Affine, source: web.paint.Source, pictures: Map<u64, web.paint.Source>) -> Ink {
+    match look {
+        .Style(style) => b.ink(style, shift.then(b.state.m), pictures)
+        .Picture { from, to, m } => {
+            let s = web.paint.sampler_for(source, from, to, shift.then(m)) ?? return .Clear
+            if b.state.smooth { return .Smooth(s) }
+            .Sharp(web.paint.Sampler { level: 0, blend: 0, ..s })
+        }
+    }
+}
+
+fn Board.draw(mut b: Board, path: canvas.Path, even_odd: bool, look: Look, source: web.paint.Source, book: Book, mut s: Scratch) {
+    if b.state.alpha <= 0.0 && !fills_clip(b.state.mode) { return }
+    if is_plain(b.state) {
+        let ink = b.look_ink(look, canvas.Affine {}, source, book.pictures)
+        b.lay_shape(path, even_odd, ink, source, mut s)
+        return
+    }
+    let area = web.paint.box_of(b.clips[b.state.clip].area)
+    let empty = Layer { source: web.paint.Source.flat(canvas.Image.blank(0, 0)), at: canvas.pt(0.0, 0.0) }
+    if has_shade(b.state) {
+        let shade = b.state.shade
+        let needed = area.moved(-shade.x, -shade.y).grown(std.f64.ceil(std.f64.min(shade.blur * 0.5, LARGEST_SIGMA) * 3.0) + 2.0)
+        let layer = b.layer(path, even_odd, look, needed, source, book, mut s)
+        if layer is .Some(own) { b.cast(own, mut s) } else if fills_clip(b.state.mode) { b.cast(empty, mut s) }
+    }
+    if b.state.filters == 0 {
+        let ink = b.look_ink(look, canvas.Affine {}, source, book.pictures)
+        b.lay_shape(path, even_odd, ink, source, mut s)
+        return
+    }
+    let layer = b.layer(path, even_odd, look, area, source, book, mut s)
+    if layer is .Some(own) { b.lay_layer(own, mut s) } else if fills_clip(b.state.mode) { b.lay_layer(empty, mut s) }
+}
+
+fn Board.wipe(mut b: Board, r: canvas.Region) {
+    b.touch()
+    let w = b.width()
+    let whole = r.x1 - r.x0 == w && r.y1 - r.y0 == b.height()
+    let wide = (r.x1 - r.x0) * 4
+    for y in r.y0..r.y1 {
+        let base = (y * w + r.x0) * 4
+        let line = b.source.levels[0].px.slice_mut(base, base + wide)
+        for v in mut line { v = 0 }
+    }
+    b.blank = whole
+}
+
+fn Board.erase(mut b: Board, path: canvas.Path, mut s: Scratch) {
+    let clip = b.state.clip
+    let r = canvas.path_region(path, b.clips[clip].area) ?? return
+    if b.blank { return }
+    let wide = r.x1 - r.x0
+    if b.clips[clip].cov.is_empty() && web.paint.straight_box(path) is .Some(box) && web.paint.on_grid(box) {
+        b.wipe(r)
+        return
+    }
+    let shape = web.paint.prepare(path, r, mut s.acc)
+    web.paint.grow(mut s.cov, wide)
+    b.touch()
+    for y in r.y0..r.y1 {
+        web.paint.shape_row(shape, r, y, false, mut s.acc, mut s.cov[0..wide])
+        b.clips[clip].limit_row(r, y, mut s.cov[0..wide])
+        let base = (y * b.source.levels[0].w + r.x0) * 4
+        erase_row(mut b.source.levels[0].px[base..base + wide * 4], s.cov[0..wide])
+    }
+}
+
+fn Board.nib(b: Board) -> Nib {
+    let state = b.state
+    Nib { radius: state.width * 0.5, cap: state.cap, join: state.join, miter: state.miter, dash: state.dash.clone(), dash_from: state.dash_from, scale: state.m.size() }
+}
+
+fn Board.pattern(b: Board, style: Style) -> u64 { style.picture(b.paints) }
+
+fn Board.paint_path(mut b: Board, path: canvas.Path, even_odd: bool, stroke: bool, book: Book, mut s: Scratch) {
+    let style = if stroke { b.state.stroke } else { b.state.fill }
+    let none = web.paint.Source { levels: [] }
+    let picture = b.pattern(style)
+    if picture != 0 && book.pictures.get_view(picture) is .Some(source) {
+        b.draw(path, even_odd, .Style(style), source, book, mut s)
+        return
+    }
+    b.draw(path, even_odd, .Style(style), none, book, mut s)
+}

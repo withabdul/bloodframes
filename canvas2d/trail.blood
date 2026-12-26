@@ -1,0 +1,236 @@
+namespace canvas2d
+
+const FARTHEST: f64 = 1.0e8
+const FLATNESS: f64 = 0.01
+const MOST_ARC_STEPS: f64 = 720.0
+const TINY: f64 = 1.0e-9
+
+struct Trail { path: canvas.Path, smooth: Vec<bool>, closed: Vec<bool>, ended: bool }
+
+fn Trail.new() -> Trail { Trail { path: canvas.Path.new(), smooth: [], closed: [], ended: false } }
+
+fn Trail.clear(mut t: Trail) {
+    t.path.pts.clear()
+    t.path.starts.clear()
+    t.smooth.clear()
+    t.closed.clear()
+    t.ended = false
+}
+
+fn Trail.is_empty(t: Trail) -> bool { t.path.pts.is_empty() }
+
+fn near_enough(v: f64) -> f64 { if std.f64.is_nan(v) { 0.0 } else { std.f64.clamp(v, -FARTHEST, FARTHEST) } }
+
+fn within_reach(p: canvas.Pt) -> canvas.Pt { canvas.pt(near_enough(p.x), near_enough(p.y)) }
+
+fn Trail.end_of(t: Trail, part: u64) -> u64 { if part + 1 < t.path.starts.len() { t.path.starts[part + 1] } else { t.path.pts.len() } }
+
+fn Trail.first(t: Trail) -> canvas.Pt { t.path.pts[t.path.starts[t.path.starts.len() - 1]] }
+
+fn Trail.last(t: Trail) -> canvas.Pt { t.path.pts[t.path.pts.len() - 1] }
+
+fn Trail.push(mut t: Trail, p: canvas.Pt, smooth: bool) {
+    t.path.pts.push(within_reach(p))
+    t.smooth.push(smooth)
+}
+
+fn Trail.move_to(mut t: Trail, p: canvas.Pt) {
+    t.path.starts.push(t.path.pts.len())
+    t.closed.push(false)
+    t.ended = false
+    t.push(p, false)
+}
+
+fn Trail.reopen(mut t: Trail) {
+    if t.ended { t.move_to(t.first()) }
+}
+
+fn Trail.line_to(mut t: Trail, p: canvas.Pt) {
+    if t.is_empty() {
+        t.move_to(p)
+        return
+    }
+    t.reopen()
+    t.push(p, false)
+}
+
+fn Trail.close(mut t: Trail) {
+    if t.is_empty() || t.ended { return }
+    t.closed[t.closed.len() - 1] = true
+    t.ended = true
+}
+
+fn Trail.start_curve(mut t: Trail, p: canvas.Pt) {
+    if t.is_empty() { t.move_to(p) } else { t.reopen() }
+}
+
+fn Trail.mark_curve(mut t: Trail, from: u64) {
+    while t.smooth.len() < t.path.pts.len() { t.smooth.push(true) }
+    for i in from..t.path.pts.len() { t.path.pts[i] = within_reach(t.path.pts[i]) }
+    if from < t.smooth.len() { t.smooth[t.smooth.len() - 1] = false }
+}
+
+fn Trail.quad_to(mut t: Trail, mid: canvas.Pt, to: canvas.Pt) {
+    t.start_curve(mid)
+    let from = t.path.pts.len()
+    t.path.quad(within_reach(mid), within_reach(to))
+    t.mark_curve(from)
+}
+
+fn Trail.cubic_to(mut t: Trail, a: canvas.Pt, b: canvas.Pt, to: canvas.Pt) {
+    t.start_curve(a)
+    let from = t.path.pts.len()
+    t.path.cubic(within_reach(a), within_reach(b), within_reach(to))
+    t.mark_curve(from)
+}
+
+fn sweep_of(from: f64, to: f64, back: bool) -> f64 {
+    let whole = std.f64.TAU
+    if !back && to - from >= whole { return whole }
+    if back && from - to >= whole { return -whole }
+    let span = std.f64.rem_euclid(to - from, whole)
+    if back && span > 0.0 { span - whole } else { span }
+}
+
+fn arc_steps(radius: f64, sweep: f64) -> u64 {
+    let slack = std.f64.min(FLATNESS / std.f64.max(radius, FLATNESS), 1.0)
+    let each = 2.0 * std.f64.acos(1.0 - slack)
+    std.f64.clamp(std.f64.ceil(std.f64.abs(sweep) / std.f64.max(each, 0.001)), 1.0, MOST_ARC_STEPS).to_u64()
+}
+
+fn Trail.oval(mut t: Trail, m: canvas.Affine, from: f64, sweep: f64) {
+    let radius = std.f64.max(std.f64.hypot(m.a, m.b), std.f64.hypot(m.c, m.d))
+    let steps = arc_steps(radius, sweep)
+    let start = m.apply(canvas.pt(std.f64.cos(from), std.f64.sin(from)))
+    t.line_to(start)
+    let step = sweep / steps.to_f64()
+    for i in 1..=steps {
+        let (sin, cos) = std.f64.sin_cos(from + step * i.to_f64())
+        t.push(m.apply(canvas.pt(cos, sin)), i < steps)
+    }
+}
+
+fn Trail.ellipse(mut t: Trail, m: canvas.Affine, at: canvas.Pt, rx: f64, ry: f64, turn: f64, from: f64, to: f64, back: bool) {
+    let (sin, cos) = std.f64.sin_cos(turn)
+    t.oval(m.then(canvas.Affine { a: cos * rx, b: sin * rx, c: -sin * ry, d: cos * ry, e: at.x, f: at.y }), from, sweep_of(from, to, back))
+}
+
+fn Trail.arc_to(mut t: Trail, m: canvas.Affine, corner: canvas.Pt, to: canvas.Pt, radius: f64) {
+    if t.is_empty() { t.move_to(m.apply(corner)) }
+    t.reopen()
+    if !can_undo(m) { return }
+    let from = m.inverse().apply(t.last())
+    let ax = from.x - corner.x
+    let ay = from.y - corner.y
+    let bx = to.x - corner.x
+    let by = to.y - corner.y
+    let a = std.f64.hypot(ax, ay)
+    let b = std.f64.hypot(bx, by)
+    let cross = ax * by - ay * bx
+    if radius <= 0.0 || a < TINY || b < TINY || std.f64.abs(cross) <= 0.0000001 * a * b {
+        t.line_to(m.apply(corner))
+        return
+    }
+    let cos = std.f64.clamp((ax * bx + ay * by) / (a * b), -1.0, 1.0)
+    let reach = radius * std.f64.sqrt((1.0 + cos) / (1.0 - cos))
+    let along = canvas.pt(corner.x + ax / a * reach, corner.y + ay / a * reach)
+    let side = if cross > 0.0 { 1.0 } else { -1.0 }
+    let center = canvas.pt(along.x - ay / a * radius * side, along.y + ax / a * radius * side)
+    let leave = canvas.pt(corner.x + bx / b * reach, corner.y + by / b * reach)
+    let start = std.f64.atan2(along.y - center.y, along.x - center.x)
+    let end = std.f64.atan2(leave.y - center.y, leave.x - center.x)
+    t.ellipse(m, center, radius, radius, 0.0, start, end, cross > 0.0)
+}
+
+fn Trail.rect(mut t: Trail, m: canvas.Affine, x: f64, y: f64, w: f64, h: f64) {
+    t.move_to(m.apply(canvas.pt(x, y)))
+    t.push(m.apply(canvas.pt(x + w, y)), false)
+    t.push(m.apply(canvas.pt(x + w, y + h)), false)
+    t.push(m.apply(canvas.pt(x, y + h)), false)
+    t.close()
+    t.move_to(m.apply(canvas.pt(x, y)))
+}
+
+fn Trail.corner(mut t: Trail, m: canvas.Affine, center: canvas.Pt, rx: f64, ry: f64, quarter: f64) {
+    if rx == 0.0 || ry == 0.0 {
+        t.line_to(m.apply(center))
+        return
+    }
+    t.oval(m.then(canvas.Affine { a: rx, d: ry, e: center.x, f: center.y }), quarter * std.f64.HALF_PI, std.f64.HALF_PI)
+}
+
+fn Trail.round_rect(mut t: Trail, m: canvas.Affine, v: [f64]) {
+    let x = v[0]
+    let y = v[1]
+    let w = v[2]
+    let h = v[3]
+    let r = [v[4 + i] for i in 0..8u64]
+    let flip_x = w < 0.0
+    let flip_y = h < 0.0
+    let wide = std.f64.abs(w)
+    let high = std.f64.abs(h)
+    let k: f64 = 1.0
+    for (size, sum) in [(wide, r[0] + r[2]), (wide, r[4] + r[6]), (high, r[1] + r[7]), (high, r[3] + r[5])] {
+        if sum > size { k = std.f64.min(k, size / sum) }
+    }
+    for i in 0..8u64 { r[i] = r[i] * k }
+    let own = m.then(canvas.Affine { a: if flip_x { -1.0 } else { 1.0 }, d: if flip_y { -1.0 } else { 1.0 }, e: x, f: y })
+    t.move_to(own.apply(canvas.pt(r[0], 0.0)))
+    t.line_to(own.apply(canvas.pt(wide - r[2], 0.0)))
+    t.corner(own, canvas.pt(wide - r[2], r[3]), r[2], r[3], 3.0)
+    t.line_to(own.apply(canvas.pt(wide, high - r[5])))
+    t.corner(own, canvas.pt(wide - r[4], high - r[5]), r[4], r[5], 0.0)
+    t.line_to(own.apply(canvas.pt(r[6], high)))
+    t.corner(own, canvas.pt(r[6], high - r[7]), r[6], r[7], 1.0)
+    t.line_to(own.apply(canvas.pt(0.0, r[1])))
+    t.corner(own, canvas.pt(r[0], r[1]), r[0], r[1], 2.0)
+    t.close()
+    t.move_to(own.apply(canvas.pt(0.0, 0.0)))
+}
+
+fn Trail.steps(mut t: Trail, m: canvas.Affine, steps: [web.picture.Step]) {
+    for step in steps {
+        match step {
+            .Move { x, y } => t.move_to(m.apply(canvas.pt(x, y)))
+            .Line { x, y } => t.line_to(m.apply(canvas.pt(x, y)))
+            .Quad { cx, cy, x, y } => t.quad_to(m.apply(canvas.pt(cx, cy)), m.apply(canvas.pt(x, y)))
+            .Cubic { ax, ay, bx, by, x, y } => t.cubic_to(m.apply(canvas.pt(ax, ay)), m.apply(canvas.pt(bx, by)), m.apply(canvas.pt(x, y)))
+            .Close => t.close()
+        }
+    }
+}
+
+fn can_undo(m: canvas.Affine) -> bool {
+    let det = std.f64.abs(m.a * m.d - m.b * m.c)
+    det > 0.000000000001 && std.f64.is_finite(det) && std.f64.is_finite(m.e) && std.f64.is_finite(m.f)
+}
+
+fn even_level(v: f64) -> f64 {
+    let left = v - 2.0 * std.f64.floor(v * 0.5)
+    if left > 1.0 { 2.0 - left } else { left }
+}
+
+fn Trail.contains(t: Trail, p: canvas.Pt, even_odd: bool) -> bool {
+    let winding: i64 = 0
+    for part in 0..t.path.starts.len() {
+        let from = t.path.starts[part]
+        let to = t.end_of(part)
+        for i in from..to {
+            let a = t.path.pts[i]
+            let b = t.path.pts[if i + 1 < to { i + 1 } else { from }]
+            if on_edge(a, b, p) { return true }
+            if (a.y <= p.y) == (b.y <= p.y) { continue }
+            let cross = a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x)
+            if cross > p.x { winding += if b.y > a.y { 1 } else { -1 } }
+        }
+    }
+    if even_odd { winding % 2 != 0 } else { winding != 0 }
+}
+
+fn on_edge(a: canvas.Pt, b: canvas.Pt, p: canvas.Pt) -> bool {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let square = dx * dx + dy * dy
+    let k = if square > 0.0 { std.f64.clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / square, 0.0, 1.0) } else { 0.0 }
+    std.f64.abs(a.x + dx * k - p.x) + std.f64.abs(a.y + dy * k - p.y) < 0.000001
+}
