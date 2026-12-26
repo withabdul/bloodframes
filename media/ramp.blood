@@ -1,0 +1,138 @@
+namespace media.ramp
+
+pub const SLOWEST: f64 = 0.1
+pub const FASTEST: f64 = 10.0
+pub const MOST_POINTS: u64 = 512
+
+const VIA_EDGE: f64 = 0.999
+const VIA_HEAVIEST: f64 = 1000000.0
+const TAIL: f64 = 30.0
+const CELL: f64 = 0.5
+const MOST_TERMS: u64 = 80
+const MOST_HALVINGS: u64 = 100
+
+const GAUSS: [(f64, f64); 5] = [
+    (-0.906179845938664, 0.23692688505618908), (-0.5384693101056831, 0.47862867049936647), (0.0, 0.5688888888888889)
+    (0.5384693101056831, 0.47862867049936647), (0.906179845938664, 0.23692688505618908)
+]
+
+@derive(Copy)
+pub struct Point { at: f64, speed: f64, curve: f64 = 0.0, via: Option<(f64, f64)> = .None }
+
+pub struct Ramp { points: Vec<Point> = [], sums: Vec<f64> = [], lead: f64 = 0.0, scale: f64 = 1.0, skipped: f64 = 0.0 }
+
+pub fn Ramp.new(move points: Vec<Point>) -> Ramp {
+    let sums: Vec<f64> = []
+    for i in 0..points.len() { sums.push(if i == 0 { points[0].at * points[0].speed } else { sums[i - 1] + travelled_between(points[i - 1], points[i], 1.0) }) }
+    Ramp { points: move points, sums: move sums }
+}
+
+pub fn Ramp.is_none(r: Ramp) -> bool { r.points.is_empty() }
+
+pub fn Ramp.steady(r: Ramp) -> Option<f64> {
+    if r.points.is_empty() { return .None }
+    for p in r.points { if p.speed != r.points[0].speed { return .None } }
+    .Some(r.points[0].speed)
+}
+
+fn travelled_between(a: Point, b: Point, x: f64) -> f64 {
+    let growth = std.f64.ln(b.speed / a.speed)
+    let share = if a.via is .Some(via) { Bow.through(via).travelled(growth, x) } else { eased(growth, std.f64.pow(2.0, 2.0 * a.curve), x) }
+    a.speed * (b.at - a.at) * share
+}
+
+fn eased(growth: f64, power: f64, x: f64) -> f64 {
+    if x <= 0.0 { return 0.0 }
+    let bent = growth * std.f64.pow(x, power)
+    let term: f64 = 1.0
+    let sum: f64 = 0.0
+    for n in 0..MOST_TERMS {
+        sum += term / (n.to_f64() * power + 1.0)
+        term *= bent / (n + 1).to_f64()
+        if std.f64.abs(term) < 1.0e-18 { break }
+    }
+    sum * x
+}
+
+@derive(Copy)
+struct Bow { x: f64, y: f64, weight: f64 }
+
+fn pull(v: f64) -> f64 { if v > 0.5 { (v - 0.5) / (VIA_EDGE - v) } else if v < 0.5 { (0.5 - v) / (v - (1.0 - VIA_EDGE)) } else { 0.0 } }
+
+fn heaviest(v: f64) -> f64 { if v >= 1.0 && v <= VIA_HEAVIEST { v } else if v < 1.0 && v >= 0.0 { 1.0 } else { VIA_HEAVIEST } }
+
+fn Bow.through(via: (f64, f64)) -> Bow {
+    let weight = std.f64.max(heaviest(pull(via.0)), heaviest(pull(via.1)))
+    Bow { x: via.0 + (via.0 - 0.5) / weight, y: via.1 + (via.1 - 0.5) / weight, weight }
+}
+
+fn Bow.along(b: Bow, corner: f64, q: f64) -> f64 { (2.0 * b.weight * corner * q + q * q) / (1.0 + 2.0 * b.weight * q + q * q) }
+
+fn Bow.place(b: Bow, x: f64) -> f64 {
+    let rest = 1.0 - x
+    let half = b.weight * (b.x - x)
+    let root = std.f64.sqrt(half * half + rest * x)
+    if half > 0.0 { x / (half + root) } else { (root - half) / rest }
+}
+
+fn Bow.step(b: Bow, growth: f64, z: f64) -> f64 {
+    let q = std.f64.exp(z)
+    let whole = 1.0 + 2.0 * b.weight * q + q * q
+    let slope = 2.0 * (b.weight * b.x + q + b.weight * (1.0 - b.x) * q * q) / (whole * whole)
+    std.f64.exp(growth * b.along(b.y, q)) * slope * q
+}
+
+fn Bow.travelled(b: Bow, growth: f64, x: f64) -> f64 {
+    let low = -std.f64.ln(2.0 * b.weight) - TAIL
+    let high = -low
+    let first = b.along(b.x, std.f64.exp(low))
+    if x <= first { return std.f64.max(x, 0.0) }
+    let last = b.along(b.x, std.f64.exp(high))
+    let end = if x >= last { high } else { std.f64.clamp(std.f64.ln(b.place(x)), low, high) }
+    let cells = std.num.max(std.f64.ceil((end - low) / CELL).to_u64(), 1)
+    let half = (end - low) / cells.to_f64() * 0.5
+    let sum = first
+    for i in 0..cells {
+        let middle = low + (2 * i + 1).to_f64() * half
+        for (at, weight) in GAUSS { sum += weight * half * b.step(growth, middle + at * half) }
+    }
+    if x > last { sum + (x - last) * std.f64.exp(growth) } else { sum }
+}
+
+fn Ramp.whole(r: Ramp, t: f64) -> f64 {
+    let last = r.points.len() - 1
+    if t <= r.points[0].at { return t * r.points[0].speed }
+    if t >= r.points[last].at { return r.sums[last] + (t - r.points[last].at) * r.points[last].speed }
+    let i = segment(r.points.len(), { i => r.points[i].at <= t })
+    let (a, b) = (r.points[i], r.points[i + 1])
+    r.sums[i] + travelled_between(a, b, (t - a.at) / (b.at - a.at))
+}
+
+fn segment(count: u64, starts_before: |u64| -> bool) -> u64 {
+    let low: u64 = 0
+    let high = count - 1
+    while high - low > 1 {
+        let middle = (low + high) / 2
+        if starts_before(middle) { low = middle } else { high = middle }
+    }
+    low
+}
+
+pub fn Ramp.seen_from(r: Ramp, lead: f64, scale: f64) -> Ramp { Ramp { points: r.points.clone(), sums: r.sums.clone(), lead, scale, skipped: r.whole(lead) } }
+
+pub fn Ramp.travelled(r: Ramp, seconds: f64) -> f64 { r.whole(r.lead + seconds * r.scale) - r.skipped }
+
+pub fn Ramp.time_to_play(r: Ramp, source: f64) -> f64 {
+    let last = r.points.len() - 1
+    if source <= r.sums[0] { return source / r.points[0].speed }
+    if source >= r.sums[last] { return r.points[last].at + (source - r.sums[last]) / r.points[last].speed }
+    let i = segment(r.points.len(), { i => r.sums[i] <= source })
+    let low = r.points[i].at
+    let high = r.points[i + 1].at
+    for _ in 0..MOST_HALVINGS {
+        let middle = (low + high) * 0.5
+        if middle <= low || middle >= high { break }
+        if r.whole(middle) <= source { low = middle } else { high = middle }
+    }
+    low
+}

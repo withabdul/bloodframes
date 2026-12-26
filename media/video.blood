@@ -7,6 +7,7 @@ const EXTENT_SECONDS: u64 = 60
 const MISSING: f64 = 0.5
 const BATCH_BYTES: u64 = 536870912
 const SHOWN_BYTES: u64 = 1073741824
+const RAMP_FRAMES: u64 = 256
 
 pub struct Info {
     width: u64
@@ -29,11 +30,12 @@ pub struct Clip {
     rate: f64 = 1.0
     loop_from: f64 = 0.0
     loops: bool = false
+    ramp: media.ramp.Ramp = media.ramp.Ramp {}
     width: u64
     height: u64
 }
 
-struct Reader { child: Vec<std.sys.IoChild>, spare: std.bytes.Bytes, next: u64, held: Option<canvas.Image>, checked: bool }
+struct Reader { child: Vec<std.sys.IoChild>, spare: std.bytes.Bytes, next: u64, end: u64, held: Option<canvas.Image>, checked: bool }
 
 struct Extent { last_picture: f64, picture_end: f64, end: f64 }
 
@@ -122,13 +124,15 @@ fn Clip.covers(c: Clip, frame: u64, fps: u64) -> bool {
     t >= c.start - 0.000001 && t < c.start + c.duration - 0.000001
 }
 
-fn Clip.media_time(c: Clip, frame: u64, fps: u64) -> f64 {
-    let at = c.media_start + (frame.to_f64() / fps.to_f64() - c.start) * c.rate
+pub fn Clip.time_at(c: Clip, seconds: f64) -> f64 {
+    let at = c.media_start + if c.ramp.is_none() { (seconds - c.start) * c.rate } else { c.ramp.travelled(seconds - c.start) }
     let round = c.info.duration - c.loop_from
     if !c.loops || round <= 0.0 || at < c.info.duration - EARLY { return at }
     let turns = std.f64.floor((at - c.loop_from + EARLY) / round)
     std.f64.max(at - turns * round, c.loop_from)
 }
+
+fn Clip.media_time(c: Clip, frame: u64, fps: u64) -> f64 { c.time_at(frame.to_f64() / fps.to_f64()) }
 
 fn Clip.turns_at(c: Clip, frame: u64, fps: u64) -> bool { c.loops && frame > 0 && c.media_time(frame, fps) < c.media_time(frame - 1, fps) }
 
@@ -160,20 +164,44 @@ fn alpha_decoder(info: Info) -> Option<str> {
     }
 }
 
-fn decode_args(c: Clip, at: f64, back: f64, held: bool, fps: u64) -> Vec<str> {
+fn first_shown(times: [f64], from: u64, to: u64) -> str {
+    if from == to { return "$from" }
+    let middle = (from + to) / 2
+    "if(lte(ld(0),${times[middle]}),${first_shown(times, from, middle)},${first_shown(times, middle + 1, to)})"
+}
+
+fn ramp_times(c: Clip, frame: u64, fps: u64) -> Vec<f64> {
+    let times: Vec<f64> = [c.media_time(frame, fps)]
+    for i in 1..RAMP_FRAMES {
+        let time = c.media_time(frame + i, fps)
+        if time < times[times.len() - 1] { break }
+        times.push(time)
+    }
+    times
+}
+
+struct Aim { seek: f64, clock: Vec<str>, retime: str }
+
+fn Clip.aim(c: Clip, at: f64, back: f64, frame: u64, fps: u64) -> Aim {
     let seek = std.f64.max(0.0, at - back)
+    if c.ramp.is_none() { return Aim { seek, clock: [], retime: "((PTS*TB)-${at - seek + EARLY})/${c.rate}/TB" } }
+    let times = ramp_times(c, frame, fps)
+    Aim { seek, clock: ["-copyts", "-start_at_zero"], retime: "'st(0,PTS*TB-$EARLY);${first_shown(times, 0, times.len())}/$fps/TB'" }
+}
+
+fn decode_args(c: Clip, aim: Aim, held: bool, fps: u64) -> Vec<str> {
     let args: Vec<str> = ["-loglevel", "error", "-nostdin", "-protocol_whitelist", "file", "-format_whitelist", media.SAFE_FORMATS.clone()]
+    for a in aim.clock { args.push(a.clone()) }
     if alpha_decoder(c.info) is .Some(decoder) { for a in ["-c:v", decoder] { args.push(a.clone()) } }
-    if seek > 0.0 { for a in ["-ss", "$seek"] { args.push(a.clone()) } }
-    let hold = if held { "tpad=stop_mode=clone:stop=-1," } else { "" }
+    if aim.seek > 0.0 { for a in ["-ss", "${aim.seek}"] { args.push(a.clone()) } }
+    let hold = if held { -1i64 } else { 1 }
     let matrix = if c.info.untagged_hd { ":in_color_matrix=bt709" } else { "" }
-    let shift = at - seek + EARLY
-    let filter = "settb=AVTB,setpts=((PTS*TB)-$shift)/${c.rate}/TB,${hold}fps=fps=$fps:round=up:start_time=0,scale=${c.width}:${c.height}:flags=bicubic+full_chroma_int$matrix"
+    let filter = "settb=AVTB,setpts=${aim.retime},tpad=stop_mode=clone:stop=$hold,fps=fps=$fps:round=up:start_time=0,scale=${c.width}:${c.height}:flags=bicubic+full_chroma_int$matrix"
     for a in ["-i", c.path.clone(), "-map", "0:V:0", "-an", "-sn", "-dn", "-vf", filter, "-pix_fmt", "bgra", "-f", "rawvideo", "-"] { args.push(a.clone()) }
     args
 }
 
-fn Reader.idle() -> Reader { Reader { child: [], spare: std.bytes.Bytes.new(), next: 0, held: .None, checked: false } }
+fn Reader.idle() -> Reader { Reader { child: [], spare: std.bytes.Bytes.new(), next: 0, end: std.u64.MAX, held: .None, checked: false } }
 
 fn Reader.stop(mut r: Reader) needs { std.sys.Process } {
     let old = std.mem.take(mut r.child)
@@ -211,7 +239,7 @@ fn Reader.open(mut r: Reader, c: Clip, frame: u64, fps: u64) needs { std.sys.Pro
     r.held = .None
     while r.held.is_none() {
         r.stop()
-        r.child.push(media.spawn_reader(decode_args(c, start, back, holding, fps), c.path)?)
+        r.child.push(media.spawn_reader(decode_args(c, c.aim(start, back, frame, fps), holding, fps), c.path)?)
         r.held = r.pull(c)?
         if r.held.is_some() { break }
         if holding && back > start {
@@ -222,6 +250,7 @@ fn Reader.open(mut r: Reader, c: Clip, frame: u64, fps: u64) needs { std.sys.Pro
         back *= 4.0
     }
     r.next = frame + 1
+    r.end = if c.ramp.is_none() { std.u64.MAX } else { frame + RAMP_FRAMES }
     if holding { r.check_end(c, start)? }
 }
 
@@ -320,7 +349,7 @@ fn load_strip(mut r: Reader, c: Clip, fps: u64, first: u64, count: u64) -> Strip
             strip.first = frame + 1
             continue
         }
-        let changed = if r.held.is_none() || r.next != frame || c.turns_at(frame, fps) {
+        let changed = if r.held.is_none() || r.next != frame || (frame >= r.end && !r.child.is_empty()) || c.turns_at(frame, fps) {
             r.open(c, frame, fps)?
             true
         } else { r.step(c, fps)? }

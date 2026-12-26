@@ -15,6 +15,8 @@ pub struct Track {
     fade_out: f64 = 0.0
     loop_seconds: f64 = 0.0
     loop_lead: f64 = 0.0
+    ramp: media.ramp.Ramp = media.ramp.Ramp {}
+    is_plain: bool = false
 }
 
 pub fn audible(move tracks: Vec<Track>, seconds: f64) -> Vec<Track> needs { std.sys.Process } fails { media.Failure } {
@@ -33,6 +35,10 @@ pub fn audible(move tracks: Vec<Track>, seconds: f64) -> Vec<Track> needs { std.
 pub fn input_args(tracks: [Track]) -> Vec<str> {
     let args: Vec<str> = []
     for t in tracks {
+        if t.is_plain {
+            for a in ["-f", "f32le", "-ar", "48000", "-ac", "2", "-i", t.path.clone()] { args.push(a.clone()) }
+            continue
+        }
         for a in ["-protocol_whitelist", "file", "-format_whitelist", media.SAFE_FORMATS.clone(), "-ss", "${t.media_start}", "-t", "${if t.loop_seconds > 0.0 { t.loop_seconds } else { t.duration * t.rate }}", "-i", t.path.clone()] {
             args.push(a.clone())
         }
@@ -51,11 +57,13 @@ fn tempo(rate: f64) -> str {
     out
 }
 
-fn loops(t: Track) -> str {
+pub fn repeated(t: Track) -> str {
     if t.loop_seconds <= 0.0 { return "" }
     let size = std.f64.round(t.loop_seconds * SAMPLE_RATE).to_u64()
-    ",aloop=loop=-1:size=$size,atrim=start=${t.loop_lead}:duration=${t.duration * t.rate},asetpts=PTS-STARTPTS"
+    ",apad=whole_len=$size,aloop=loop=-1:size=$size,atrim=start=${t.loop_lead},asetpts=PTS-STARTPTS"
 }
+
+fn loops(t: Track) -> str { if t.loop_seconds > 0.0 { "${repeated(t)},atrim=duration=${t.duration * t.rate}" } else { "" } }
 
 fn fades(t: Track) -> str {
     let both = t.fade_in + t.fade_out

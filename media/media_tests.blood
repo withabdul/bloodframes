@@ -60,6 +60,7 @@ test "clip start, offset and rate choose the right frame" {
         assert read_order(clip_of(path, 0.0, 1.0, 1.2, 1.0)?, [0], 3)? == [36, 37, 38]
         assert read_order(clip_of(path, 0.0, 1.0, 0.0, 2.0)?, [0, 10], 3)? == [0, 2, 4, 20, 22, 24]
         assert read_order(clip_of(path, 0.0, 1.0, 0.0, 0.5)?, [0], 6)? == [0, 0, 1, 1, 2, 2]
+        assert read_order(clip_of(path, 0.0, 1.0, 0.0, 3.0)?, [15], 4)? == [45, 48, 49, 49]
     }
 }
 

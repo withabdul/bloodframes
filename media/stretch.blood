@@ -1,0 +1,181 @@
+namespace media.stretch
+
+const RATE: f64 = 48000.0
+const HOP: u64 = 960
+const FRAME_BYTES: u64 = 8
+const READ_SECONDS: u64 = 60
+const KEPT_BYTES: u64 = 4194304
+const CHUNK_BYTES: u64 = 1048576
+const WIDEST_SHIFT: f64 = 288.0
+const MOST_DRIFT: f64 = 720.0
+const COARSE: u64 = 4
+const SPARE_SECONDS: f64 = 0.2
+
+struct Source { child: Vec<std.sys.IoChild>, path: str, bytes: std.bytes.Bytes, base: u64, ended: bool }
+
+struct Slice { left: Vec<f32>, right: Vec<f32>, both: Vec<f32> }
+
+fn Source.open(t: media.sound.Track) -> Source needs { std.sys.Process } fails { media.Failure } {
+    let filter = "asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=flt:channel_layouts=stereo${media.sound.repeated(t)}"
+    let length = if t.loop_seconds > 0.0 { t.loop_seconds } else { t.ramp.travelled(t.duration) + SPARE_SECONDS }
+    let args: Vec<str> = ["-loglevel", "error", "-nostdin", "-protocol_whitelist", "file", "-format_whitelist", media.SAFE_FORMATS.clone(), "-ss", "${t.media_start}", "-t", "$length", "-i", t.path.clone(), "-map", "0:a:0", "-vn", "-sn", "-dn", "-af", filter, "-f", "f32le", "-"]
+    Source { child: [media.spawn_reader(args, t.path)?], path: t.path.clone(), bytes: std.bytes.Bytes.new(), base: 0, ended: false }
+}
+
+fn Source.finish(mut s: Source) needs { std.sys.Process } fails { media.Failure } {
+    s.ended = true
+    let old = std.mem.take(mut s.child)
+    let failed = false
+    for child in move old { if !((try child.close_exit()) is .Ok(.Code { code: 0 })) { failed = true } }
+    if failed { fail media.Failure { source: s.path.clone(), reason: "ffmpeg stopped with an error while it read the sound, so the file is probably damaged" } }
+}
+
+fn Source.close(move s: Source) needs { std.sys.Process } {
+    let Source { child, .. } = move s
+    child.drain_with { move c => c.abort() }
+}
+
+fn Source.read_to(mut s: Source, end: u64) needs { std.sys.Process } fails { media.Failure } {
+    while !s.ended && s.base + s.bytes.len() / FRAME_BYTES < end {
+        let got = s.child[0].read_stdout_within(mut s.bytes, READ_SECONDS * 1_000_000_000) catch {
+            _ => fail media.Failure { source: s.path.clone(), reason: "reading the sound took too long" }
+        }
+        if got == 0 { s.finish()? }
+    }
+}
+
+fn Source.forget(mut s: Source, before: u64) {
+    let cut = std.num.min(std.num.max(before, s.base) - s.base, s.bytes.len() / FRAME_BYTES)
+    if cut * FRAME_BYTES < KEPT_BYTES { return }
+    let rest = std.bytes.Bytes.new()
+    rest.push_bytes(s.bytes.view_of()[cut * FRAME_BYTES..s.bytes.len()])
+    s.bytes = move rest
+    s.base += cut
+}
+
+fn Source.slice(mut s: Source, from: i64, count: u64) -> Slice needs { std.sys.Process } fails { media.Failure } {
+    s.read_to(std.num.max(from + count.to_i64(), 0).to_u64())?
+    let out = Slice { left: Vec.filled<f32>(count, 0.0), right: Vec.filled<f32>(count, 0.0), both: Vec.filled<f32>(count, 0.0) }
+    let held = s.bytes.len() / FRAME_BYTES
+    let data = s.bytes.view_of()
+    for i in 0..count {
+        let at = from + i.to_i64() - s.base.to_i64()
+        if at < 0 || at.to_u64() >= held { continue }
+        out.left[i] = std.f32.from_bits(std.bytes.load_u32_le(data, at.to_u64() * FRAME_BYTES))
+        out.right[i] = std.f32.from_bits(std.bytes.load_u32_le(data, at.to_u64() * FRAME_BYTES + 4))
+        out.both[i] = out.left[i] + out.right[i]
+    }
+    out
+}
+
+fn likeness(old: [f32], fresh: [f32], shift: u64, step: u64) -> f32 {
+    let cross: f32 = 0.0
+    let power: f32 = 0.000001
+    let i: u64 = 0
+    while i < HOP {
+        let b = fresh[shift + i]
+        cross += old[i] * b
+        power += b * b
+        i += step
+    }
+    cross / std.f32.sqrt(power)
+}
+
+fn best_shift(old: [f32], fresh: [f32], reach: u64) -> u64 {
+    let best = reach
+    let score = likeness(old, fresh, reach, COARSE)
+    for i in 0..reach / COARSE * 2 + 1 {
+        let shift = reach % COARSE + i * COARSE
+        let own = likeness(old, fresh, shift, COARSE)
+        if own > score {
+            best = shift
+            score = own
+        }
+    }
+    let fine = best
+    score = likeness(old, fresh, best, 1)
+    for shift in std.num.max(best, COARSE) - COARSE..std.num.min(best + COARSE, reach * 2) + 1 {
+        let own = likeness(old, fresh, shift, 1)
+        if own > score {
+            fine = shift
+            score = own
+        }
+    }
+    fine
+}
+
+fn reach_at(ramp: media.ramp.Ramp, seconds: f64) -> u64 {
+    let hop = HOP.to_f64() / RATE
+    let before = ramp.travelled(seconds) - ramp.travelled(seconds - hop)
+    let after = ramp.travelled(seconds + hop) - ramp.travelled(seconds)
+    std.f64.clamp(MOST_DRIFT * std.f64.min(before, after) / hop, 1.0, WIDEST_SHIFT).to_u64()
+}
+
+fn fade_curve() -> Vec<f32> { [(0.5 - 0.5 * std.f64.cos(std.f64.PI * (i.to_f64() + 0.5) / HOP.to_f64())).to_f32() for i in 0..HOP] }
+
+fn save(fd: std.os.Fd, bytes: [u8], source: str) needs { std.sys.Fs } fails { media.Failure } {
+    std.sys.Fs.write_all(fd, bytes) catch { _ => fail media.Failure { source: source.clone(), reason: "the sound for the speed ramp could not be written in the output folder" } }
+}
+
+fn stretch(mut source: Source, t: media.sound.Track, fd: std.os.Fd) needs { std.sys.Fs, std.sys.Process } fails { media.Failure } {
+    let total = std.f64.round(t.duration * RATE).to_u64()
+    let curve = fade_curve()
+    let out = std.bytes.Bytes.new()
+    let start = -HOP.to_i64()
+    let tail = source.slice(0, HOP)?
+    let done: u64 = 0
+    let index: u64 = 1
+    while done < total {
+        let seconds = (index * HOP).to_f64() / RATE
+        let wanted = std.f64.round(t.ramp.travelled(seconds) * RATE).to_i64() - HOP.to_i64()
+        let natural = start + HOP.to_i64()
+        let reach = reach_at(t.ramp, seconds)
+        if std.num.max(natural - wanted, wanted - natural) <= reach.to_i64() { start = natural } else {
+            let near = source.slice(wanted - reach.to_i64(), HOP + reach * 2)?
+            start = wanted - reach.to_i64() + best_shift(tail.both, near.both, reach).to_i64()
+        }
+        let grain = source.slice(start, HOP * 2)?
+        let count = std.num.min(HOP, total - done)
+        for i in 0..count {
+            let k = curve[i]
+            out.push_u32_le(std.f32.to_bits(tail.left[i] * (1.0 - k) + grain.left[i] * k))
+            out.push_u32_le(std.f32.to_bits(tail.right[i] * (1.0 - k) + grain.right[i] * k))
+        }
+        for i in 0..HOP {
+            tail.left[i] = grain.left[HOP + i]
+            tail.right[i] = grain.right[HOP + i]
+            tail.both[i] = grain.both[HOP + i]
+        }
+        source.forget(std.num.max(start - HOP.to_i64(), 0).to_u64())
+        if out.len() >= CHUNK_BYTES {
+            save(fd, out.view_of(), t.path)?
+            out.clear()
+        }
+        done += count
+        index += 1
+    }
+    save(fd, out.view_of(), t.path)?
+}
+
+fn write_track(t: media.sound.Track, path: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, media.Failure } {
+    let source = Source.open(t)?
+    defer source.close()
+    let fd = std.sys.Fs.open(path, .Truncate)?
+    let result = try stretch(mut source, t, fd)
+    std.sys.Fs.close(move fd)?
+    result?
+}
+
+pub fn paths_for(tracks: [media.sound.Track], base: str) -> Vec<str> { ["$base.sound-$i" for i in 0..tracks.len() if !tracks[i].ramp.is_none()] }
+
+pub fn discard(paths: [str]) needs { std.sys.Fs } { for path in paths { let _ = try std.sys.Fs.remove(path) } }
+
+pub fn flatten(move tracks: Vec<media.sound.Track>, base: str) -> Vec<media.sound.Track> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, media.Failure } {
+    for i in 0..tracks.len() {
+        if tracks[i].ramp.is_none() { continue }
+        let path = "$base.sound-$i"
+        write_track(tracks[i], path)?
+        tracks[i] = media.sound.Track { path, media_start: 0.0, loop_seconds: 0.0, loop_lead: 0.0, ramp: media.ramp.Ramp {}, is_plain: true, ..tracks[i].clone() }
+    }
+    tracks
+}
