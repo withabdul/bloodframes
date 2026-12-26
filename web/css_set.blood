@@ -667,6 +667,10 @@ fn Draft.set_svg(mut d: Draft, name: str, value: str, units: Units) -> Option<bo
             if value != "evenodd" && value != "nonzero" { return .Some(false) }
             d.style.svg_even_odd = value == "evenodd"
         }
+        "stroke-linecap" => {
+            if value != "round" && value != "butt" { return .Some(false) }
+            d.style.svg_round_cap = value == "round"
+        }
         _ => return .None
     }
     .Some(true)

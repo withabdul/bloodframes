@@ -387,6 +387,7 @@ fn Draft.copy_choice(mut d: Draft, from: Draft, name: str) {
         "object-fit" => { d.style.object_fit = s.object_fit }
         "stroke-dasharray" => { d.style.svg_dashes = s.svg_dashes.clone() }
         "fill-rule" => { d.style.svg_even_odd = s.svg_even_odd }
+        "stroke-linecap" => { d.style.svg_round_cap = s.svg_round_cap }
         _ => {}
     }
 }

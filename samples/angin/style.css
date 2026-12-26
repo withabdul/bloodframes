@@ -1,0 +1,59 @@
+html, body { margin: 0; }
+h1, p { margin: 0; }
+
+#film {
+  --sky: #bfe0ee;
+  --glow: #eef7f6;
+  position: relative;
+  width: 1920px;
+  height: 1080px;
+  overflow: hidden;
+  background: linear-gradient(180deg, var(--sky) 0%, var(--glow) 100%);
+  color: #12283d;
+  font-family: Inter, sans-serif;
+}
+.scene { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+.land { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+.sun {
+  position: absolute;
+  left: 930px;
+  top: 210px;
+  width: 340px;
+  height: 340px;
+  border-radius: 50%;
+  background: #f3b61f;
+}
+
+.title {
+  position: absolute;
+  left: 110px;
+  top: 84px;
+  font-size: 210px;
+  line-height: 0.98;
+  font-weight: 800;
+  letter-spacing: -0.045em;
+}
+.word { display: block; overflow: hidden; height: 270px; margin-bottom: -66px; }
+.letter { display: inline-block; line-height: 236px; }
+.lead { position: absolute; left: 124px; top: 736px; font-size: 42px; line-height: 1.35; font-weight: 500; }
+
+.night { color: #f4fafc; }
+.count { position: absolute; left: 110px; top: 210px; width: 560px; }
+.number { font-size: 172px; line-height: 1; font-weight: 800; letter-spacing: -0.03em; }
+.caption { margin-top: 26px; font-size: 38px; line-height: 1.35; color: #c4dbe6; }
+
+.chart { position: absolute; left: 780px; top: 190px; width: 1040px; height: 480px; }
+.chart svg { position: absolute; left: 0; top: 0; width: 1040px; height: 480px; overflow: visible; }
+.grid { fill: none; stroke: #4c7490; stroke-width: 2; }
+#area { opacity: 0.22; }
+#line { fill: none; stroke: #f3b61f; stroke-width: 9; stroke-linecap: round; }
+#tip { fill: #ffffff; }
+.levels b { position: absolute; left: -64px; width: 44px; text-align: right; font-size: 26px; line-height: 30px; font-weight: 500; color: #a9c6d5; }
+.hours span { position: absolute; top: 502px; width: 100px; text-align: center; font-size: 26px; color: #a9c6d5; }
+.unit { position: absolute; left: 0; top: -62px; font-size: 28px; color: #a9c6d5; }
+
+.peak { position: absolute; left: 1303px; top: 60px; width: 340px; height: 160px; color: #ffffff; }
+.stem { position: absolute; left: 168px; top: 112px; width: 4px; height: 44px; background: #ffffff; }
+.note { position: absolute; left: 0; top: 0; width: 340px; text-align: center; }
+.when { font-size: 28px; color: #c4dbe6; }
+.what { font-size: 60px; line-height: 1.15; font-weight: 800; }

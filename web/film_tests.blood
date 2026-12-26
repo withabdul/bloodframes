@@ -27,7 +27,7 @@ test "sheet addresses follow the sheet, not the film" {
 }
 
 test "a film loads its media, reports problems and paints any frame alone" {
-    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper } {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
         let dir = std.r#test.TempDir.with_prefix("bfhtml")?
         defer dir.close_quiet()
         make(["-f", "lavfi", "-i", "color=c=red:s=64x64", "-frames:v", "1", dir.join("red.png")?])?
@@ -44,7 +44,7 @@ test "a film loads its media, reports problems and paints any frame alone" {
         let path = dir.join("film.html")?
         std.sys.write_text(path, html)?
         let film = Film.open(path, Options {})?
-        assert film.has_errors() && has(film, "asset", 6) && has(film, "unsupported-script", 7)
+        assert film.has_errors() && has(film, "asset", 6) && has(film, "script-error", 7)
         assert film.frames == 30 && film.tracks.len() == 1 && film.clips.len() == 1
         assert film.tracks[0].volume == 0.5 && film.tracks[0].duration > 0.9
         film.close()
@@ -62,7 +62,7 @@ test "a film loads its media, reports problems and paints any frame alone" {
             if frame == 20 { assert video.2 > 240 && video.0 < 20 } else { assert video.0 > 240 && video.2 > 240 }
         }
         let output = dir.join("out/film.mp4")?
-        clean.render(output)?
+        assert clean.render(output)?.is_empty()
         let info = media.video.probe(output)?
         assert info.width == 160 && info.height == 80 && info.has_sound && std.f64.abs(info.duration - 1.0) < 0.05
         let again = Film.open(path, Options { fps: 10 })?
@@ -76,8 +76,44 @@ test "a film loads its media, reports problems and paints any frame alone" {
 }
 
 test "findings print with file, line and a hint" {
-    let findings = [web.dom.Finding { severity: .Error, code: "unsupported-script", message: "no \"js\"", file: "a.html", line: 7 }]
-    assert web.advice.as_text(findings).starts_with("a.html:7: error[unsupported-script]: no \"js\"\n  hint: ")
+    let findings = [web.dom.Finding { severity: .Error, code: "unsupported-tag", message: "no \"js\"", file: "a.html", line: 7 }]
+    assert web.advice.as_text(findings).starts_with("a.html:7: error[unsupported-tag]: no \"js\"\n  hint: ")
     let listing = web.advice.as_json(findings)
     assert listing.contains("\"ok\":false") && listing.contains("\"line\":7") && listing.contains("no \\\"js\\\"")
+}
+
+test "a film with scripts renders the same pictures as its snapshots" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfjs")?
+        defer dir.close_quiet()
+        make(["-f", "lavfi", "-i", "color=c=red:s=64x64", "-frames:v", "1", dir.join("red.png")?])?
+        make(["-f", "lavfi", "-i", "color=c=lime:s=64x64", "-frames:v", "1", dir.join("green.png")?])?
+        let html = r#"<html><body style="margin:0">
+<div id="film" data-composition-id="film" data-width="160" data-height="80" data-duration="1"><b id="n" style="color:transparent">0</b></div>
+<script>const img = new Image(); img.src = "red.png"; img.style.cssText = "position:absolute;top:0;width:40px;height:40px"; document.getElementById("film").append(img); new Image().src = "green.png";
+window.__timelines = { film: { pause() {}, duration: () => 1, totalTime(t) { img.style.left = t * 100 + "px"; img.src = t < 0.5 ? "red.png" : "green.png"; document.getElementById("n").textContent = t; } } };</script></body></html>"#
+        let path = dir.join("film.html")?
+        std.sys.write_text(path, html)?
+        let film = Film.open(path, Options { fps: 10 })?
+        assert web.advice.as_text(film.findings) == "0 errors, 0 warnings"
+        let shot = dir.join("shot.png")?
+        for frame in [8u64, 2, 8] {
+            film.snapshot(frame.to_f64() / 10.0, shot)?
+            let dot = level(media.images.decode(shot)?, frame * 10 + 20, 20)
+            if frame == 8 { assert dot.1 > 240 && dot.0 < 20 } else { assert dot.0 > 240 && dot.1 < 20 }
+        }
+        let output = dir.join("film.mp4")?
+        assert film.render(output)?.is_empty()
+        make(["-ss", "0.8", "-i", output.clone(), "-frames:v", "1", shot.clone()])?
+        let seen = level(media.images.decode(shot)?, 100, 20)
+        assert seen.1 > 225 && seen.0 < 40
+        std.sys.write_text(path, html.replace("new Image().src = \"green.png\";", ""))?
+        let late = Film.open(path, Options { fps: 10 })?
+        assert late.has_errors() && has(late, "late-asset", 3)
+        late.close()
+        std.sys.write_text(path, html.replace("<script>", "<script src=\"https://bloodframes.invalid/x.js\"></script>\n<script>"))?
+        let offline = Film.open(path, Options { rules: media.assets.Rules { offline: true } })?
+        assert has(offline, "asset", 3)
+        offline.close()
+    }
 }

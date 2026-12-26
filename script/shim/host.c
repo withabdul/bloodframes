@@ -1,0 +1,422 @@
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+static DWORD bf_utc_zone(TIME_ZONE_INFORMATION *zone) {
+    ZeroMemory(zone, sizeof *zone);
+    return TIME_ZONE_ID_UNKNOWN;
+}
+#define GetTimeZoneInformation bf_utc_zone
+#else
+#define _GNU_SOURCE
+#include <time.h>
+#include <ucontext.h>
+#define localtime_r gmtime_r
+#endif
+#include "../vendor/quickjs/quickjs-amalgam.c"
+
+enum { FIBER_STACK = 4 * 1024 * 1024, SCRIPT_STACK = 1024 * 1024 };
+enum { DONE = 0, FAILED = 1, ASKING = 2 };
+
+typedef struct {
+    JSRuntime *rt;
+    JSContext *ctx;
+    JSValue bf;
+    uint8_t *text;
+    size_t text_len;
+    double now_ms;
+    uint64_t deadline;
+    int kind;
+    char *source;
+    size_t source_len;
+    char *name;
+    uint32_t state;
+    int answer_ok;
+    int answer_is_buffer;
+    uint8_t *answer;
+    size_t answer_len;
+    JSValue *rejected;
+    JSValue *rejected_promises;
+    int rejected_count;
+#if defined(_WIN32)
+    void *fiber;
+    void *caller;
+#else
+    ucontext_t fiber;
+    ucontext_t caller;
+    void *stack;
+#endif
+} BfScript;
+
+static const char clock_js[] = {
+#embed "../js/clock.js"
+    , 0};
+static const char web_js[] = {
+#embed "../js/web.js"
+    , 0};
+static const char dom_js[] = {
+#embed "../js/dom.js"
+    , 0};
+static const char film_js[] = {
+#embed "../js/film.js"
+    , 0};
+
+static void to_caller(BfScript *s) {
+#if defined(_WIN32)
+    SwitchToFiber(s->caller);
+#else
+    swapcontext(&s->fiber, &s->caller);
+#endif
+}
+
+static void to_script(BfScript *s) {
+#if defined(_WIN32)
+    int borrowed = IsThreadAFiber();
+    s->caller = borrowed ? GetCurrentFiber() : ConvertThreadToFiberEx(NULL, FIBER_FLAG_FLOAT_SWITCH);
+    SwitchToFiber(s->fiber);
+    if (!borrowed) ConvertFiberToThread();
+#else
+    swapcontext(&s->caller, &s->fiber);
+#endif
+}
+
+static void set_text(BfScript *s, const char *text, size_t len) {
+    uint8_t *copy = malloc(len + 1);
+    if (!copy) len = 0;
+    else {
+        memcpy(copy, text, len);
+        copy[len] = 0;
+    }
+    free(s->text);
+    s->text = copy;
+    s->text_len = len;
+}
+
+static int out_of_time(JSContext *ctx, void *opaque) {
+    BfScript *s = opaque;
+    (void)ctx;
+    return s->deadline && js__hrtime_ns() > s->deadline;
+}
+
+static void *resize_answer(JSRuntime *rt, void *opaque, void *p, size_t size) {
+    (void)rt;
+    (void)opaque;
+    if (size) return realloc(p, size);
+    free(p);
+    return NULL;
+}
+
+static JSValue host_now(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+    return JS_NewFloat64(ctx, ((BfScript *)JS_GetContextOpaque(ctx))->now_ms);
+}
+
+static JSValue host_set_now(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+    BfScript *s = JS_GetContextOpaque(ctx);
+    if (JS_ToFloat64(ctx, &s->now_ms, argv[0])) return JS_EXCEPTION;
+    return JS_UNDEFINED;
+}
+
+static uint32_t ask(BfScript *s, const char *payload, size_t len) {
+    set_text(s, payload, len);
+    s->state = ASKING;
+    to_caller(s);
+    return s->answer_ok;
+}
+
+static JSValue host_ask(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+    BfScript *s = JS_GetContextOpaque(ctx);
+    size_t len;
+    const char *payload = JS_ToCStringLen(ctx, &len, argv[0]);
+    if (!payload) return JS_EXCEPTION;
+    uint32_t ok = ask(s, payload, len);
+    JS_FreeCString(ctx, payload);
+    if (!ok) return JS_ThrowTypeError(ctx, "%.*s", (int)s->answer_len, s->answer ? (char *)s->answer : "");
+    if (!s->answer_is_buffer) return JS_NewStringLen(ctx, (char *)s->answer, s->answer_len);
+    uint8_t *taken = s->answer;
+    s->answer = NULL;
+    return JS_NewArrayBuffer(ctx, taken, s->answer_len, 0, resize_answer, NULL, false);
+}
+
+static JSValue host_utf8(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+    size_t len;
+    uint32_t from, count;
+    uint8_t *bytes = JS_GetArrayBuffer(ctx, &len, argv[0]);
+    if (!bytes || JS_ToUint32(ctx, &from, argv[1]) || JS_ToUint32(ctx, &count, argv[2])) return JS_ThrowTypeError(ctx, "text needs bytes");
+    if ((uint64_t)from + count > len) return JS_ThrowRangeError(ctx, "the range is outside the buffer");
+    return JS_NewStringLen(ctx, (char *)bytes + from, count);
+}
+
+static char *copy_js_string(JSContext *ctx, JSValue v) {
+    const char *text = JS_ToCString(ctx, v);
+    char *out = text ? js_strdup(ctx, text) : NULL;
+    JS_FreeCString(ctx, text);
+    JS_FreeValue(ctx, v);
+    return out;
+}
+
+static char *resolve_module(JSContext *ctx, const char *base, const char *name, void *opaque) {
+    BfScript *s = opaque;
+    JSValue args[2] = {JS_NewString(ctx, base), JS_NewString(ctx, name)};
+    JSValue f = JS_GetPropertyStr(ctx, s->bf, "resolve");
+    JSValue v = JS_Call(ctx, f, s->bf, 2, args);
+    JS_FreeValue(ctx, f);
+    JS_FreeValue(ctx, args[0]);
+    JS_FreeValue(ctx, args[1]);
+    return JS_IsException(v) ? NULL : copy_js_string(ctx, v);
+}
+
+static JSModuleDef *load_module(JSContext *ctx, const char *name, void *opaque) {
+    BfScript *s = opaque;
+    size_t len = strlen(name) + 5;
+    char *payload = malloc(len + 1);
+    snprintf(payload, len + 1, "load\x1f%s", name);
+    uint32_t ok = ask(s, payload, len);
+    free(payload);
+    if (!ok) {
+        JS_ThrowTypeError(ctx, "module \"%s\" cannot be loaded: %.*s", name, (int)s->answer_len, s->answer ? (char *)s->answer : "");
+        return NULL;
+    }
+    JSValue v = JS_Eval(ctx, (char *)s->answer, s->answer_len, name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+    if (JS_IsException(v)) return NULL;
+    JSModuleDef *m = JS_VALUE_GET_PTR(v);
+    JS_FreeValue(ctx, v);
+    return m;
+}
+
+static void track_rejection(JSContext *ctx, JSValueConst promise, JSValueConst reason, bool handled, void *opaque) {
+    BfScript *s = opaque;
+    if (handled) {
+        for (int i = 0; i < s->rejected_count; i++) {
+            if (JS_VALUE_GET_PTR(s->rejected_promises[i]) != JS_VALUE_GET_PTR(promise)) continue;
+            JS_FreeValue(ctx, s->rejected[i]);
+            JS_FreeValue(ctx, s->rejected_promises[i]);
+            s->rejected_count--;
+            s->rejected[i] = s->rejected[s->rejected_count];
+            s->rejected_promises[i] = s->rejected_promises[s->rejected_count];
+            return;
+        }
+        return;
+    }
+    size_t size = (size_t)(s->rejected_count + 1) * sizeof(JSValue);
+    s->rejected = realloc(s->rejected, size);
+    s->rejected_promises = realloc(s->rejected_promises, size);
+    s->rejected[s->rejected_count] = JS_DupValue(ctx, reason);
+    s->rejected_promises[s->rejected_count++] = JS_DupValue(ctx, promise);
+}
+
+static int fatal(BfScript *s, JSValue error) {
+    const char *text = JS_ToCString(s->ctx, error);
+    if (!text) JS_FreeValue(s->ctx, JS_GetException(s->ctx));
+    const char *shown = text ? text : "the script failed";
+    if (s->deadline && js__hrtime_ns() > s->deadline) shown = "the script ran for too long and was stopped";
+    set_text(s, shown, strlen(shown));
+    if (text) JS_FreeCString(s->ctx, text);
+    JS_FreeValue(s->ctx, error);
+    return FAILED;
+}
+
+static int fault(BfScript *s, JSValue error) {
+    if (JS_IsUncatchableError(error)) return fatal(s, error);
+    JSValue f = JS_GetPropertyStr(s->ctx, s->bf, "fault");
+    JSValue v = JS_Call(s->ctx, f, s->bf, 1, &error);
+    JS_FreeValue(s->ctx, f);
+    JS_FreeValue(s->ctx, error);
+    if (JS_IsException(v)) return fatal(s, JS_GetException(s->ctx));
+    JS_FreeValue(s->ctx, v);
+    return DONE;
+}
+
+static int run_jobs(BfScript *s) {
+    JSContext *ctx;
+    int job;
+    for (;;) {
+        while ((job = JS_ExecutePendingJob(s->rt, &ctx)) > 0) {}
+        if (job < 0) {
+            if (fault(s, JS_GetException(s->ctx)) == FAILED) return FAILED;
+            continue;
+        }
+        if (!s->rejected_count) return DONE;
+        s->rejected_count--;
+        JS_FreeValue(s->ctx, s->rejected_promises[s->rejected_count]);
+        if (fault(s, s->rejected[s->rejected_count]) == FAILED) return FAILED;
+    }
+}
+
+static int run_one(BfScript *s) {
+    JSContext *ctx = s->ctx;
+    JSValue v;
+    JS_UpdateStackTop(s->rt);
+    if (s->kind == 2) {
+        JSValue f = JS_GetPropertyStr(ctx, s->bf, s->name);
+        JSValue arg = JS_NewStringLen(ctx, s->source, s->source_len);
+        v = JS_Call(ctx, f, s->bf, 1, &arg);
+        JS_FreeValue(ctx, arg);
+        JS_FreeValue(ctx, f);
+    } else {
+        v = JS_Eval(ctx, s->source, s->source_len, s->name, s->kind == 1 ? JS_EVAL_TYPE_MODULE : JS_EVAL_TYPE_GLOBAL);
+    }
+    if (JS_IsException(v)) {
+        if (fault(s, JS_GetException(ctx)) == FAILED) return FAILED;
+        if (run_jobs(s) == FAILED) return FAILED;
+        set_text(s, "", 0);
+        return DONE;
+    }
+    if (run_jobs(s) == FAILED) {
+        JS_FreeValue(ctx, v);
+        return FAILED;
+    }
+    set_text(s, "", 0);
+    if (JS_IsString(v)) {
+        size_t len;
+        const char *text = JS_ToCStringLen(ctx, &len, v);
+        if (text) {
+            set_text(s, text, len);
+            JS_FreeCString(ctx, text);
+        }
+    }
+    JS_FreeValue(ctx, v);
+    return DONE;
+}
+
+#if defined(_WIN32)
+static void WINAPI fiber_main(void *p) {
+    BfScript *s = p;
+#else
+static void fiber_main(unsigned low, unsigned high) {
+    BfScript *s = (BfScript *)(((uintptr_t)high << 32) | low);
+#endif
+    for (;;) {
+        s->state = run_one(s);
+        to_caller(s);
+    }
+}
+
+static int boot(BfScript *s, const char *source, size_t len, const char *name) {
+    JSValue v = JS_Eval(s->ctx, source, len, name, JS_EVAL_TYPE_GLOBAL);
+    if (JS_IsException(v)) {
+        JSValue e = JS_GetException(s->ctx);
+        JSValue stack = JS_GetPropertyStr(s->ctx, e, "stack");
+        const char *text = JS_ToCString(s->ctx, stack), *message = JS_ToCString(s->ctx, e);
+        fprintf(stderr, "%s: %s\n%s\n", name, message ? message : "", text ? text : "");
+        if (text) JS_FreeCString(s->ctx, text);
+        if (message) JS_FreeCString(s->ctx, message);
+        JS_FreeValue(s->ctx, stack);
+        JS_FreeValue(s->ctx, e);
+        return 0;
+    }
+    JS_FreeValue(s->ctx, v);
+    return 1;
+}
+
+void bfscript_close(uint64_t handle) {
+    BfScript *s = (BfScript *)(uintptr_t)handle;
+    if (s->ctx) {
+        JS_UpdateStackTop(s->rt);
+        for (int i = 0; i < s->rejected_count; i++) {
+            JS_FreeValue(s->ctx, s->rejected[i]);
+            JS_FreeValue(s->ctx, s->rejected_promises[i]);
+        }
+        JS_FreeValue(s->ctx, s->bf);
+        JS_FreeContext(s->ctx);
+    }
+    if (s->rt) JS_FreeRuntime(s->rt);
+#if defined(_WIN32)
+    if (s->fiber) DeleteFiber(s->fiber);
+#else
+    free(s->stack);
+#endif
+    free(s->rejected);
+    free(s->rejected_promises);
+    free(s->source);
+    free(s->name);
+    free(s->answer);
+    free(s->text);
+    free(s);
+}
+
+uint64_t bfscript_open(uint64_t memory) {
+    BfScript *s = calloc(1, sizeof *s);
+    if (!s) return 0;
+    s->bf = JS_UNDEFINED;
+    s->rt = JS_NewRuntime();
+    s->ctx = s->rt ? JS_NewContext(s->rt) : NULL;
+    if (!s->ctx) {
+        bfscript_close((uint64_t)(uintptr_t)s);
+        return 0;
+    }
+    JS_SetMemoryLimit(s->rt, (size_t)memory);
+    JS_SetMaxStackSize(s->rt, SCRIPT_STACK);
+    JS_SetContextOpaque(s->ctx, s);
+    JS_SetInterruptHandler(s->rt, out_of_time, s);
+    JS_SetModuleLoaderFunc(s->rt, resolve_module, load_module, s);
+    JS_SetHostPromiseRejectionTracker(s->rt, track_rejection, s);
+    JSValue global = JS_GetGlobalObject(s->ctx);
+    JSValue host = JS_NewObject(s->ctx);
+    JS_SetPropertyStr(s->ctx, host, "now", JS_NewCFunction(s->ctx, host_now, "now", 0));
+    JS_SetPropertyStr(s->ctx, host, "setNow", JS_NewCFunction(s->ctx, host_set_now, "setNow", 1));
+    JS_SetPropertyStr(s->ctx, host, "ask", JS_NewCFunction(s->ctx, host_ask, "ask", 1));
+    JS_SetPropertyStr(s->ctx, host, "utf8", JS_NewCFunction(s->ctx, host_utf8, "utf8", 3));
+    JS_SetPropertyStr(s->ctx, global, "__bf", JS_DupValue(s->ctx, host));
+    s->bf = host;
+    int ok = boot(s, clock_js, sizeof clock_js - 1, "bf:clock.js") && boot(s, web_js, sizeof web_js - 1, "bf:web.js")
+        && boot(s, dom_js, sizeof dom_js - 1, "bf:dom.js") && boot(s, film_js, sizeof film_js - 1, "bf:film.js");
+    JSAtom name = JS_NewAtom(s->ctx, "__bf");
+    JS_DeleteProperty(s->ctx, global, name, 0);
+    JS_FreeAtom(s->ctx, name);
+    JS_FreeValue(s->ctx, global);
+#if defined(_WIN32)
+    if (ok) s->fiber = CreateFiberEx(64 * 1024, FIBER_STACK, FIBER_FLAG_FLOAT_SWITCH, fiber_main, s);
+    ok = ok && s->fiber;
+#else
+    s->stack = ok ? malloc(FIBER_STACK) : NULL;
+    ok = ok && s->stack && !getcontext(&s->fiber);
+    if (ok) {
+        s->fiber.uc_stack.ss_sp = s->stack;
+        s->fiber.uc_stack.ss_size = FIBER_STACK;
+        s->fiber.uc_link = NULL;
+        makecontext(&s->fiber, (void (*)(void))fiber_main, 2, (unsigned)(uintptr_t)s, (unsigned)((uint64_t)(uintptr_t)s >> 32));
+    }
+#endif
+    if (ok) return (uint64_t)(uintptr_t)s;
+    bfscript_close((uint64_t)(uintptr_t)s);
+    return 0;
+}
+
+static char *copy_bytes(const uint8_t *bytes, size_t len) {
+    char *out = malloc(len + 1);
+    if (len) memcpy(out, bytes, len);
+    out[len] = 0;
+    return out;
+}
+
+uint32_t bfscript_start(uint64_t handle, uint32_t kind, const uint8_t *source, size_t len, const uint8_t *name, size_t name_len, double limit_ms) {
+    BfScript *s = (BfScript *)(uintptr_t)handle;
+    free(s->source);
+    free(s->name);
+    s->source = copy_bytes(source, len);
+    s->source_len = len;
+    s->name = copy_bytes(name, name_len);
+    s->kind = (int)kind;
+    s->deadline = js__hrtime_ns() + (uint64_t)(limit_ms * 1e6);
+    to_script(s);
+    return s->state;
+}
+
+uint32_t bfscript_answer(uint64_t handle, uint32_t ok, uint32_t is_buffer, const uint8_t *bytes, size_t len) {
+    BfScript *s = (BfScript *)(uintptr_t)handle;
+    free(s->answer);
+    s->answer = (uint8_t *)copy_bytes(bytes, len);
+    s->answer_len = len;
+    s->answer_ok = (int)ok;
+    s->answer_is_buffer = (int)is_buffer;
+    to_script(s);
+    return s->state;
+}
+
+uint64_t bfscript_text_len(uint64_t handle) { return ((BfScript *)(uintptr_t)handle)->text_len; }
+
+void bfscript_copy_text(uint64_t handle, uint8_t *out, size_t len) {
+    BfScript *s = (BfScript *)(uintptr_t)handle;
+    memcpy(out, s->text, len < s->text_len ? len : s->text_len);
+}

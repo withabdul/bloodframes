@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <title>Angin Lembur</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.1/dist/gsap.min.js"></script>
+</head>
+<body>
+<div id="film" data-composition-id="angin" data-start="0" data-width="1920" data-height="1080" data-duration="8">
+
+  <div class="sun"></div>
+
+  <svg class="land" viewBox="0 0 1920 1080">
+    <path class="ridge" fill="#7fb0a4" d="M0 930 C260 850 560 850 820 868 C1120 888 1400 740 1920 790 V1080 H0 Z"/>
+    <g class="mills">
+      <g transform="translate(1130 455) scale(0.94)">
+        <path fill="#f7fbfd" d="M-7 0 H7 L13 420 H-13 Z"/>
+        <g class="rotor" id="rotor-1">
+          <path fill="#f7fbfd" d="M0 0 C16 -34 15 -92 3 -190 C-7 -150 -13 -60 0 0 Z"/>
+          <path fill="#f7fbfd" transform="rotate(120)" d="M0 0 C16 -34 15 -92 3 -190 C-7 -150 -13 -60 0 0 Z"/>
+          <path fill="#f7fbfd" transform="rotate(240)" d="M0 0 C16 -34 15 -92 3 -190 C-7 -150 -13 -60 0 0 Z"/>
+        </g>
+        <circle r="13" fill="#e4432b"/>
+      </g>
+      <g transform="translate(1420 330) scale(1.18)">
+        <path fill="#f7fbfd" d="M-7 0 H7 L13 420 H-13 Z"/>
+        <g class="rotor" id="rotor-2">
+          <path fill="#f7fbfd" d="M0 0 C16 -34 15 -92 3 -190 C-7 -150 -13 -60 0 0 Z"/>
+          <path fill="#f7fbfd" transform="rotate(120)" d="M0 0 C16 -34 15 -92 3 -190 C-7 -150 -13 -60 0 0 Z"/>
+          <path fill="#f7fbfd" transform="rotate(240)" d="M0 0 C16 -34 15 -92 3 -190 C-7 -150 -13 -60 0 0 Z"/>
+        </g>
+        <circle r="13" fill="#e4432b"/>
+      </g>
+      <g transform="translate(1720 400) scale(1.02)">
+        <path fill="#f7fbfd" d="M-7 0 H7 L13 420 H-13 Z"/>
+        <g class="rotor" id="rotor-3">
+          <path fill="#f7fbfd" d="M0 0 C16 -34 15 -92 3 -190 C-7 -150 -13 -60 0 0 Z"/>
+          <path fill="#f7fbfd" transform="rotate(120)" d="M0 0 C16 -34 15 -92 3 -190 C-7 -150 -13 -60 0 0 Z"/>
+          <path fill="#f7fbfd" transform="rotate(240)" d="M0 0 C16 -34 15 -92 3 -190 C-7 -150 -13 -60 0 0 Z"/>
+        </g>
+        <circle r="13" fill="#e4432b"/>
+      </g>
+    </g>
+    <path fill="#1f5f5b" d="M0 980 C340 920 760 910 1100 900 C1440 890 1660 850 1920 880 V1080 H0 Z"/>
+  </svg>
+
+  <section id="opening" class="scene opening" data-start="0" data-duration="3">
+    <h1 class="title">Angin kerja lembur</h1>
+    <p class="lead">Saat kota tidur, Bukit Randu<br>justru paling sibuk.</p>
+  </section>
+
+  <section id="night" class="scene night" data-start="2.8" data-duration="5.2">
+    <div class="count">
+      <p class="number" id="homes">0</p>
+      <p class="caption">rumah tetap menyala sampai pagi, dari tiga kincir saja</p>
+    </div>
+    <div class="chart">
+      <svg viewBox="0 0 1040 480">
+        <path class="grid" d="M0 480 H1040 M0 330 H1040 M0 180 H1040 M0 30 H1040"/>
+        <path id="area" fill="#f3b61f" d="M0.0 390.0 C80.0 390.0 93.3 345.0 173.3 345.0 C253.3 345.0 266.7 247.5 346.7 247.5 C426.7 247.5 440.0 150.0 520.0 150.0 C600.0 150.0 613.3 45.0 693.3 45.0 C773.3 45.0 786.7 97.5 866.7 97.5 C946.7 97.5 960.0 210.0 1040.0 210.0 V480 H0 Z"/>
+        <path id="line" d="M0.0 390.0 C80.0 390.0 93.3 345.0 173.3 345.0 C253.3 345.0 266.7 247.5 346.7 247.5 C426.7 247.5 440.0 150.0 520.0 150.0 C600.0 150.0 613.3 45.0 693.3 45.0 C773.3 45.0 786.7 97.5 866.7 97.5 C946.7 97.5 960.0 210.0 1040.0 210.0"/>
+        <circle id="tip" r="13" cx="0" cy="390"/>
+      </svg>
+      <div class="levels">
+        <b style="top:465px">0</b>
+        <b style="top:315px">20</b>
+        <b style="top:165px">40</b>
+        <b style="top:15px">60</b>
+      </div>
+      <div class="hours">
+        <span style="left:-50px">18.00</span>
+        <span style="left:123px">20.00</span>
+        <span style="left:297px">22.00</span>
+        <span style="left:470px">00.00</span>
+        <span style="left:643px">02.00</span>
+        <span style="left:817px">04.00</span>
+        <span style="left:990px">06.00</span>
+      </div>
+      <p class="unit">Megawatt per jam</p>
+    </div>
+  </section>
+
+  <div id="peak" class="peak" data-composition-id="puncak" data-start="5.4" data-duration="2.6">
+    <div class="stem"></div>
+    <div class="note">
+      <p class="when">Pukul 02.00</p>
+      <p class="what"><span id="watts">0</span> MW</p>
+    </div>
+  </div>
+</div>
+
+<script>
+  window.__timelines = window.__timelines || {};
+
+  const title = document.querySelector(".title");
+  const words = title.textContent.split(" ");
+  title.textContent = "";
+  for (const word of words) {
+    const line = document.createElement("span");
+    line.className = "word";
+    for (const letter of word) {
+      const box = document.createElement("span");
+      box.className = "letter";
+      box.textContent = letter;
+      line.appendChild(box);
+    }
+    title.appendChild(line);
+  }
+
+  const film = gsap.timeline({ paused: true, defaults: { ease: "power3.out" } });
+
+  document.querySelectorAll(".rotor").forEach((rotor, i) => {
+    gsap.set(rotor, { rotation: i * 37, svgOrigin: "0 0" });
+    film.to(rotor, { rotation: "+=" + (620 + i * 90), svgOrigin: "0 0", duration: 8, ease: "none" }, 0);
+  });
+
+  film
+    .from(".sun", { y: 260, duration: 2.2 }, 0)
+    .from(".letter", { yPercent: 115, rotation: 9, duration: 0.8, stagger: 0.035 }, 0.15)
+    .from(".lead", { y: 36, opacity: 0, duration: 0.7 }, 0.95)
+    .to(".letter", { yPercent: -115, duration: 0.45, ease: "power2.in", stagger: 0.012 }, 2.3)
+    .to(".lead", { opacity: 0, y: -24, duration: 0.35, ease: "power2.in" }, 2.35)
+    .to(".mills", { x: -290, y: 585, scale: 0.4, svgOrigin: "0 0", duration: 1.3, ease: "power3.inOut" }, 2.3)
+    .to("#film", { "--sky": "#16324f", "--glow": "#2b5876", duration: 1.4, ease: "sine.inOut" }, 2.3)
+    .to(".sun", { y: 760, duration: 1.1, ease: "power2.in" }, 1.9);
+
+  const line = document.getElementById("line");
+  const tip = document.getElementById("tip");
+  const length = line.getTotalLength();
+  gsap.set(line, { strokeDasharray: length + 2, strokeDashoffset: length + 1 });
+  const drawn = { part: 0 };
+  const homes = { value: 0 };
+
+  film
+    .from(".levels b", { opacity: 0, x: -20, duration: 0.5, stagger: 0.06 }, 3)
+    .from(".hours span", { opacity: 0, y: 20, duration: 0.5, stagger: 0.05 }, 3.1)
+    .from([".grid", ".unit"], { opacity: 0, duration: 0.6 }, 3)
+    .from(".count", { x: -80, opacity: 0, duration: 0.8 }, 3)
+    .from(tip, { attr: { r: 0 }, duration: 0.3 }, 3.2)
+    .to(line, { strokeDashoffset: 0, duration: 2.6, ease: "power1.inOut" }, 3.3)
+    .to(drawn, {
+      part: 1, duration: 2.6, ease: "power1.inOut",
+      onUpdate() {
+        const at = line.getPointAtLength(length * drawn.part);
+        tip.setAttribute("cx", at.x);
+        tip.setAttribute("cy", at.y);
+      },
+    }, 3.3)
+    .to(homes, {
+      value: 41870, duration: 3, ease: "power2.out",
+      onUpdate() {
+        document.getElementById("homes").textContent = Math.round(homes.value).toLocaleString("en-US").replace(",", ".");
+      },
+    }, 3.2)
+    .from("#area", { opacity: 0, duration: 1.2, ease: "sine.out" }, 5.3);
+
+  const watts = { value: 0 };
+  const peak = gsap.timeline({ paused: true })
+    .from(".stem", { scaleY: 0, transformOrigin: "50% 100%", duration: 0.4, ease: "power2.out" }, 0)
+    .from(".note", { y: 30, opacity: 0, duration: 0.5, ease: "back.out(2)" }, 0.25)
+    .to(watts, {
+      value: 58, duration: 0.8, ease: "power1.out",
+      onUpdate() { document.getElementById("watts").textContent = watts.value.toFixed(0); },
+    }, 0.3);
+
+  window.__timelines["puncak"] = peak;
+  window.__timelines["angin"] = film;
+</script>
+</body>
+</html>

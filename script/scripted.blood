@@ -1,0 +1,673 @@
+namespace script
+
+const PAGE: str = "film-page"
+const ROOM_FOR_TURNS: u64 = 200000
+
+pub struct Shot { page: web.cascade.Page, styles: Vec<web.style.Style>, shelf: web.compose.Shelf }
+
+pub struct Scripted {
+    handle: u64
+    limits: Limits
+    store: media.assets.Store
+    page: web.cascade.Page
+    fonts: text.FontSet
+    shelves: web.sources.Shelves
+    media: Vec<web.sources.Media>
+    lengths: Map<u64, f64>
+    seconds: f64
+    report: web.sources.Report
+    seen: Set<str>
+    changed: Vec<u64>
+    stale: bool
+    sheets_stale: bool
+    media_stale: bool
+    loading: bool
+    stopped: bool
+    time: f64
+    styles: Option<Vec<web.style.Style>>
+    tree: Option<web.box.Tree>
+    watched: Map<str, bool>
+}
+
+struct Program { node: u64, code: str, name: str, module: bool }
+
+fn lengths_of(found: [web.sources.Media]) -> Map<u64, f64> {
+    let out = Map.new<u64, f64>()
+    for m in found { out.insert(m.node, m.length()) }
+    out
+}
+
+fn add_video_sizes(mut shelf: web.compose.Shelf, page: web.cascade.Page, found: [web.sources.Media]) {
+    for m in found {
+        if m.info.has_picture && page.document.tag(m.node) == "video" { shelf.naturals.insert(m.node, web.box.Natural { width: m.info.width.to_f64(), height: m.info.height.to_f64() }) }
+    }
+}
+
+pub fn Scripted.open(parsed: web.dom.Document, path: str, move store: media.assets.Store, move limits: Limits) -> Scripted needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } {
+    let document = parsed.renumbered()
+    let report = web.sources.Report { file: path.clone(), findings: [] }
+    let early = web.sources.Report { file: path.clone(), findings: [] }
+    let sheets = web.sources.sheets(store, document, mut report)
+    let found = web.sources.media_files(store, document, mut early)
+    let lengths = lengths_of(found)
+    let page = web.cascade.Page.new(document, path, sheets, lengths)
+    let fonts = web.sources.fonts(store, sheets, mut report)
+    let unseen = web.sources.Report { file: path.clone(), findings: [] }
+    let shelves = web.sources.images(store, page, mut unseen)
+    shelves.failed = Set.new<str>()
+    add_video_sizes(mut shelves.shelf, page, found)
+    let s = Scripted {
+        handle: ScriptHost.open(limits.memory), limits: move limits, store: move store, page: move page, fonts: move fonts, shelves: move shelves
+        media: move found, lengths: move lengths, seconds: 0.0, report: move report, seen: Set.new<str>(), changed: [], stale: false, sheets_stale: false
+        media_stale: false, loading: true, stopped: false, time: 0.0, styles: .None, tree: .None, watched: Map.new<str, bool>()
+    }
+    if s.handle == 0 {
+        s.stopped = true
+        s.report.add(.Error, "script-stopped", "The JavaScript engine could not start", path, 1)
+    }
+    s.set_up()
+    if !s.media_stale { s.report.add_all(early.findings) }
+    s
+}
+
+pub fn Scripted.close(s: Scripted) needs { ScriptHost } { if s.handle != 0 { ScriptHost.close(s.handle) } }
+
+fn Scripted.set_up(mut s: Scripted) needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } {
+    let began = std.perf.now_ns()
+    let _ = s.call("begin", s.opening())
+    s.run_programs()
+    let _ = s.call("enter", "")
+    let _ = s.call("loaded", "")
+    for _ in 0..ROOM_FOR_TURNS {
+        if s.stopped || s.call("settled", "") != "more" { break }
+        if (std.perf.now_ns() - began).to_f64() / 1000000.0 > s.limits.setup_ms {
+            s.note(.Error, "slow-setup", "The scripts did not finish their setup in time", s.page.file.clone(), 1)
+            break
+        }
+    }
+    s.read_lengths()
+    s.settle_styles()
+    s.apply(s.call("prime", ""))
+    s.load_sheets()
+    s.stale = true
+    s.settle_styles()
+    s.shelves.add_page(s.store, s.page, mut s.report)
+    add_video_sizes(mut s.shelves.shelf, s.page, s.media)
+    s.loading = false
+    s.take_page_findings()
+}
+
+fn Scripted.read_lengths(mut s: Scripted) needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } {
+    let rows = fields(s.call("lengths", ""), RECORD)
+    s.seconds = std.num.parse_f64(rows[0]) ?? 0.0
+    if s.media_stale {
+        s.media = web.sources.media_files(s.store, s.page.source, mut s.report)
+        s.lengths = lengths_of(s.media)
+    }
+    for i in 1..rows.len() {
+        let parts = fields(rows[i], FIELD)
+        s.lengths.insert(id_of(parts[0]), std.num.parse_f64(parts[1]) ?? 0.0)
+    }
+    s.page.lengths = s.lengths.clone()
+    s.stale = true
+}
+
+fn clean(text: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    for i in 0..text.len() {
+        if text.byte(i) != FIELD && text.byte(i) != RECORD { continue }
+        out.push(text[from..i])
+        from = i + 1
+    }
+    out.push(text[from..text.len()])
+    out
+}
+
+fn push_rows(mut out: str, document: web.dom.Document, order: [u64], top: Option<u64>) {
+    for node in order {
+        let n = document.nodes[node]
+        let parent = if n.parent is .Some(p) && top != .Some(p) { "$p" } else { "" }
+        if !out.is_empty() && !out.ends_with("\u{1d}") { out.push("\u{1e}") }
+        match n.kind {
+            .Text { value } => out.push("t\u{1f}$node\u{1f}${n.line}\u{1f}$parent\u{1f}${clean(value)}")
+            .Element { tag, attrs } => {
+                out.push("e\u{1f}$node\u{1f}${n.line}\u{1f}$parent\u{1f}$tag")
+                for attr in attrs { out.push("\u{1f}${clean(attr.name)}\u{1f}${clean(attr.value)}") }
+            }
+        }
+    }
+}
+
+fn Scripted.opening(s: Scripted) -> str {
+    let width: u64 = 0
+    let height: u64 = 0
+    let id = ""
+    let end = 0.0
+    if s.page.clock.composition is .Some(c) {
+        width = c.width
+        height = c.height
+        id = c.id.clone()
+        end = c.duration ?? 0.0
+    }
+    let out = "${s.page.file}\u{1f}$width\u{1f}$height\u{1f}$id\u{1f}$end\u{1d}"
+    push_rows(mut out, s.page.source, s.page.source.in_order(), .None)
+    out
+}
+
+fn blank_lines(count: u64) -> str {
+    let out = ""
+    for _ in 0..count { out.push("\n") }
+    out
+}
+
+fn Scripted.read_program(mut s: Scripted, node: u64, module: bool) -> Option<Program> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let line = s.page.source.nodes[node].line
+    if s.page.source.attr(node, "src") is .Some(url) {
+        match try s.read_code(url) {
+            .Ok(code) => return .Some(Program { node, code, name: url.trim().replace(" ", "%20"), module })
+            .Err(failure) => {
+                s.report.failed(failure, url, s.page.file.clone(), line)
+                return .None
+            }
+        }
+    }
+    let children = s.page.source.nodes[node].children
+    if children.is_empty() { return .None }
+    let first = s.page.source.nodes[children[0]].line
+    .Some(Program { node, code: "${blank_lines(first - std.num.min(first, 1))}${s.page.source.text(node)}", name: PAGE.clone(), module })
+}
+
+fn Scripted.read_code(s: Scripted, url: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { media.Failure } {
+    let path = s.store.locate("", url)?
+    std.sys.Fs.read_text(path) catch { _ => fail media.Failure { source: url.clone(), reason: "the script is not readable UTF-8 text" } }
+}
+
+fn Scripted.run_programs(mut s: Scripted) needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } {
+    let now: Vec<Program> = []
+    let later: Vec<Program> = []
+    for node in s.page.source.in_order() {
+        if s.page.source.tag(node) != "script" || s.page.source.has_attr(node, "nomodule") { continue }
+        let kind = web.css.lower(s.page.source.attr(node, "type") ?? "").trim()
+        if kind == "importmap" {
+            let _ = s.call("enter", "$node")
+            let _ = s.call("importMap", s.page.source.text(node))
+            continue
+        }
+        let module = kind == "module"
+        if !module && !kind.is_empty() && !kind.ends_with("javascript") { continue }
+        let .Some(program) = s.read_program(node, module) else { continue }
+        if module || (s.page.source.has_attr(node, "defer") && s.page.source.has_attr(node, "src")) { later.push(program) } else { now.push(program) }
+    }
+    now.append_move(move later)
+    for p in now {
+        let _ = s.call("enter", if p.module { "" } else { "${p.node}" })
+        let _ = s.run(if p.module { .Module } else { .Script }, p.code, p.name)
+        s.take_reports()
+    }
+}
+
+fn Scripted.call(mut s: Scripted, name: str, argument: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } {
+    let out = s.run(.Call, argument, name)
+    s.take_reports()
+    out
+}
+
+fn Scripted.take_reports(mut s: Scripted) needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } {
+    s.read_reports(s.run(.Call, "", "takeReports"))
+}
+
+fn Scripted.read_reports(mut s: Scripted, rows: str) {
+    if rows.is_empty() { return }
+    for row in fields(rows, RECORD) {
+        let parts = fields(row, FIELD)
+        if parts.len() != 5 { continue }
+        s.note(if parts[0] == "error" { .Error } else { .Warning }, parts[1], parts[2], parts[3].clone(), id_of(parts[4]))
+    }
+}
+
+fn steady(message: str) -> str {
+    for i in 0..message.len() { if web.css.is_digit(message.byte(i)) { return message[0..i].clone() } }
+    message.clone()
+}
+
+fn Scripted.note(mut s: Scripted, severity: web.dom.Severity, code: str, message: str, file: str, line: u64) {
+    if s.seen.insert("$code|$file|$line|${steady(message)}") { s.report.add(severity, code, message, file, line) }
+}
+
+fn Scripted.take_page_findings(mut s: Scripted) {
+    let fresh = std.mem.take(mut s.page.findings)
+    for f in fresh { s.note(f.severity, f.code, f.message, f.file.clone(), f.line) }
+}
+
+fn Scripted.run(mut s: Scripted, kind: Kind, source: str, name: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } {
+    if s.stopped { return "" }
+    let state = s.start(kind, source, name, s.limits.setup_ms)
+    while state == ASKING {
+        let question = host_text(s.handle)
+        s.load_sheets()
+        state = s.answer(question, try s.load(question))
+    }
+    s.finish(state, kind, name)
+}
+
+fn Scripted.run_frame(mut s: Scripted, argument: str, name: str) -> str needs { text.Shaper, ScriptHost } {
+    if s.stopped { return "" }
+    let state = s.start(.Call, argument, name, s.limits.frame_ms)
+    while state == ASKING {
+        let question = host_text(s.handle)
+        s.reuse_sheets()
+        state = s.answer(question, try s.reply(question))
+    }
+    s.finish(state, .Call, name)
+}
+
+fn Scripted.start(s: Scripted, kind: Kind, source: str, name: str, limit: f64) -> u32 needs { ScriptHost } {
+    ScriptHost.start(s.handle, kind.code(), std.bytes.of_str(source).view_of(), std.bytes.of_str(name).view_of(), limit)
+}
+
+fn Scripted.answer(s: Scripted, question: str, reply: Result<Vec<u8>, media.Failure>) -> u32 needs { ScriptHost } {
+    match reply {
+        .Ok(bytes) => ScriptHost.answer(s.handle, 1, if question.starts_with("bytes\u{1f}") { 1 } else { 0 }, bytes.view_of())
+        .Err(failure) => ScriptHost.answer(s.handle, 0, 0, std.bytes.of_str(failure.text()).view_of())
+    }
+}
+
+fn Scripted.finish(mut s: Scripted, state: u32, kind: Kind, name: str) -> str needs { ScriptHost } {
+    let out = host_text(s.handle)
+    if state != FAILED { return out }
+    s.stopped = true
+    s.report.add(.Error, "script-stopped", out, if kind == .Call || name == PAGE { s.page.file.clone() } else { name.clone() }, 1)
+    ""
+}
+
+fn refuse(reason: str) -> media.Failure { media.Failure { source: "", reason: reason.clone() } }
+
+fn parted(question: str) -> (str, str) {
+    let cut = question.find("\u{1f}") ?? question.len()
+    (question[0..cut].clone(), if cut < question.len() { question[cut + 1..question.len()].clone() } else { "" })
+}
+
+fn Scripted.load(mut s: Scripted, question: str) -> Vec<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper } fails { media.Failure } {
+    let (kind, url) = parted(question)
+    match kind {
+        "bytes" => {
+            let path = s.store.locate("", url)?
+            return std.sys.Fs.read(path) catch { _ => fail refuse("$url: the file could not be read") }
+        }
+        "load" => return std.bytes.of_str(s.read_code(url)?)
+        "image" => {
+            if s.shelves.shelf.urls.lookup(url).is_none() {
+                let index = web.sources.load_still(s.store, mut s.shelves, url) catch {
+                    media.Failure { source, reason } => {
+                        s.shelves.failed.insert(url.clone())
+                        fail media.Failure { source, reason }
+                    }
+                }
+                s.shelves.shelf.urls.insert(url.clone(), index)
+            }
+        }
+        _ => {}
+    }
+    s.reply(question)?
+}
+
+fn Scripted.reply(mut s: Scripted, question: str) -> Vec<u8> needs { text.Shaper } fails { media.Failure } {
+    let (kind, rest) = parted(question)
+    std.bytes.of_str(match kind {
+        "sync" => {
+            s.apply(rest)
+            ""
+        }
+        "bytes" | "load" => fail too_late(rest)
+        "image" => s.image_size(rest)?
+        "html" => s.fragment(rest)
+        "length" => "${read_outline(rest)?.length()}"
+        "bounds" => if read_outline(rest)?.bounds() is .Some(r) { "${r.x} ${r.y} ${r.x + r.w} ${r.y + r.h}" } else { "" }
+        "point" => {
+            let parts = fields(rest, FIELD)
+            let p = read_outline(parts[1])?.point(std.num.parse_f64(parts[0]) ?? 0.0)
+            "${p.x} ${p.y}"
+        }
+        _ => s.look(kind, fields(rest, FIELD))?
+    })
+}
+
+fn read_outline(d: str) -> Outline fails { media.Failure } {
+    outline_of(d) catch { web.svg_path.PathError.Syntax { at } => fail refuse("the path data has a mistake at character $at") }
+}
+
+fn too_late(url: str) -> media.Failure { refuse("`$url` is loaded after the first frame. Load it while the page starts") }
+
+fn Scripted.image_size(s: Scripted, url: str) -> str fails { media.Failure } {
+    let .Some(index) = s.shelves.shelf.urls.lookup(url) else { fail too_late(url) }
+    let size = s.shelves.shelf.sizes[index]
+    "${size.width} ${size.height}"
+}
+
+fn Scripted.fragment(mut s: Scripted, html: str) -> str {
+    let parsed = web.markup.parse("<html><body><div>$html</div></body></html>", s.page.file)
+    let d = parsed.document
+    let holder: Option<u64> = .None
+    let order: Vec<u64> = []
+    for node in d.in_order() {
+        if holder is .Some(top) {
+            if within(d, node, top) { order.push(node) }
+        } else if d.tag(node) == "div" { holder = .Some(node) }
+    }
+    let out = ""
+    push_rows(mut out, d, order, holder)
+    out
+}
+
+fn within(d: web.dom.Document, node: u64, top: u64) -> bool {
+    let at = d.nodes[node].parent
+    while at is .Some(above) {
+        if above == top { return true }
+        at = d.nodes[above].parent
+    }
+    false
+}
+
+fn Scripted.look(mut s: Scripted, kind: str, parts: [str]) -> str needs { text.Shaper } fails { media.Failure } {
+    let node = id_of(parts[0])
+    match kind {
+        "query" => return s.query(parts[0], parts[1])?
+        "matches" => {
+            for each in read_selector(parts[1])? { if each.pseudo == .Itself && each.matches(s.page.source, node) { return "1" } }
+            return "0"
+        }
+        _ => s.settle_styles()
+    }
+    match kind {
+        "style" => s.computed(node, parts[1])
+        "box" => s.box_of(node)
+        "clip" => {
+            let length = if s.page.clock.hosts[node] is .Some(host) && s.page.clock.spans[host] is .Some(span) && span.length is .Some(v) { "$v" } else { "" }
+            "${s.page.clock.start_of(node)} $length"
+        }
+        _ => fail refuse("the engine does not know the request `$kind`")
+    }
+}
+
+fn read_selector(text: str) -> Vec<web.css.Selector> fails { media.Failure } {
+    let .Some(all) = web.css.selectors(text) else { fail refuse("the selector `$text` is not supported") }
+    all
+}
+
+fn Scripted.query(s: Scripted, scope: str, text: str) -> str fails { media.Failure } {
+    let wanted = read_selector(text)?
+    let d = s.page.source
+    let found: Vec<str> = []
+    for node in d.in_order() {
+        if !d.is_element(node) || (!scope.is_empty() && !within(d, node, id_of(scope))) { continue }
+        for each in wanted {
+            if each.pseudo == .Itself && each.matches(d, node) {
+                found.push("$node")
+                break
+            }
+        }
+    }
+    std.text.join(found, ",")
+}
+
+fn Scripted.live_styles(mut s: Scripted) {
+    s.settle_styles()
+    if s.styles.is_none() { s.styles = .Some(s.page.motion_at(s.time)) }
+}
+
+fn Scripted.live_tree(mut s: Scripted) needs { text.Shaper } {
+    if s.tree.is_some() { return }
+    if s.is_moving() { s.live_styles() }
+    let tree = web.layout.arrange(s.page, if s.styles is .Some(styles) { styles } else { s.page.styles }, s.fonts, s.shelves.shelf.naturals)
+    s.tree = .Some(tree)
+}
+
+fn place_of(tree: web.box.Tree, node: u64) -> Option<u64> {
+    for i in 0..tree.boxes.len() { if tree.boxes[i].node == node { return .Some(i) } }
+    .None
+}
+
+fn Scripted.computed(mut s: Scripted, node: u64, name: str) -> str needs { text.Shaper } {
+    if name.starts_with("--") { return s.page.vars[node].lookup(name) ?? "" }
+    let draft = s.page.drafts[node]
+    match name {
+        "translate" => return if draft.moved.is_empty() { "none" } else { moved_text(draft.moved[0]) }
+        "rotate" => return if draft.turned.is_empty() { "none" } else if draft.turned[0] is .Rotate { degrees } { "${short(degrees)}deg" } else { "none" }
+        "scale" => return if draft.scaled.is_empty() { "none" } else if draft.scaled[0] is .Scale { x, y } { "${short(x)} ${short(y)}" } else { "none" }
+        _ => {}
+    }
+    if needs_box(name) && !(name == "transform" && !s.may_move(node)) { s.live_tree() }
+    if s.is_moving() { s.live_styles() }
+    if s.styles is .Some(styles) { return s.value_of(name, node, styles) }
+    s.value_of(name, node, s.page.styles)
+}
+
+fn Scripted.is_moving(s: Scripted) -> bool {
+    for moving in s.page.moving { if moving { return true } }
+    false
+}
+
+fn Scripted.may_move(s: Scripted, node: u64) -> bool { s.page.moving[node] || !s.page.styles[node].transform.is_empty() }
+
+fn Scripted.value_of(s: Scripted, name: str, node: u64, styles: [web.style.Style]) -> str {
+    if !needs_box(name) { return plain_value(name, styles[node]) }
+    if name == "transform" && styles[node].transform.is_empty() { return "none" }
+    let draft = s.page.drafts[node]
+    let own = styles[node].clone()
+    if name == "transform" && (!draft.moved.is_empty() || !draft.turned.is_empty() || !draft.scaled.is_empty()) { own.transform = draft.style.transform.clone() }
+    if s.tree is .Some(tree) && place_of(tree, node) is .Some(at) { return boxed_value(name, styles, own, .Some(Placed { tree, at })) }
+    boxed_value(name, styles, own, .None)
+}
+
+fn moved_text(step: web.style.Transform) -> str { if step is .Translate { x, y } { "${length(x)} ${length(y)}" } else { "none" } }
+
+fn Scripted.box_of(mut s: Scripted, node: u64) -> str needs { text.Shaper } {
+    s.live_tree()
+    let .Some(tree) = s.tree else { return "" }
+    let styles: [web.style.Style] = if s.styles is .Some(own) { own } else { s.page.styles }
+    let .Some(at) = place_of(tree, node) else { return "" }
+    let b = tree.boxes[at]
+    let r = b.border_box
+    let m = canvas.Affine {}
+    let above = Option.Some(at)
+    while above is .Some(i) {
+        let box = tree.boxes[i]
+        let style = styles[box.node]
+        if !style.transform.is_empty() { m = web.compose.matrix(style, box.border_box, box.border_box).then(m) }
+        above = box.parent
+    }
+    let low = m.apply(canvas.Pt { x: r.x, y: r.y })
+    let high = low
+    for corner in [canvas.Pt { x: r.x + r.w, y: r.y }, canvas.Pt { x: r.x, y: r.y + r.h }, canvas.Pt { x: r.x + r.w, y: r.y + r.h }] {
+        let p = m.apply(corner)
+        low = canvas.Pt { x: std.f64.min(low.x, p.x), y: std.f64.min(low.y, p.y) }
+        high = canvas.Pt { x: std.f64.max(high.x, p.x), y: std.f64.max(high.y, p.y) }
+    }
+    let inner_w = r.w - b.border.left - b.border.right
+    let inner_h = r.h - b.border.top - b.border.bottom
+    "${low.x} ${low.y} ${high.x - low.x} ${high.y - low.y} ${r.x} ${r.y} ${r.w} ${r.h} $inner_w $inner_h ${b.border.left} ${b.border.top}"
+}
+
+fn count_faces(sheets: [web.css.Sheet]) -> u64 {
+    let count: u64 = 0
+    for sheet in sheets { count += sheet.fonts.len() }
+    count
+}
+
+fn Scripted.reuse_sheets(mut s: Scripted) {
+    if !s.sheets_stale { return }
+    s.sheets_stale = false
+    s.stale = true
+    let sheets: Vec<web.css.Sheet> = []
+    for source in web.cascade.sheet_sources(s.page.source) {
+        match source {
+            .Embedded { text: css, line } => sheets.push(web.css.Sheet.parse(css, s.page.file, line))
+            .Linked { href, line } => {
+                let found = false
+                for old in s.page.sheets {
+                    if old.file != href || found { continue }
+                    sheets.push(old.clone())
+                    found = true
+                }
+                if !found { s.note(.Error, "late-asset", "`$href` is added after the first frame", s.page.file.clone(), line) }
+            }
+        }
+    }
+    if count_faces(sheets) != count_faces(s.page.sheets) { s.note(.Error, "late-asset", "A script adds an `@font-face` after the first frame", s.page.file.clone(), 1) }
+    s.page.sheets = move sheets
+}
+
+fn Scripted.load_sheets(mut s: Scripted) needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper } {
+    if !s.sheets_stale { return }
+    s.sheets_stale = false
+    s.stale = true
+    let faces = count_faces(s.page.sheets)
+    s.page.sheets = web.sources.sheets(s.store, s.page.source, mut s.report)
+    if count_faces(s.page.sheets) == faces { return }
+    let old = std.mem.replace(mut s.fonts, web.sources.fonts(s.store, s.page.sheets, mut s.report))
+    old.close()
+}
+
+fn Scripted.is_leaf(s: Scripted, node: u64) -> bool {
+    for child in s.page.document.nodes[node].children { if s.page.document.is_element(child) { return false } }
+    true
+}
+
+fn Scripted.settle_styles(mut s: Scripted) {
+    if s.stale {
+        s.stale = false
+        s.watched = Map.new<str, bool>()
+        s.page.refresh()
+        s.tree = .None
+    } else if !s.changed.is_empty() {
+        let before = [s.page.styles[node].transform.is_empty() for node in s.changed]
+        s.page.restyle(s.changed)
+        for i in 0..before.len() { if before[i] != s.page.styles[s.changed[i]].transform.is_empty() && !s.is_leaf(s.changed[i]) { s.tree = .None } }
+    } else { return }
+    s.changed.clear()
+    s.styles = .None
+    if !s.loading { s.take_page_findings() }
+}
+
+fn Scripted.is_watched(mut s: Scripted, name: str) -> bool {
+    if s.watched.lookup(name) is .Some(known) { return known }
+    let found = s.find_watched(name)
+    s.watched.insert(name.clone(), found)
+    found
+}
+
+fn Scripted.find_watched(s: Scripted, name: str) -> bool {
+    for sheet in s.page.sheets { for rule in sheet.rules {
+        for each in rule.selectors { if each.reads(name) { return true } }
+        for decl in rule.decls { if decl.name == "content" && decl.value.contains("attr(") { return true } }
+    } }
+    false
+}
+
+fn shapes_page(name: str) -> bool {
+    match name {
+        "class" | "id" | "data-start" | "data-duration" | "data-composition-id" | "data-width" | "data-height" | "href" | "rel" => true
+        _ => false
+    }
+}
+
+fn is_media(tag: str) -> bool { tag == "video" || tag == "audio" || tag == "source" }
+
+fn Scripted.touch_tag(mut s: Scripted, node: u64) {
+    let tag = s.page.source.tag(node)
+    if tag == "style" || tag == "link" { s.sheets_stale = true }
+    if !is_media(tag) { return }
+    if s.loading { s.media_stale = true } else {
+        s.note(.Error, "late-asset", "A script changes `<$tag>` after the first frame", s.page.file.clone(), s.page.source.nodes[node].line)
+    }
+}
+
+fn Scripted.set_attribute(mut s: Scripted, node: u64, name: str, value: Option<str>) {
+    if value is .Some(v) { s.page.source.set_attr(node, name, v) } else { s.page.source.remove_attr(node, name) }
+    if name == "src" || name == "href" || name == "rel" || name == "media" || name.starts_with("data-") { s.touch_tag(node) }
+    if s.stale { return }
+    if shapes_page(name) || node >= s.page.document.nodes.len() || s.is_watched(name) {
+        s.stale = true
+        return
+    }
+    if value is .Some(v) { s.page.document.set_attr(node, name, v) } else { s.page.document.remove_attr(node, name) }
+    s.changed.push(node)
+}
+
+fn Scripted.add_node(mut s: Scripted, id: u64, move kind: web.dom.Kind, line: u64) {
+    if id != s.page.source.nodes.len() { return }
+    s.page.source.nodes.push(web.dom.Node { kind: move kind, parent: .None, children: [], line: std.num.max(line, 1) })
+    s.stale = true
+}
+
+fn Scripted.set_children(mut s: Scripted, node: u64, list: str) {
+    let children: Vec<u64> = if list.is_empty() { [] } else { [id_of(part) for part in fields(list, 44)] }
+    for old in s.page.source.nodes[node].children.clone() { if s.page.source.nodes[old].parent == .Some(node) { s.page.source.nodes[old].parent = .None } }
+    for child in children {
+        s.page.source.nodes[child].parent = .Some(node)
+        s.touch_tag(child)
+    }
+    s.page.source.nodes[node].children = move children
+    s.touch_tag(node)
+    s.stale = true
+}
+
+fn Scripted.set_text(mut s: Scripted, node: u64, value: str) {
+    s.page.source.nodes[node].kind = .Text { value: value.clone() }
+    if s.page.source.nodes[node].parent is .Some(parent) { s.touch_tag(parent) }
+    if node < s.page.document.nodes.len() && !s.stale { s.page.document.nodes[node].kind = .Text { value: value.clone() } } else { s.stale = true }
+    s.tree = .None
+}
+
+fn Scripted.apply(mut s: Scripted, ops: str) {
+    if ops.is_empty() { return }
+    for row in fields(ops, RECORD) {
+        let parts = fields(row, FIELD)
+        if parts.len() < 2 { continue }
+        let node = id_of(parts[1])
+        if parts[0] != "p" && (parts[0] != "m" || s.is_moving()) { s.tree = .None }
+        match parts[0] {
+            "p" => s.set_attribute(node, "style", .Some(parts[2].clone()))
+            "s" => s.set_attribute(node, "style", if parts[2].is_empty() { .None } else { .Some(parts[2].clone()) })
+            "a" => s.set_attribute(node, parts[2], .Some(parts[3].clone()))
+            "d" => s.set_attribute(node, parts[2], .None)
+            "t" => s.set_text(node, parts[2])
+            "n" => s.add_node(node, .Element { tag: parts[3].clone(), attrs: [] }, id_of(parts[2]))
+            "x" => s.add_node(node, .Text { value: parts[3].clone() }, id_of(parts[2]))
+            "c" => s.set_children(node, parts[2])
+            "m" => {
+                s.time = std.num.parse_f64(parts[1]) ?? s.time
+                s.styles = .None
+            }
+            _ => {}
+        }
+    }
+}
+
+fn Scripted.dress(mut s: Scripted, styles: [web.style.Style]) -> web.compose.Shelf {
+    let shelf = s.shelves.shelf.clone()
+    let late: Vec<(str, u64)> = []
+    for node in s.page.order {
+        for fill in styles[node].background {
+            if fill is .Image { url, .. } && !shelf.urls.contains(url) { late.push((url.clone(), node)) }
+        }
+        if s.page.document.tag(node) == "img" && s.page.document.attr(node, "src") is .Some(url) && !shelf.show(node, url) { late.push((url, node)) }
+    }
+    for each in late {
+        if s.shelves.failed.contains(each.0) { continue }
+        s.note(.Error, "late-asset", "`${each.0}` is first used at ${short(s.time)} s, after the first frame. Load it while the page starts, for example with `new Image().src`", s.page.file.clone(), s.page.document.nodes[each.1].line)
+    }
+    shelf
+}
+
+pub fn Scripted.at(mut s: Scripted, t: f64) -> Shot needs { text.Shaper, ScriptHost } {
+    s.apply(s.run_frame("$t", "seek"))
+    s.reuse_sheets()
+    s.settle_styles()
+    s.read_reports(s.run_frame("", "takeReports"))
+    s.time = t
+    let styles = s.page.at(t)
+    let shelf = s.dress(styles)
+    Shot { page: s.page.still(), styles, shelf }
+}

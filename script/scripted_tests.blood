@@ -1,0 +1,236 @@
+namespace script
+
+const CLEAN: str = "0 errors, 0 warnings"
+
+fn here(offline: bool) -> media.assets.Store needs { std.sys.Fs } {
+    media.assets.Store { folder: std.path.resolve("script") ?? "script", cache: ".blood/no-cache", rules: media.assets.Rules { offline } }
+}
+
+fn open_film(html: str) -> Scripted needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } {
+    Scripted.open(web.markup.parse(html, "film.html").document, "film.html", here(true), Limits { setup_ms: 4000.0, frame_ms: 1000.0 })
+}
+
+fn stage(body: str, code: str) -> str {
+    "<html><head><style>body { margin: 0 } #root { position: relative; width: 400px; height: 200px } .b { position: absolute; left: 10px; top: 20px; width: 50px; height: 40px }</style></head><body>\n<div id=\"root\" data-composition-id=\"root\" data-width=\"400\" data-height=\"200\" data-duration=\"4\">$body</div>\n<script src=\"vendor/gsap/gsap.min.js\"></script><script src=\"vendor/gsap/SplitText.min.js\"></script><script src=\"vendor/gsap/MotionPathPlugin.min.js\"></script>\n<script>const tl = gsap.timeline({ paused: true });\n$code\nwindow.__timelines = window.__timelines || {}; window.__timelines[\"root\"] = tl;</script></body></html>"
+}
+
+fn plain(body: str, code: str) -> str { "<html><body style=\"margin:0\">\n<div id=\"root\" data-composition-id=\"root\" data-no-timeline data-width=\"400\" data-height=\"200\" data-duration=\"4\">$body</div>\n<script>$code</script></body></html>" }
+
+fn node_of(shot: Shot, id: str) -> u64 {
+    let d = shot.page.document
+    for node in shot.page.order { if d.attr(node, "id") is .Some(own) && own == id { return node } }
+    0
+}
+
+fn near(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.02 }
+
+fn slide(shot: Shot, id: str) -> f64 {
+    for step in shot.styles[node_of(shot, id)].transform { if step is .Translate { x, .. } && x is .Px(v) { return v } }
+    0.0
+}
+
+fn content(shot: Shot, id: str) -> str { shot.page.document.text(node_of(shot, id)) }
+
+fn list(s: Scripted) -> str { web.advice.as_text(s.report.findings) }
+
+fn has(s: Scripted, code: str, line: u64) -> bool {
+    for f in s.report.findings { if f.code == code && f.line == line && f.file == "film.html" { return true } }
+    false
+}
+
+fn print_of(shot: Shot) -> str {
+    let out = ""
+    let r = web.picture.Rect { x: 0.0, y: 0.0, w: 10.0, h: 10.0 }
+    for node in shot.page.order {
+        let s = shot.styles[node]
+        out.push("${shot.page.document.text(node)} ${s.opacity} ${s.visible} ${transform(s.transform, r)} ${color(s.color)} ${length(s.width)} ${s.svg_dash_offset} ${s.font_size}\n")
+        for name in ["class", "d", "cx", "data-n"] { out.push(shot.page.document.attr(node, name) ?? "-") }
+    }
+    out
+}
+
+fn wrong_frames(given: Scripted, worker: u64, straight: [str]) -> u64 needs { text.Shaper, ScriptHost } {
+    let own = given.clone()
+    let wrong: u64 = 0
+    for i in 0..10u64 {
+        let frame = (i * 7 * (worker + 1) + worker) % 40
+        if print_of(own.at(frame.to_f64() / 10.0)) != straight[frame] { wrong += 1 }
+    }
+    wrong
+}
+
+test "gsap moves, staggers and eases elements" {
+    provide { std.sys.Host, text.Shaper, ScriptHost } {
+        let s = open_film(stage("<div id=\"a\" class=\"b\"></div><div id=\"b\" class=\"b\"></div><div id=\"c\" class=\"b\"></div>", "tl.to('.b', { x: 100, opacity: 0.5, duration: 1, ease: 'none', stagger: 0.5 }).from('#a', { scale: 0, duration: 1, ease: 'power2.out' }, 2);"))
+        defer s.close()
+        assert list(s) == CLEAN
+        let shot = s.at(1.0)
+        assert near(slide(shot, "a"), 100.0) && near(slide(shot, "b"), 50.0) && near(slide(shot, "c"), 0.0)
+        assert near(shot.styles[node_of(shot, "b")].opacity, 0.75)
+        let last = s.at(2.5)
+        let steps = last.styles[node_of(last, "a")].transform
+        assert transform(steps, web.picture.Rect { x: 0.0, y: 0.0, w: 50.0, h: 40.0 }) == "matrix(0.875, 0, 0, 0.875, 100, 0)"
+        assert list(s) == CLEAN
+    }
+}
+
+test "gsap changes attributes, variables, dashes, colors and counters" {
+    provide { std.sys.Host, text.Shaper, ScriptHost } {
+        let body = "<div id=\"box\" style=\"--w: 10px; width: var(--w); color: #000000\">x</div><p id=\"n\">0</p><svg width=\"200\" height=\"100\"><path id=\"p\" d=\"M0 0H100\" stroke=\"red\"></path><circle id=\"k\" cx=\"0\" cy=\"5\" r=\"4\"></circle></svg>"
+        let code = "const p = document.querySelector('#p'); const len = p.getTotalLength(); gsap.set(p, { strokeDasharray: len, strokeDashoffset: len });\ntl.to(p, { strokeDashoffset: 0, duration: 2, ease: 'none' }, 0).to('#k', { attr: { cx: 80 }, duration: 2, ease: 'none' }, 0).to('#box', { '--w': '30px', color: '#ff0000', fontSize: 32, duration: 2, ease: 'none' }, 0);\nconst c = { v: 0 }; tl.to(c, { v: 12000, duration: 2, ease: 'none', onUpdate: () => { document.getElementById('n').textContent = Math.round(c.v).toLocaleString(); } }, 0);"
+        let s = open_film(stage(body, code))
+        defer s.close()
+        assert list(s) == CLEAN
+        let shot = s.at(1.0)
+        assert near(shot.styles[node_of(shot, "p")].svg_dash_offset, 50.0)
+        assert shot.page.document.attr(node_of(shot, "k"), "cx") == .Some("40")
+        assert length(shot.styles[node_of(shot, "box")].width) == "20px"
+        assert color(shot.styles[node_of(shot, "box")].color) == "rgb(128, 0, 0)"
+        assert near(shot.styles[node_of(shot, "box")].font_size, 24.0)
+        assert content(shot, "n") == "6,000"
+        assert content(s.at(0.0), "n") == "0"
+    }
+}
+
+test "split text and motion paths work" {
+    provide { std.sys.Host, text.Shaper, ScriptHost } {
+        let body = "<h1 id=\"t\">Hello big world</h1><div id=\"dot\" class=\"b\"></div>"
+        let code = "gsap.registerPlugin(SplitText, MotionPathPlugin); const split = new SplitText('#t', { type: 'words,chars' }); document.getElementById('root').dataset.n = split.words.length + ':' + split.chars.length;\ntl.from(split.chars, { yPercent: 100, opacity: 0, stagger: 0.05, duration: 0.5 }, 0).to('#dot', { motionPath: { path: 'M0,0 L100,0 L100,100' }, duration: 2, ease: 'none' }, 0);"
+        let s = open_film(stage(body, code))
+        defer s.close()
+        assert list(s) == CLEAN
+        let shot = s.at(1.0)
+        assert shot.page.document.attr(node_of(shot, "root"), "data-n") == .Some("3:13")
+        assert content(shot, "t").replace(" ", "") == "Hellobigworld"
+        assert near(slide(shot, "dot"), 100.0)
+    }
+}
+
+test "frames are the same in every order and in every worker" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, ScriptHost } {
+        let body = "<h1 id=\"t\">Some words here</h1><p id=\"n\">0</p><p id=\"m\"></p><div id=\"inner\" class=\"b\" data-composition-id=\"inner\" data-start=\"1\" data-duration=\"2\"><b id=\"i\">in</b></div>"
+        let code = "const split = new SplitText('#t', { type: 'chars' }); const c = { v: 3 };\ntl.from(split.chars, { x: 50, opacity: 0, stagger: { each: 0.1, from: 'random' }, duration: 0.6 }, 0.2).to(c, { v: 99, duration: 3, onUpdate: () => { document.getElementById('n').textContent = c.v.toFixed(1); } }, 0.5).call(() => { const b = document.createElement('b'); b.textContent = 'late'; document.getElementById('m').appendChild(b); }, null, 2).set('#t', { className: 'done' }, 3);\nconst inner = gsap.timeline({ paused: true }).to('#i', { x: 200, duration: 2, ease: 'none' }); window.__timelines = { inner };\nwindow.addEventListener('hf-seek', (e) => { document.getElementById('m').dataset.n = Math.random().toFixed(6) + ':' + window.__hfThreeTime + ':' + Date.now(); });"
+        let html = stage(body, code)
+        let first = open_film(html)
+        assert list(first) == CLEAN
+        let frames = [i for i in 0..40u64]
+        let straight = [print_of(first.at(frame.to_f64() / 10.0)) for frame in frames]
+        assert near(slide(first.at(1.5), "i"), 50.0) && near(slide(first.at(0.5), "i"), 0.0) && near(slide(first.at(3.9), "i"), 200.0)
+        let mixed = [(frame * 17 + 5) % 40 for frame in frames]
+        for frame in mixed { assert print_of(first.at(frame.to_f64() / 10.0)) == straight[frame] }
+        first.close()
+        let crew = [open_film(html) for _ in 0..4u64]
+        let bad = scope {
+            let one = fork { wrong_frames(crew[0], 0, straight) }
+            let two = fork { wrong_frames(crew[1], 1, straight) }
+            let three = fork { wrong_frames(crew[2], 2, straight) }
+            let four = wrong_frames(crew[3], 3, straight)
+            [one.join_ok(), two.join_ok(), three.join_ok(), four]
+        }
+        for own in crew { own.close() }
+        for wrong in bad { assert wrong == 0 }
+    }
+}
+
+test "the document answers like a browser" {
+    provide { std.sys.Host, text.Shaper, ScriptHost } {
+        let body = "<ul id=\"l\" class=\"one two\" style=\"position:absolute;left:30px;top:10px;width:100px;height:50px;padding:5px;margin:0;border:2px solid red;list-style:none\"><li class=\"x\">a</li><li>b</li></ul>"
+        let code = r#"const out = []; const eq = (a, b) => { if (a !== b) out.push(`${a} is not ${b}`); };
+const l = document.getElementById("l"); const root = document.querySelector('#root');
+eq(l.children.length, 2); eq(l.querySelector(".x").textContent, "a"); eq(document.querySelectorAll("li:not(.x)").length, 1);
+l.classList.add("three"); l.classList.remove("one"); l.classList.toggle("two"); eq(l.className, "three"); eq(l.closest("[data-composition-id]"), root);
+l.dataset.fooBar = "1"; eq(l.getAttribute("data-foo-bar"), "1"); eq(l.matches("ul.three[data-foo-bar]"), true);
+const r = l.getBoundingClientRect(); eq([r.left, r.top, r.width, r.height].join(), "30,10,114,64"); eq(l.offsetWidth, 114); eq(l.clientWidth, 110); eq(l.offsetLeft, 30);
+const cs = getComputedStyle(l); eq(cs.position, "absolute"); eq(cs.width, "100px"); eq(cs.getPropertyValue("padding-left"), "5px"); eq(cs.borderTopColor, "rgb(255, 0, 0)"); eq(cs.transform, "none");
+l.style.transform = "translate(10%, 5px) scale(2)"; eq(getComputedStyle(l).transform, "matrix(2, 0, 0, 2, 11.4, 5)"); eq(l.style.length, 10);
+l.style.setProperty("--k", "7"); eq(getComputedStyle(l.firstChild).getPropertyValue("--k"), "7"); l.style.backgroundColor = "blue"; eq(l.style.cssText.includes("background-color: blue"), true);
+l.innerHTML = "<li>q &amp; r</li><!-- c -->"; eq(l.children.length, 1); eq(l.innerHTML, "<li>q &amp; r</li>"); eq(l.textContent, "q & r");
+const s = document.createElementNS("http://www.w3.org/2000/svg", "svg"); s.setAttribute("viewBox", "0 0 100 100"); const p = document.createElementNS("http://www.w3.org/2000/svg", "circle"); p.setAttribute("r", "10"); s.append(p); root.appendChild(s);
+eq(Math.round(p.getTotalLength() * 10), 628); eq(p.getBBox().width, 20); const q = p.getPointAtLength(p.getTotalLength() / 4); eq([Math.round(q.x), Math.round(q.y)].join(), "0,10");
+const li = document.createElement("li"); l.insertBefore(li, l.firstChild); eq(l.firstElementChild, li); li.remove(); eq(li.isConnected, false); eq(getComputedStyle(li).color, "");
+let heard = 0; root.addEventListener("ping", () => heard++); l.dispatchEvent(new CustomEvent("ping", { bubbles: true })); eq(heard, 1);
+eq(Date.now(), 0); eq(performance.now(), 0); eq((1234567.891).toLocaleString("en-US"), "1,234,567.891"); eq((0.256).toLocaleString("en-US", { style: "percent" }), "26%"); eq(new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(5), "$5.00");
+eq(new Date(0).getHours(), 0); eq(typeof process + typeof require + typeof std + typeof os + typeof __bf, "undefinedundefinedundefinedundefinedundefined");
+root.dataset.out = out.join(" | ");"#
+        let s = open_film(plain(body, code))
+        defer s.close()
+        assert list(s) == CLEAN
+        let shot = s.at(0.0)
+        assert (shot.page.document.attr(node_of(shot, "root"), "data-out") ?? "gone") == ""
+    }
+}
+
+test "script problems give findings with file and line" {
+    provide { std.sys.Host, text.Shaper, ScriptHost } {
+        let cases: Vec<(str, str, u64)> = [
+            ("let a = 1;\nnull.x;", "script-error", 4)
+            ("let a = ;", "script-error", 3)
+            ("\n\ndocument.createRange();", "script-error", 5)
+            ("\nPromise.reject(new Error('no'));", "script-error", 4)
+            ("setTimeout(() => {\n undefinedThing(); }, 5);", "script-error", 4)
+            ("\nconsole.warn('careful');", "console", 4)
+            ("\ndocument.querySelector('a:hover(');", "script-error", 4)
+            ("\ndocument.createElement('canvas').getContext('2d');", "script-error", 4)
+            ("\nfetch('https://example.test/a.json').catch((e) => { throw e; });", "script-error", 4)
+            ("\ndocument.getElementById('root').style.filter = 'url(#a)';", "unsupported-value", 2)
+            ("window.addEventListener('hf-seek', () => {\n new Image().src = 'x.png'; });", "asset", 4)
+        ]
+        for one in cases {
+            let s = open_film(plain("", one.0))
+            let _ = s.at(1.0)
+            if !has(s, one.1, one.2) { assert "${one.0} -> ${list(s)}" == "" }
+            s.close()
+        }
+    }
+}
+
+test "scripts cannot run forever or take all memory" {
+    provide { std.sys.Host, text.Shaper, ScriptHost } {
+        let parsed = web.markup.parse(plain("", "for (;;) {}"), "film.html")
+        let s = Scripted.open(parsed.document, "film.html", here(true), Limits { setup_ms: 200.0 })
+        assert list(s).contains("ran for too long")
+        s.close()
+        let greedy = web.markup.parse(plain("", "\nconst a = []; for (;;) a.push(new Uint8Array(1000000).fill(1));"), "film.html")
+        let g = Scripted.open(greedy.document, "film.html", here(true), Limits { memory: 50000000 })
+        assert list(g).contains("out of memory")
+        g.close()
+        let late = open_film(plain("", "window.addEventListener('hf-seek', (e) => { if (e.detail.time > 1) for (;;) {} });"))
+        assert list(late) == CLEAN
+        let _ = late.at(0.5)
+        assert list(late) == CLEAN
+        let _ = late.at(2.0)
+        assert list(late).contains("ran for too long")
+        late.close()
+        let deep = open_film(plain("", "\nconst f = () => f() + 1; f();"))
+        assert has(deep, "script-error", 4)
+        deep.close()
+    }
+}
+
+test "async setup, modules, import maps and nested clips work" {
+    provide { std.sys.Host, text.Shaper, ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfscript")?
+        defer dir.close_quiet()
+        std.sys.write_text(dir.join("lib.js")?, "import { two } from './two.js'; export const four = two * 2;")?
+        std.sys.write_text(dir.join("two.js")?, "export const two = 2;")?
+        std.sys.write_text(dir.join("data.json")?, "{\"n\": 5}")?
+        std.sys.write_text(dir.join("bad.js")?, "\n\nthrow new Error('broken');")?
+        let html = r#"<html><head><script type="importmap">{ "imports": { "lib": "./lib.js" } }</script></head><body>
+<div id="root" data-composition-id="root" data-width="400" data-height="200" data-duration="4"><p id="p">-</p>
+<div id="in" data-composition-id="in" data-start="1"><b id="b">b</b></div></div>
+<script type="module">import { four } from "lib"; const data = await (await fetch("data.json")).json(); document.getElementById("p").textContent = four + data.n;
+const make = (to) => { let at = 0; return { pause() {}, duration: () => to, totalTime(t) { at = t; document.getElementById("b").textContent = String(t); } }; };
+setTimeout(() => { window.__timelines = { root: { pause() {}, duration: () => 4, totalTime() {} }, in: make(1.5) }; }, 300);</script><script src="bad.js"></script></body></html>"#
+        let store = media.assets.Store { folder: std.path.resolve(dir.join(".")?)?, cache: ".blood/no-cache", rules: media.assets.Rules {} }
+        let s = Scripted.open(web.markup.parse(html, "film.html").document, "film.html", store, Limits {})
+        defer s.close()
+        assert list(s).starts_with("bad.js:3: error[script-error]: Error: broken") && list(s).contains("1 errors, 0 warnings")
+        let shot = s.at(2.0)
+        assert content(shot, "p") == "9" && content(shot, "b") == "1"
+        assert content(s.at(3.5), "b") == "1.5" && content(s.at(0.5), "b") == "0"
+        assert shot.styles[node_of(shot, "b")].visible && !s.at(3.0).styles[node_of(shot, "b")].visible
+        let never = open_film("<html><body>\n<div id=\"root\" data-composition-id=\"root\" data-width=\"4\" data-height=\"2\" data-duration=\"1\"></div><script>const timeline = 1;</script></body></html>")
+        assert has(never, "missing-timeline", 2)
+        never.close()
+    }
+}

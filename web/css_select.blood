@@ -258,6 +258,17 @@ fn matches_any(d: web.dom.Document, node: u64, list: [Selector]) -> bool {
     false
 }
 
+pub fn Selector.reads(s: Selector, name: str) -> bool {
+    for compound in s.compounds { for check in compound.tests {
+        match check {
+            .Attr { name: own, .. } => { if own == name { return true } }
+            .Not(inner) | .Any(inner) => { for each in inner { if each.reads(name) { return true } } }
+            _ => {}
+        }
+    } }
+    false
+}
+
 pub fn Selector.matches(s: Selector, d: web.dom.Document, node: u64) -> bool {
     matches_from(s, d, node, s.compounds.len() - 1)
 }

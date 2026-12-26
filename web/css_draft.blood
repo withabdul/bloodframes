@@ -67,6 +67,7 @@ pub fn Draft.child(parent: Draft) -> Draft {
     d.style.svg_dashes = from.svg_dashes.clone()
     d.style.svg_dash_offset = from.svg_dash_offset
     d.style.svg_even_odd = from.svg_even_odd
+    d.style.svg_round_cap = from.svg_round_cap
     d.line_factor = parent.line_factor
     d.list_markers = parent.list_markers
     d
@@ -76,7 +77,7 @@ pub fn inherits(name: str) -> bool {
     match name {
         "visibility" | "color" | "font-family" | "font-size" | "font-weight" | "font-style" | "line-height" => true
         "letter-spacing" | "text-align" | "white-space" | "text-transform" | "text-shadow" | "list-style" => true
-        "list-style-type" | "fill" | "stroke" | "stroke-width" | "stroke-dasharray" | "stroke-dashoffset" | "fill-rule" => true
+        "list-style-type" | "fill" | "stroke" | "stroke-width" | "stroke-dasharray" | "stroke-dashoffset" | "fill-rule" | "stroke-linecap" => true
         _ => false
     }
 }

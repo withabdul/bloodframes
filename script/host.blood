@@ -1,0 +1,49 @@
+namespace script
+
+pub shareable extern service ScriptHost {
+    fn open(memory: u64) -> u64 = "bfscript_open"
+    fn close(handle: u64) = "bfscript_close"
+    fn start(handle: u64, kind: u32, source: [u8], name: [u8], limit_ms: f64) -> u32 = "bfscript_start"
+    fn answer(handle: u64, ok: u32, is_buffer: u32, bytes: [u8]) -> u32 = "bfscript_answer"
+    fn text_len(handle: u64) -> u64 = "bfscript_text_len"
+    fn copy_text(handle: u64, mut out: [u8]) = "bfscript_copy_text"
+}
+
+const FAILED: u32 = 1
+const ASKING: u32 = 2
+
+const FIELD: u8 = 31
+const RECORD: u8 = 30
+
+@derive(Copy, Eq)
+enum Kind { Script, Module, Call }
+
+fn Kind.code(kind: Kind) -> u32 {
+    match kind {
+        .Script => 0
+        .Module => 1
+        .Call => 2
+    }
+}
+
+pub struct Limits { memory: u64 = 536870912, setup_ms: f64 = 20000.0, frame_ms: f64 = 10000.0 }
+
+fn host_text(handle: u64) -> str needs { ScriptHost } {
+    let bytes = Vec.filled<u8>(ScriptHost.text_len(handle), 0)
+    ScriptHost.copy_text(handle, mut bytes)
+    std.text.from_utf8(bytes) ?? "the script gave text that is not UTF-8"
+}
+
+fn fields(text: str, mark: u8) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..text.len() {
+        if text.byte(i) != mark { continue }
+        out.push(text[from..i].clone())
+        from = i + 1
+    }
+    out.push(text[from..text.len()].clone())
+    out
+}
+
+fn id_of(text: str) -> u64 { std.num.parse_u64(text) ?? 0 }

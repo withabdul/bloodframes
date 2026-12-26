@@ -2,7 +2,7 @@ namespace web.sources
 
 pub struct Media { node: u64, path: str, info: media.video.Info, offset: f64, rate: f64 }
 
-pub struct Shelves { shelf: web.compose.Shelf, stills: Vec<web.paint.Source>, by_path: Map<str, u64> }
+pub struct Shelves { shelf: web.compose.Shelf, stills: Vec<web.paint.Source>, by_path: Map<str, u64>, failed: Set<str> }
 
 pub struct Report { file: str, findings: Vec<web.dom.Finding> }
 
@@ -160,7 +160,7 @@ pub fn media_files(store: media.assets.Store, document: web.dom.Document, mut re
 
 pub fn Media.length(m: Media) -> f64 { std.f64.max((m.info.duration - m.offset) / m.rate, 0.0) }
 
-pub fn Shelves.new() -> Shelves { Shelves { shelf: web.compose.Shelf.new(), stills: [], by_path: Map.new<str, u64>() } }
+pub fn Shelves.new() -> Shelves { Shelves { shelf: web.compose.Shelf.new(), stills: [], by_path: Map.new<str, u64>(), failed: Set.new<str>() } }
 
 fn load_still(store: media.assets.Store, mut shelves: Shelves, url: str) -> u64 needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { media.Failure } {
     let path = store.locate("", url)?
@@ -173,47 +173,47 @@ fn load_still(store: media.assets.Store, mut shelves: Shelves, url: str) -> u64 
     index
 }
 
-fn add_background(store: media.assets.Store, mut shelves: Shelves, url: str, file: str, line: u64, mut report: Report) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
-    if shelves.shelf.urls.contains(url) { return }
+pub fn Shelves.add_url(mut shelves: Shelves, store: media.assets.Store, url: str, file: str, line: u64, mut report: Report) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if shelves.shelf.urls.contains(url) || shelves.failed.contains(url) { return }
     match try load_still(store, mut shelves, url) {
         .Ok(index) => shelves.shelf.urls.insert(url.clone(), index)
-        .Err(failure) => report.failed(failure, url, file, line)
+        .Err(failure) => {
+            shelves.failed.insert(url.clone())
+            report.failed(failure, url, file, line)
+        }
     }
 }
 
 pub fn images(store: media.assets.Store, page: web.cascade.Page, mut report: Report) -> Shelves needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let shelves = Shelves.new()
+    shelves.add_page(store, page, mut report)
+    shelves
+}
+
+pub fn Shelves.add_page(mut shelves: Shelves, store: media.assets.Store, page: web.cascade.Page, mut report: Report) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     for node in page.order {
         let line = page.document.nodes[node].line
         for fill in page.styles[node].background {
-            if fill is .Image { url, .. } { add_background(store, mut shelves, url, page.file, line, mut report) }
+            if fill is .Image { url, .. } { shelves.add_url(store, url, page.file, line, mut report) }
         }
         if page.document.tag(node) != "img" { continue }
         let .Some(url) = page.document.attr(node, "src") else {
             report.add(.Error, "missing-src", "`<img>` needs a `src`", page.file, line)
             continue
         }
-        match try load_still(store, mut shelves, url) {
-            .Ok(index) => {
-                shelves.shelf.nodes.insert(node, index)
-                shelves.shelf.naturals.insert(node, shelves.shelf.sizes[index])
-            }
-            .Err(failure) => report.failed(failure, url, page.file, line)
-        }
+        shelves.add_url(store, url, page.file, line, mut report)
+        shelves.shelf.show(node, url)
     }
     for sheet in page.sheets {
         for frames in sheet.keyframes { for frame in frames.frames { for decl in frame.decls {
-            for url in urls_in(decl.value) { add_background(store, mut shelves, url, sheet.file, decl.line, mut report) }
+            for url in urls_in(decl.value) { shelves.add_url(store, url, sheet.file, decl.line, mut report) }
         } } }
     }
-    shelves
 }
 
-pub fn scripts(document: web.dom.Document, mut report: Report) {
+pub fn has_scripts(document: web.dom.Document) -> bool {
     for node in document.in_order() {
-        if document.tag(node) != "script" { continue }
-        let kind = web.css.lower(document.attr(node, "type") ?? "")
-        if kind.contains("json") { continue }
-        report.add(.Error, "unsupported-script", "`<script>` does not run yet. JavaScript arrives in stage 3", report.file.clone(), document.nodes[node].line)
+        if document.tag(node) == "script" && !web.css.lower(document.attr(node, "type") ?? "").contains("json") { return true }
     }
+    false
 }

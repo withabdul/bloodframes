@@ -1,0 +1,331 @@
+namespace script
+
+const UNKNOWN: str = "\u{0}"
+
+fn px(v: f64) -> str { "${short(v)}px" }
+
+fn short(v: f64) -> str {
+    digits(std.f64.round(v * 10000.0) / 10000.0)
+}
+
+fn digits(v: f64) -> str {
+    if v == 0.0 { return "0" }
+    let text = "$v"
+    if text.ends_with(".0") { text[0..text.len() - 2].clone() } else { text }
+}
+
+fn length(v: web.style.Length) -> str {
+    match v {
+        .Auto => "auto"
+        .Px(n) => px(n)
+        .Percent(n) => "${short(n)}%"
+        .Calc { px: n, percent } => "calc(${short(percent)}% + ${px(n)})"
+    }
+}
+
+fn limit(v: web.style.Length) -> str { if v is .Auto { "none" } else { length(v) } }
+
+fn level(v: f64) -> u64 { std.f64.round(std.f64.clamp(v, 0.0, 1.0) * 255.0).to_u64() }
+
+fn color(c: web.style.Rgba) -> str {
+    let parts = "${level(c.r)}, ${level(c.g)}, ${level(c.b)}"
+    if c.a >= 1.0 { "rgb($parts)" } else { "rgba($parts, ${short(c.a)})" }
+}
+
+fn paint(c: Option<web.style.Rgba>) -> str { if c is .Some(v) { color(v) } else { "none" } }
+
+fn matrix_text(m: canvas.Affine) -> str { "matrix(${fine(m.a)}, ${fine(m.b)}, ${fine(m.c)}, ${fine(m.d)}, ${short(m.e)}, ${short(m.f)})" }
+
+fn fine(v: f64) -> str {
+    digits(std.f64.round(v * 1000000.0) / 1000000.0)
+}
+
+fn transform(steps: [web.style.Transform], r: web.picture.Rect) -> str {
+    if steps.is_empty() { return "none" }
+    let m = canvas.Affine {}
+    for step in steps { m = m.then(web.compose.one_step(step, r)) }
+    matrix_text(m)
+}
+
+fn filters(all: [web.style.Filter]) -> str {
+    if all.is_empty() { return "none" }
+    let parts: Vec<str> = []
+    for f in all {
+        parts.push(match f {
+            .Blur(v) => "blur(${px(v)})"
+            .Brightness(v) => "brightness(${short(v)})"
+            .Contrast(v) => "contrast(${short(v)})"
+            .Saturate(v) => "saturate(${short(v)})"
+            .Grayscale(v) => "grayscale(${short(v)})"
+        })
+    }
+    std.text.join(parts, " ")
+}
+
+fn shadows(all: [web.style.Shadow], has_spread: bool) -> str {
+    if all.is_empty() { return "none" }
+    let parts: Vec<str> = []
+    for s in all {
+        let spread = if has_spread { " ${px(s.spread)}" } else { "" }
+        parts.push("${color(s.color)} ${px(s.x)} ${px(s.y)} ${px(s.blur)}$spread${if s.inset { " inset" } else { "" }}")
+    }
+    std.text.join(parts, ", ")
+}
+
+fn align(a: web.style.Align) -> str {
+    match a {
+        .Auto => "auto"
+        .Start => "flex-start"
+        .Center => "center"
+        .End => "flex-end"
+        .Stretch => "stretch"
+        .Baseline => "baseline"
+        .SpaceBetween => "space-between"
+        .SpaceAround => "space-around"
+        .SpaceEvenly => "space-evenly"
+    }
+}
+
+fn stops(all: [web.style.Stop]) -> str { std.text.join(["${color(s.color)} ${short(s.at * 100.0)}%" for s in all], ", ") }
+
+fn images(fills: [web.style.Fill]) -> str {
+    let parts: Vec<str> = []
+    for f in fills {
+        match f {
+            .Color(_) => {}
+            .Linear { degrees, stops: all } => parts.push("linear-gradient(${short(degrees)}deg, ${stops(all)})")
+            .Radial { x, y, rx, ry, stops: all } => parts.push("radial-gradient(${length(rx)} ${length(ry)} at ${length(x)} ${length(y)}, ${stops(all)})")
+            .Image { url, .. } => parts.push("url(\"$url\")")
+        }
+    }
+    if parts.is_empty() { "none" } else { std.text.join(parts, ", ") }
+}
+
+fn ground(fills: [web.style.Fill]) -> str {
+    for f in fills { if f is .Color(c) { return color(c) } }
+    "rgba(0, 0, 0, 0)"
+}
+
+fn same_four(parts: [str; 4]) -> str {
+    if parts[0] == parts[1] && parts[1] == parts[2] && parts[2] == parts[3] { return parts[0].clone() }
+    "${parts[0]} ${parts[1]} ${parts[2]} ${parts[3]}"
+}
+
+fn edges(e: web.style.Edges) -> str { same_four([length(e.top), length(e.right), length(e.bottom), length(e.left)]) }
+fn corners(c: web.style.Corners) -> str { same_four([length(c.top_left), length(c.top_right), length(c.bottom_right), length(c.bottom_left)]) }
+fn line_style(v: web.style.Length) -> str { if v is .Px(n) && n == 0.0 { "none" } else { "solid" } }
+
+fn needs_box(name: str) -> bool {
+    match name {
+        "width" | "height" | "top" | "right" | "bottom" | "left" | "transform" | "transform-origin" => true
+        _ => false
+    }
+}
+
+struct Placed { tree: view web.box.Tree, at: u64 }
+
+fn Placed.inner(p: Placed, s: web.style.Style, wide: bool) -> f64 {
+    let b = p.tree.boxes[p.at]
+    let full = if wide { b.border_box.w } else { b.border_box.h }
+    if s.border_box { return full }
+    let edge = if wide { b.border.left + b.border.right + b.padding.left + b.padding.right } else { b.border.top + b.border.bottom + b.padding.top + b.padding.bottom }
+    std.f64.max(full - edge, 0.0)
+}
+
+fn Placed.holder(p: Placed, styles: [web.style.Style]) -> web.picture.Rect {
+    let at = p.tree.boxes[p.at].parent
+    while at is .Some(i) {
+        let b = p.tree.boxes[i]
+        let s = styles[b.node]
+        if b.parent.is_none() || s.position != .Static || !s.transform.is_empty() {
+            return web.picture.Rect { x: b.border_box.x + b.border.left, y: b.border_box.y + b.border.top, w: b.border_box.w - b.border.left - b.border.right, h: b.border_box.h - b.border.top - b.border.bottom }
+        }
+        at = b.parent
+    }
+    p.tree.boxes[0].border_box
+}
+
+fn fixed(v: web.style.Length) -> f64 { if v is .Px(n) { n } else { 0.0 } }
+
+fn Placed.inset(p: Placed, styles: [web.style.Style], name: str) -> str {
+    let b = p.tree.boxes[p.at]
+    let s = styles[b.node]
+    let given = match name {
+        "top" => s.inset.top
+        "right" => s.inset.right
+        "bottom" => s.inset.bottom
+        _ => s.inset.left
+    }
+    if s.position == .Static { return length(given) }
+    if s.position == .Relative {
+        return if given is .Px(v) { px(v) } else { "0px" }
+    }
+    let r = b.border_box
+    let hold = p.holder(styles)
+    match name {
+        "top" => px(r.y - hold.y - fixed(s.margin.top))
+        "left" => px(r.x - hold.x - fixed(s.margin.left))
+        "right" => px(hold.x + hold.w - r.x - r.w - fixed(s.margin.right))
+        _ => px(hold.y + hold.h - r.y - r.h - fixed(s.margin.bottom))
+    }
+}
+
+fn boxed_value(name: str, styles: [web.style.Style], s: web.style.Style, placed: Option<Placed>) -> str {
+    let .Some(p) = placed else {
+        return match name {
+            "width" => length(s.width)
+            "height" => length(s.height)
+            "top" => length(s.inset.top)
+            "right" => length(s.inset.right)
+            "bottom" => length(s.inset.bottom)
+            "left" => length(s.inset.left)
+            "transform" => transform(s.transform, web.picture.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 })
+            _ => "${length(s.origin_x)} ${length(s.origin_y)}"
+        }
+    }
+    let r = p.tree.boxes[p.at].border_box
+    match name {
+        "width" => px(p.inner(s, true))
+        "height" => px(p.inner(s, false))
+        "transform" => transform(s.transform, r)
+        "transform-origin" => "${px(web.compose.resolve(s.origin_x, r.w))} ${px(web.compose.resolve(s.origin_y, r.h))}"
+        _ => p.inset(styles, name)
+    }
+}
+
+fn plain_value(name: str, s: web.style.Style) -> str {
+    match name {
+        "display" => match s.display {
+            .None => "none"
+            .Block => "block"
+            .Inline => "inline"
+            .InlineBlock => "inline-block"
+            .Flex => "flex"
+            .Grid => "grid"
+        }
+        "position" => match s.position {
+            .Static => "static"
+            .Relative => "relative"
+            .Absolute => "absolute"
+        }
+        "visibility" => if s.visible { "visible" } else { "hidden" }
+        "opacity" => fine(s.opacity)
+        "z-index" => if s.z_index is .Some(z) { "$z" } else { "auto" }
+        "isolation" => if s.isolate { "isolate" } else { "auto" }
+        "box-sizing" => if s.border_box { "border-box" } else { "content-box" }
+        "min-width" => length(s.min_width)
+        "min-height" => length(s.min_height)
+        "max-width" => limit(s.max_width)
+        "max-height" => limit(s.max_height)
+        "inset" => edges(s.inset)
+        "margin" => edges(s.margin)
+        "margin-top" => length(s.margin.top)
+        "margin-right" => length(s.margin.right)
+        "margin-bottom" => length(s.margin.bottom)
+        "margin-left" => length(s.margin.left)
+        "padding" => edges(s.padding)
+        "padding-top" => length(s.padding.top)
+        "padding-right" => length(s.padding.right)
+        "padding-bottom" => length(s.padding.bottom)
+        "padding-left" => length(s.padding.left)
+        "border-width" => edges(s.border)
+        "border-top-width" => length(s.border.top)
+        "border-right-width" => length(s.border.right)
+        "border-bottom-width" => length(s.border.bottom)
+        "border-left-width" => length(s.border.left)
+        "border-color" => same_four([color(s.border_colors.top), color(s.border_colors.right), color(s.border_colors.bottom), color(s.border_colors.left)])
+        "border-top-color" => color(s.border_colors.top)
+        "border-right-color" => color(s.border_colors.right)
+        "border-bottom-color" => color(s.border_colors.bottom)
+        "border-left-color" => color(s.border_colors.left)
+        "border-top-style" | "border-style" => line_style(s.border.top)
+        "border-right-style" => line_style(s.border.right)
+        "border-bottom-style" => line_style(s.border.bottom)
+        "border-left-style" => line_style(s.border.left)
+        "border" | "border-top" => "${length(s.border.top)} ${line_style(s.border.top)} ${color(s.border_colors.top)}"
+        "border-radius" => corners(s.radius)
+        "border-top-left-radius" => length(s.radius.top_left)
+        "border-top-right-radius" => length(s.radius.top_right)
+        "border-bottom-right-radius" => length(s.radius.bottom_right)
+        "border-bottom-left-radius" => length(s.radius.bottom_left)
+        "overflow" | "overflow-x" | "overflow-y" => if s.clip { "hidden" } else { "visible" }
+        "flex-direction" => match s.direction {
+            .Row => "row"
+            .RowReverse => "row-reverse"
+            .Column => "column"
+            .ColumnReverse => "column-reverse"
+        }
+        "flex-wrap" => if s.wrap { "wrap" } else { "nowrap" }
+        "flex-grow" => short(s.grow)
+        "flex-shrink" => short(s.shrink)
+        "flex-basis" => length(s.basis)
+        "order" => "${s.order}"
+        "justify-content" => align(s.justify)
+        "align-items" => align(s.align_items)
+        "align-content" => align(s.align_content)
+        "align-self" => align(s.align_self)
+        "justify-items" => align(s.justify_items)
+        "justify-self" => align(s.justify_self)
+        "row-gap" => length(s.row_gap)
+        "column-gap" => length(s.column_gap)
+        "gap" => "${length(s.row_gap)} ${length(s.column_gap)}"
+        "color" | "-webkit-text-fill-color" => color(s.color)
+        "background-color" => ground(s.background)
+        "background-image" => images(s.background)
+        "background" => "${ground(s.background)} ${images(s.background)}"
+        "background-clip" | "-webkit-background-clip" => if s.clip_background_to_text { "text" } else { "border-box" }
+        "box-shadow" => shadows(s.box_shadow, true)
+        "text-shadow" => shadows(s.text_shadow, false)
+        "filter" => filters(s.filter)
+        "mix-blend-mode" => match s.blend {
+            .Normal => "normal"
+            .Multiply => "multiply"
+            .Screen => "screen"
+            .Overlay => "overlay"
+            .SoftLight => "soft-light"
+            .PlusLighter => "plus-lighter"
+        }
+        "object-fit" => match s.object_fit {
+            .Fill => "fill"
+            .Contain => "contain"
+            .Cover => "cover"
+            .None => "none"
+        }
+        "font-family" => std.text.join([if f.contains(" ") { "\"$f\"" } else { f.clone() } for f in s.font_family], ", ")
+        "font-size" => px(s.font_size)
+        "font-weight" => "${s.font_weight}"
+        "font-style" => if s.italic { "italic" } else { "normal" }
+        "line-height" => if s.line_height is .Some(v) { px(v) } else { "normal" }
+        "letter-spacing" => if s.letter_spacing == 0.0 { "normal" } else { px(s.letter_spacing) }
+        "text-align" => match s.text_align {
+            .Left => "left"
+            .Center => "center"
+            .Right => "right"
+            .Justify => "justify"
+        }
+        "white-space" => match s.white_space {
+            .Normal => "normal"
+            .NoWrap => "nowrap"
+            .Pre => "pre"
+            .PreWrap => "pre-wrap"
+        }
+        "text-decoration" | "text-decoration-line" => if s.underline { "underline" } else { "none" }
+        "text-transform" => match s.text_case {
+            .AsWritten => "none"
+            .Upper => "uppercase"
+            .Lower => "lowercase"
+            .Capitalize => "capitalize"
+        }
+        "fill" => paint(s.svg_fill)
+        "stroke" => paint(s.svg_stroke)
+        "fill-opacity" => if s.svg_fill is .Some(c) { short(c.a) } else { "1" }
+        "stroke-opacity" => if s.svg_stroke is .Some(c) { short(c.a) } else { "1" }
+        "stroke-width" => px(s.svg_stroke_width)
+        "stroke-dasharray" => if s.svg_dashes.is_empty() { "none" } else { std.text.join([px(v) for v in s.svg_dashes], ", ") }
+        "stroke-dashoffset" => px(s.svg_dash_offset)
+        "fill-rule" => if s.svg_even_odd { "evenodd" } else { "nonzero" }
+        "stroke-linecap" => if s.svg_round_cap { "round" } else { "butt" }
+        "list-style-type" | "list-style" => "none"
+        _ => UNKNOWN.clone()
+    }
+}

@@ -48,6 +48,13 @@ priv fn with_attr(attrs: [Attr], name: str, value: str) -> Vec<Attr> {
     out
 }
 
+pub fn Document.remove_attr(mut d: Document, node: u64, name: str) {
+    if d.nodes[node].kind is .Element { tag, attrs } {
+        let kept = [attr.clone() for attr in attrs if attr.name != name]
+        d.nodes[node].kind = .Element { tag: tag.clone(), attrs: kept }
+    }
+}
+
 pub fn Document.text(d: Document, node: u64) -> str {
     let out = ""
     d.push_text(node, mut out)
@@ -57,6 +64,20 @@ pub fn Document.text(d: Document, node: u64) -> str {
 priv fn Document.push_text(d: Document, node: u64, mut out: str) {
     if d.nodes[node].kind is .Text { value } { out.push(value) }
     for child in d.nodes[node].children { d.push_text(child, mut out) }
+}
+
+pub fn Document.renumbered(d: Document) -> Document {
+    let order = d.in_order()
+    let place = Vec.filled<u64>(d.nodes.len(), 0)
+    for i in 0..order.len() { place[order[i]] = i }
+    let nodes: Vec<Node> = []
+    for old in order {
+        let node = d.nodes[old].clone()
+        node.parent = if node.parent is .Some(parent) { .Some(place[parent]) } else { .None }
+        node.children = [place[child] for child in d.nodes[old].children]
+        nodes.push(move node)
+    }
+    Document { nodes, root: 0 }
 }
 
 pub fn Document.in_order(d: Document) -> Vec<u64> {
