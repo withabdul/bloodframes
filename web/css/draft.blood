@@ -59,6 +59,7 @@ pub fn Draft.child(parent: Draft) -> Draft {
     d.style.line_height = from.line_height
     d.style.letter_spacing = from.letter_spacing
     d.style.text_align = from.text_align
+    d.style.backward = from.backward
     d.style.white_space = from.white_space
     d.style.text_case = from.text_case
     d.style.text_shadow = from.text_shadow.clone()

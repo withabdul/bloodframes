@@ -1,6 +1,7 @@
 namespace canvas2d
 
 const DEADLINE_EVERY: u64 = 32
+const OPAQUE: web.style.Rgba = web.style.Rgba { a: 1.0 }
 
 pub struct Boards {
     known: Map<u64, Board>
@@ -39,7 +40,10 @@ pub fn Boards.add_filters(mut b: Boards, value: str) -> Option<u64> {
 pub fn Boards.add_font(mut b: Boards, value: str, fonts: text.FontSet) -> str needs { text.Shaper } {
     let style = font_from(value) ?? return ""
     let out = "${b.book.fonts.len()}\u{1f}${font_text(style)}"
-    for name in fonts.resolve(style).missing { out.push("\u{1f}${notice_text(.MissingFamily { family: name.clone() })}") }
+    let choice = fonts.resolve(style)
+    let notices = [text.Notice.MissingFamily { family: name.clone() } for name in choice.missing]
+    for pair in choice.replaced { notices.push(.ReplacedFamily { family: pair.0.clone(), actual: pair.1.clone() }) }
+    for line in note_lines(notices) { out.push("\u{1f}$line") }
     b.book.fonts.push(move style)
     out
 }
@@ -47,15 +51,15 @@ pub fn Boards.add_font(mut b: Boards, value: str, fonts: text.FontSet) -> str ne
 pub fn Boards.measure(mut b: Boards, id: u64, value: str, fonts: text.FontSet) -> str needs { text.Shaper } {
     if b.known.get_view(id) is .Some(board) {
         let style = b.book.fonts[board.state.font].clone()
-        let words = set_words(value, style, board.state.spacing, fonts, mut b.outlines)
+        let words = set_words(value, style, board.state.spacing, fonts, OPAQUE, mut b.outlines)
         return measured(words, style, board.state, fonts)
     }
     ""
 }
 
 pub fn Boards.notices(mut b: Boards, font: u64, value: str, fonts: text.FontSet) -> str needs { text.Shaper } {
-    let words = set_words(value, b.book.fonts[std.num.min(font, b.book.fonts.len() - 1)], 0.0, fonts, mut b.outlines)
-    std.text.join([notice_text(n) for n in words.notices if !(n is .MissingFamily { .. })], "\u{1e}")
+    let words = set_words(value, b.book.fonts[std.num.min(font, b.book.fonts.len() - 1)], 0.0, fonts, OPAQUE, mut b.outlines)
+    std.text.join(note_lines([n.clone() for n in words.notices if !(n is .MissingFamily { .. } | .ReplacedFamily { .. })]), "\u{1e}")
 }
 
 pub fn Boards.matrix(b: Boards, id: u64) -> str {

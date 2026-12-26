@@ -1,0 +1,42 @@
+namespace text
+
+fn seen(set: FontSet, value: str, backward: bool) -> str needs { Shaper } {
+    let p = Paragraph.directed(set, [Item.Text { value: value.clone(), style: TextStyle { size: 20.0 } }], .Pre, backward)
+    let marks: Vec<(f64, str)> = []
+    for line in p.lines(set, 10000.0) {
+        for part in line.parts { for glyph in part.glyphs { marks.push((part.x + glyph.x, value[glyph.at..std.text.next_grapheme(value, glyph.at)].clone())) } }
+    }
+    marks.sort_by_key { mark => mark.0 }
+    std.text.join([mark.1.clone() for mark in marks], "")
+}
+
+test "mixed directions are ordered like a browser" {
+    provide { Shaper } {
+        let set = FontSet.bundled()
+        assert seen(set, "abc 123", false) == "abc 123"
+        assert seen(set, "אבג", false) == "גבא"
+        assert seen(set, "ab אבג cd", false) == "ab גבא cd"
+        assert seen(set, "אב 123 גד", false) == "דג 123 בא"
+        assert seen(set, "אב 1,234.5 גד", false) == "דג 1,234.5 בא"
+        assert seen(set, "אב, גד!", false) == "דג ,בא!"
+        assert seen(set, "אב, גד!", true) == "!דג ,בא"
+        assert seen(set, "אב ab cd גד", true) == "דג ab cd בא"
+        assert seen(set, "אב (ab) גד", true) == "דג )ab( בא"
+        assert seen(set, "ab 😀 אב", true) == "בא 😀 ab"
+        set.close()
+    }
+}
+
+test "items keep their order when the direction turns" {
+    provide { Shaper } {
+        let set = FontSet.bundled()
+        let style = TextStyle { size: 20.0 }
+        let items: Vec<Item> = [.Text { value: "אב ", style: style.clone() }, .Gap { width: 4.0, opens: true }, .Text { value: "גד", style: style.clone() }, .Gap { width: 4.0, opens: false }, .Box { width: 30.0 }]
+        let line = Paragraph.directed(set, items, .Normal, true).lines(set, 1000.0)[0].clone()
+        let places = Map.new<u64, f64>()
+        for part in line.parts { places.insert(part.item, part.x) }
+        assert places.get(4)? == 0.0 && places.get(3)? == 30.0 && places.get(2)? == 34.0
+        assert places.get(1)? > places.get(2)? && places.get(0)? > places.get(1)?
+        set.close()
+    }
+}

@@ -1,0 +1,99 @@
+namespace text
+
+const MOST_NAMED: u64 = 12
+const FONT_CDN: str = "https://cdn.jsdelivr.net/npm/@fontsource"
+
+pub struct Notes { code: str, message: str }
+
+struct Script { name: str, from: u32, to: u32 }
+
+const SCRIPTS: [Script; 16] = [
+    Script { name: "Armenian", from: 0x530, to: 0x58f }, Script { name: "Bengali", from: 0x980, to: 0x9ff }, Script { name: "Gurmukhi", from: 0xa00, to: 0xa7f }
+    Script { name: "Gujarati", from: 0xa80, to: 0xaff }, Script { name: "Oriya", from: 0xb00, to: 0xb7f }, Script { name: "Tamil", from: 0xb80, to: 0xbff }
+    Script { name: "Telugu", from: 0xc00, to: 0xc7f }, Script { name: "Kannada", from: 0xc80, to: 0xcff }, Script { name: "Malayalam", from: 0xd00, to: 0xd7f }
+    Script { name: "Sinhala", from: 0xd80, to: 0xdff }, Script { name: "Lao", from: 0xe80, to: 0xeff }, Script { name: "Tibetan", from: 0xf00, to: 0xfff }
+    Script { name: "Myanmar", from: 0x1000, to: 0x109f }, Script { name: "Georgian", from: 0x10a0, to: 0x10ff }, Script { name: "Ethiopic", from: 0x1200, to: 0x139f }
+    Script { name: "Khmer", from: 0x1780, to: 0x17ff }
+]
+
+fn is_kana(c: u32) -> bool { (c >= 0x3041 && c <= 0x30ff) || (c >= 0x31f0 && c <= 0x31ff) || (c >= 0xff66 && c <= 0xff9d) }
+
+fn is_hangul(c: u32) -> bool { (c >= 0x1100 && c <= 0x11ff) || (c >= 0x3130 && c <= 0x318f) || (c >= 0xac00 && c <= 0xd7af) }
+
+fn is_han(c: u32) -> bool { is_ideograph(c) && !is_kana(c) && !is_hangul(c) && !(c >= 0x1f300 && c <= 0x1faff) }
+
+fn script_name(c: u32, asian: str) -> str {
+    if is_hangul(c) { return "Korean" }
+    if is_kana(c) || is_han(c) { return asian.clone() }
+    for script in SCRIPTS { if c >= script.from && c <= script.to { return script.name.clone() } }
+    ""
+}
+
+fn asian_name(missing: [u32]) -> str {
+    let out = "Chinese"
+    for c in missing {
+        if is_kana(c) { return "Japanese" }
+        if is_hangul(c) { out = "Korean" }
+    }
+    out
+}
+
+fn code_name(c: u32) -> str { "U+${std.text.fmt_hex_u64_upper(c.to_u64(), 4)}" }
+
+fn shown_character(c: u32) -> str {
+    if c < 32 || (c >= 0xe000 && c <= 0xf8ff) || c >= 0xe0000 { return code_name(c) }
+    let out = ""
+    out.push_char(std.text.Char(c))
+    "$out (${code_name(c)})"
+}
+
+fn missing_note(name: str, characters: [u32]) -> Notes {
+    let shown = std.text.join([shown_character(characters[i]) for i in 0..std.num.min(characters.len(), MOST_NAMED)], ", ")
+    let rest = if characters.len() > MOST_NAMED { " and ${characters.len() - MOST_NAMED} more" } else { "" }
+    Notes { code: "missing-glyph", message: "No loaded font has these ${if name.is_empty() { "" } else { "$name " }}characters: $shown$rest" }
+}
+
+pub fn notes_for(notices: [Notice]) -> Vec<Notes> {
+    let out: Vec<Notes> = []
+    let missing: Vec<u32> = []
+    for notice in notices {
+        match notice {
+            .MissingFamily { family } => out.push(Notes { code: "missing-font", message: "The font `$family` is not loaded, so the next font in the list is used" })
+            .ReplacedFamily { family, actual } => out.push(Notes { code: "missing-font", message: "The font `$family` is not loaded, so the bundled font `$actual` replaces it" })
+            .ColorGlyph { codepoint } => out.push(Notes { code: "color-glyph", message: "A font of the film has ${shown_character(codepoint)} in a color format that is not supported, so another font is used" })
+            .MissingGlyph { codepoint } => missing.push(codepoint)
+        }
+    }
+    let asian = asian_name(missing)
+    let names: Vec<str> = []
+    for c in missing {
+        let name = script_name(c, asian)
+        if !names.contains(name) { names.push(name) }
+    }
+    for name in names { out.push(missing_note(name, [c for c in missing if script_name(c, asian) == name])) }
+    out
+}
+
+pub fn is_same_note(known: str, next: str) -> bool {
+    let end = next.find(": ") catch { NotFound => return false }
+    known.starts_with(next[0..end + 2])
+}
+
+fn asian_file(name: str) -> Option<(str, str, str)> {
+    match name {
+        "Chinese" => .Some(("Noto Sans SC", "noto-sans-sc", "chinese-simplified"))
+        "Japanese" => .Some(("Noto Sans JP", "noto-sans-jp", "japanese"))
+        "Korean" => .Some(("Noto Sans KR", "noto-sans-kr", "korean"))
+        _ => .None
+    }
+}
+
+pub fn missing_hint(message: str) -> str {
+    for name in ["Chinese", "Japanese", "Korean"] {
+        if !message.contains(" $name characters:") { continue }
+        let .Some(file) = asian_file(name) else { continue }
+        return "Add `@font-face { font-family: \"${file.0}\"; src: url(\"$FONT_CDN/${file.1}@5.2.9/files/${file.1}-${file.2}-400-normal.woff2\") }` and put \"${file.0}\" in the `font-family` of this text"
+    }
+    for script in SCRIPTS { if message.contains(" ${script.name} characters:") { return "Add an `@font-face` with a font such as Noto Sans ${script.name}, and put it in the `font-family` of this text" } }
+    "Add an `@font-face` with a font that has these characters, and put it in the `font-family` of this text"
+}

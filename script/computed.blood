@@ -544,11 +544,14 @@ fn plain_value(name: str, s: web.style.Style) -> str {
         "line-height" => if s.line_height is .Some(v) { px(v) } else { "normal" }
         "letter-spacing" => if s.letter_spacing == 0.0 { "normal" } else { px(s.letter_spacing) }
         "text-align" => match s.text_align {
+            .Start => "start"
+            .End => "end"
             .Left => "left"
             .Center => "center"
             .Right => "right"
             .Justify => "justify"
         }
+        "direction" => if s.backward { "rtl" } else { "ltr" }
         "white-space" => match s.white_space {
             .Normal => "normal"
             .NoWrap => "nowrap"

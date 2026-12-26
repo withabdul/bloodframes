@@ -12,6 +12,13 @@ fn shortened(message: str) -> str { if message.len() <= LONGEST_MESSAGE { messag
 
 pub fn Report.add(mut r: Report, severity: web.dom.Severity, code: str, message: str, file: str, line: u64) {
     let short = shortened(message)
+    for i in 0..r.findings.len() {
+        if code != "missing-glyph" || r.findings[i].line != line || r.findings[i].code != code || r.findings[i].file != file { continue }
+        if text.is_same_note(r.findings[i].message, short) {
+            if short.len() > r.findings[i].message.len() { r.findings[i].message = move short }
+            return
+        }
+    }
     for known in r.findings { if known.line == line && known.code == code && known.message == short && known.file == file { return } }
     r.findings.push(web.dom.Finding { severity, code: code.clone(), message: move short, file: file.clone(), line })
 }
