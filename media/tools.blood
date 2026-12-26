@@ -1,0 +1,59 @@
+namespace media
+
+pub struct Failure { source: str, reason: str }
+
+pub fn Failure.text(f: Failure) -> str { if f.source.is_empty() { f.reason.clone() } else { "${f.source}: ${f.reason}" } }
+
+pub const SAFE_FORMATS: str = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mp3,ogg,wav,flac,aac"
+
+pub fn missing_tool_message(name: str) -> str {
+    "$name was not found. Install FFmpeg with `winget install Gyan.FFmpeg`, open a new terminal, then try again."
+}
+
+pub fn check_tools() needs { std.sys.Env, std.sys.Fs } fails { Failure } {
+    for name in ["ffmpeg", "ffprobe"] {
+        if std.sys.which(name, .BinaryOnly).is_none() { fail Failure { source: "", reason: missing_tool_message(name) } }
+    }
+}
+
+fn command_with(program: str, args: [str]) -> std.sys.Command {
+    let cmd = std.sys.command(program)
+    for a in args { std.sys.arg(mut cmd, a) }
+    cmd
+}
+
+pub fn run_tool(program: str, args: [str], seconds: u64, source: str) -> str needs { std.sys.Process } fails { Failure } {
+    let cmd = command_with(program, args)
+    cmd.timeout_ns = seconds * 1_000_000_000
+    try {
+        let done = std.sys.Process.run(cmd)?
+        if done.timed_out { fail Failure { source: source.clone(), reason: "$program took longer than $seconds s" } }
+        done.stdout
+    } catch {
+        std.sys.Nonzero { output } => {
+            let reason = if output.timed_out { "$program took longer than $seconds s" } else { last_line(output.stderr, "$program failed") }
+            fail Failure { source: source.clone(), reason }
+        }
+        std.sys.IoError { kind, .. } => {
+            let reason = if kind is .NotFound { missing_tool_message(program) } else { "$program could not start" }
+            fail Failure { source: source.clone(), reason }
+        }
+        Failure { source, reason } => fail Failure { source, reason }
+    }
+}
+
+fn last_line(text: str, otherwise: str) -> str {
+    let found = otherwise.clone()
+    for line in text.lines() { if !line.trim().is_empty() { found = line.trim() } }
+    found
+}
+
+pub fn spawn_reader(args: [str], source: str) -> std.sys.IoChild needs { std.sys.Process } fails { Failure } {
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }
+    std.sys.spawn_io(command_with("ffmpeg", args), options) catch {
+        std.sys.IoError { kind, .. } => {
+            let reason = if kind is .NotFound { missing_tool_message("ffmpeg") } else { "ffmpeg could not start" }
+            fail Failure { source: source.clone(), reason }
+        }
+    }
+}

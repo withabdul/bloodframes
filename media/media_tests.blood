@@ -1,0 +1,199 @@
+namespace media
+
+fn make(args: [str]) needs { std.sys.Process } fails { Failure } {
+    let all: Vec<str> = ["-y", "-loglevel", "error", "-nostdin"]
+    for a in args { all.push(a.clone()) }
+    let _ = run_tool("ffmpeg", all, 60, "test media")?
+}
+
+fn stepped_video(path: str, rate: str, frames: u64, codec: [str]) needs { std.sys.Process } fails { Failure } {
+    let args: Vec<str> = ["-f", "lavfi", "-i", "color=black:s=32x32:r=$rate,format=gray,geq=lum='16+N*4':cb=128:cr=128", "-frames:v", "$frames"]
+    for a in codec { args.push(a.clone()) }
+    args.push(path.clone())
+    make(args)?
+}
+
+fn lossless() -> Vec<str> { ["-c:v", "libx264", "-crf", "0", "-pix_fmt", "yuv444p", "-g", "7"] }
+
+fn shown(batch: media.video.Batch, frame: u64) -> i64 {
+    let .Some(img) = batch.image(0, frame) else { return -1 }
+    let level = img.px[4 * (32 * 16 + 16)].to_f64()
+    std.f64.round((level - 16.0) / 4.0).to_i64()
+}
+
+fn clip_of(path: str, start: f64, duration: f64, media_start: f64, rate: f64) -> media.video.Clip needs { std.sys.Process } fails { Failure } {
+    let info = media.video.probe(path)?
+    media.video.Clip { path: path.clone(), info: move info, start, duration, media_start, rate, width: 32, height: 32 }
+}
+
+fn read_order(clip: media.video.Clip, starts: [u64], count: u64) -> Vec<i64> needs { std.sys.Process } fails { Failure } {
+    let reel = media.video.Reel.new([clip.clone()], 30)?
+    defer reel.close()
+    let out: Vec<i64> = []
+    for first in starts {
+        let batch = reel.load(first, count)?
+        for i in 0..count { out.push(shown(batch, first + i)) }
+    }
+    out
+}
+
+test "video frames match film frames in any order" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bfvideo")?
+        defer dir.close_quiet()
+        let path = dir.join("a.mp4")?
+        stepped_video(path, "30", 50, lossless())?
+        let clip = clip_of(path, 0.0, 10.0, 0.0, 1.0)?
+        assert read_order(clip, [0, 5, 10], 5)? == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+        assert read_order(clip, [40, 3, 20, 21], 1)? == [40, 3, 20, 21]
+        assert read_order(clip, [47, 200], 5)? == [47, 48, 49, 49, 49, 49, 49, 49, 49, 49]
+    }
+}
+
+test "clip start, offset and rate choose the right frame" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bfvideo")?
+        defer dir.close_quiet()
+        let path = dir.join("a.mp4")?
+        stepped_video(path, "30", 50, lossless())?
+        assert read_order(clip_of(path, 0.1, 0.1, 0.5, 1.0)?, [0], 8)? == [-1, -1, -1, 15, 16, 17, -1, -1]
+        assert read_order(clip_of(path, 0.0, 1.0, 1.2, 1.0)?, [0], 3)? == [36, 37, 38]
+        assert read_order(clip_of(path, 0.0, 1.0, 0.0, 2.0)?, [0, 10], 3)? == [0, 2, 4, 20, 22, 24]
+        assert read_order(clip_of(path, 0.0, 1.0, 0.0, 0.5)?, [0], 6)? == [0, 0, 1, 1, 2, 2]
+    }
+}
+
+test "other frame rates show the latest source frame" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bfvideo")?
+        defer dir.close_quiet()
+        for rate in ["24", "60", "30000/1001"] {
+            let path = dir.join("a.mp4")?
+            stepped_video(path, rate, 50, lossless())?
+            let fps = match rate { "24" => 24.0, "60" => 60.0, _ => 30000.0 / 1001.0 }
+            let clip = clip_of(path, 0.0, 10.0, 0.0, 1.0)?
+            for first in [0u64, 7, 19] {
+                let got = read_order(clip, [first], 5)?
+                for i in 0..5u64 {
+                    let want = std.f64.floor((first + i).to_f64() / 30.0 * fps + 0.03).to_i64()
+                    std.r#test.assert_eq("rate $rate frame ${first + i}", got[i], want)
+                }
+            }
+        }
+        let webm = dir.join("a.webm")?
+        stepped_video(webm, "30", 50, ["-c:v", "libvpx-vp9", "-lossless", "1", "-pix_fmt", "yuv444p"])?
+        assert read_order(clip_of(webm, 0.0, 10.0, 0.0, 1.0)?, [0, 30, 4], 4)? == [0, 1, 2, 3, 30, 31, 32, 33, 4, 5, 6, 7]
+    }
+}
+
+test "transparent video is premultiplied" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bfvideo")?
+        defer dir.close_quiet()
+        let path = dir.join("a.webm")?
+        make(["-f", "lavfi", "-i", "color=white@0.5:s=32x32:r=30,format=yuva420p", "-frames:v", "3", "-c:v", "libvpx-vp9", path.clone()])?
+        let clip = clip_of(path, 0.0, 1.0, 0.0, 1.0)?
+        assert clip.info.alpha
+        let reel = media.video.Reel.new([move clip], 30)?
+        defer reel.close()
+        let batch = reel.load(0, 1)?
+        let .Some(img) = batch.image(0, 0) else { assert false; return }
+        assert img.px[3] > 120 && img.px[3] < 136
+        assert img.px[0] <= img.px[3] && img.px[0] > 115
+    }
+}
+
+test "images decode to premultiplied blue green red alpha" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bfimage")?
+        defer dir.close_quiet()
+        for name in ["a.png", "a.jpg", "a.webp", "a.gif"] {
+            let path = dir.join(name)?
+            make(["-f", "lavfi", "-i", "color=0xff8000:s=20x10,format=rgb24", "-frames:v", "1", path.clone()])?
+            let img = media.images.decode(path)?
+            assert img.w == 20 && img.h == 10 && img.solid == 0
+            assert img.px[0] < 12 && img.px[1] > 116 && img.px[1] < 148 && img.px[2] > 243 && img.px[3] == 255
+        }
+        let clear = dir.join("clear.png")?
+        make(["-f", "lavfi", "-i", "color=red@0.5:s=4x4,format=rgba", "-frames:v", "1", clear.clone()])?
+        let img = media.images.decode(clear)?
+        assert img.px[3] == 127 || img.px[3] == 128
+        assert img.px[2] == img.px[3] && img.px[0] == 0
+        let text = dir.join("bad.png")?
+        std.sys.write_text(text, "#EXTM3U\nhttp://example.com/x")?
+        assert (try media.images.decode(text)).is_err()
+    }
+}
+
+test "premultiply rounds and keeps solid pixels" {
+    assert media.images.premultiply(0xff123456) == 0xff123456
+    assert media.images.premultiply(0x80ffffff) == 0x80808080
+    assert media.images.premultiply(0x00ffffff) == 0
+}
+
+fn loudness(path: str, from: str, seconds: str) -> f64 needs { std.sys.Process } fails { Failure } {
+    let cmd = std.sys.command("ffmpeg")
+    for a in ["-hide_banner", "-nostdin", "-ss", from.clone(), "-t", seconds.clone(), "-i", path.clone(), "-af", "volumedetect", "-f", "null", "-"] { std.sys.arg(mut cmd, a) }
+    let done = std.sys.Process.run(cmd) catch { _ => fail Failure { source: path.clone(), reason: "volumedetect failed" } }
+    for line in done.stderr.lines() {
+        if line.contains("mean_volume: ") {
+            let at = line.find("mean_volume: ") ?? 0
+            let level = line[at + 13..line.len()].clone().replace(" dB", "")
+            return std.num.parse_f64(level.trim()) ?? 0.0
+        }
+    }
+    fail Failure { source: path.clone(), reason: "no volume line" }
+}
+
+@derive(Copy)
+struct Plain { size: u64 }
+
+impl bloodframes.Stage for Plain {
+    fn frame(stage: Plain, batch: media.video.Batch, frame: u64) -> canvas.Image {
+        let c = canvas.Canvas.new(stage.size, stage.size)
+        c.fill_rect(canvas.Color { r: 0, g: 0, b: 0 }, 0.0, 0.0, stage.size.to_f64(), stage.size.to_f64())
+        if batch.image(0, frame) is .Some(img) { c.draw_image(img, 0.0, 0.0) }
+        c.into_image()
+    }
+}
+
+test "a film mixes sounds and shows video" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("bffilm")?
+        defer dir.close_quiet()
+        let tone = dir.join("tone.wav")?
+        make(["-f", "lavfi", "-i", "sine=f=440:d=5", tone.clone()])?
+        let silent = dir.join("a.mp4")?
+        stepped_video(silent, "30", 50, lossless())?
+        let tracks = media.sound.audible([
+            media.sound.Track { path: tone.clone(), start: 1.0, duration: 0.5 }
+            media.sound.Track { path: tone.clone(), start: 2.0, duration: 9.0, media_start: 3.0, volume: 0.1, rate: 0.25 }
+            media.sound.Track { path: silent.clone(), start: 0.0, duration: 1.0 }
+            media.sound.Track { path: tone.clone(), start: 8.0, duration: 1.0 }
+        ], 3.0)?
+        assert tracks.len() == 2
+        let output = dir.join("out.mp4")?
+        let film = bloodframes.Encode { width: 320, height: 320, fps: 30, frames: 90, output: output.clone(), tracks: move tracks }
+        bloodframes.render_stage(film, Plain { size: 320 }, [media.video.Clip { width: 320, height: 320, ..clip_of(silent, 0.5, 1.0, 0.0, 1.0)? }])?
+        let info = media.video.probe(output)?
+        assert info.has_sound && info.has_picture
+        assert std.f64.abs(info.duration - 3.0) < 0.05
+        assert loudness(output, "0.1", "0.8")? < -60.0
+        let full = loudness(output, "1.1", "0.3")?
+        assert full > -30.0
+        assert loudness(output, "1.6", "0.3")? < -60.0
+        let quiet = loudness(output, "2.2", "0.6")?
+        assert std.f64.abs(full - quiet - 20.0) < 2.0
+        let levels = read_order(clip_of(output, 0.0, 3.0, 0.0, 1.0)?, [10, 16, 40, 60], 1)?
+        for (got, want) in [(levels[0], -4i64), (levels[1], 1), (levels[2], 25), (levels[3], -4)] {
+            assert std.num.max(got - want, want - got) <= 1
+        }
+    }
+}
+
+test "a missing tool gives an install hint" {
+    provide { std.sys.SystemFs, std.sys.Env.Test } {
+        let found = try check_tools()
+        assert found is .Err(f) && f.reason.contains("winget install")
+    }
+}

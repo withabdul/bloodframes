@@ -1,0 +1,116 @@
+namespace media.assets
+
+const URL: str = "http://127.0.0.1:9/pic.png?v=1"
+
+fn why(result: Result<str, media.Failure>) -> str {
+    match result {
+        .Ok(path) => "ok $path"
+        .Err(f) => f.reason.clone()
+    }
+}
+
+fn film_folder(dir: std.r#test.TempDir) -> Store needs { std.sys.Fs } fails { std.sys.IoError, media.Failure } {
+    std.sys.Fs.make_dir_all(dir.join("film/art")?)?
+    std.sys.write_text(dir.join("film/film.html")?, "x")?
+    std.sys.write_text(dir.join("film/art/a b.txt")?, "inside")?
+    std.sys.write_text(dir.join("secret.txt")?, "outside")?
+    Store.open(dir.join("film/film.html")?, dir.join("cache")?, Rules { max_seconds: 3 })?
+}
+
+test "local addresses stay in the film folder" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bfassets")?
+        defer dir.close_quiet()
+        let store = film_folder(dir)?
+        for url in ["art/a%20b.txt", "./art/a b.txt?x#y", "/art/a b.txt", "art/../art/a b.txt"] {
+            assert std.sys.Fs.read_text(store.locate("", url)?)? == "inside"
+        }
+        assert std.sys.Fs.read_text(store.locate("art/site.css", "a b.txt")?)? == "inside"
+        let secret = dir.join("secret.txt")?
+        for url in ["../secret.txt", "..%2fsecret.txt", "..\\secret.txt", secret.clone(), "file:///$secret"] {
+            std.r#test.assert_eq(url, why(try store.locate("", url)), "the file is outside the film folder")
+        }
+        assert why(try store.locate("", "\\\\server\\share\\a.png")) == "network paths are not allowed"
+        assert why(try store.locate("", "file://server/share/a.png")) != "ok"
+        assert why(try store.locate("", "%2f%2fserver/share/a.png")) == "network paths are not allowed"
+        assert why(try store.locate("", "art/none.txt")) == "the file was not found"
+        assert why(try store.locate("", "art")) == "the path is not a file"
+        assert why(try store.locate("", "ftp://host/a")) == "only file, data, http and https addresses are supported"
+        assert why(try store.locate("", "http://me:pw@host/a")) == "addresses with a user name or password are not allowed"
+        let open = Store { folder: store.folder.clone(), cache: store.cache.clone(), rules: Rules { allow_outside: true } }
+        assert std.sys.Fs.read_text(open.locate("", "../secret.txt")?)? == "outside"
+    }
+}
+
+test "data addresses are decoded" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bfassets")?
+        defer dir.close_quiet()
+        let store = film_folder(dir)?
+        assert std.sys.Fs.read_text(store.locate("", "data:text/plain;base64,aGVsbG8=")?)? == "hello"
+        assert std.sys.Fs.read_text(store.locate("", "data:,a%20b")?)? == "a b"
+        assert why(try store.locate("", "data:text/plain;base64")) == "the data address has no comma"
+    }
+}
+
+test "remote relative addresses follow their page" {
+    let page = "https://cdn.test/a/b/site.css?x=1"
+    assert join_url(page, "font.woff2") == "https://cdn.test/a/b/font.woff2"
+    assert join_url(page, "../c/f.png?q#h") == "https://cdn.test/a/c/f.png?q#h"
+    assert join_url(page, "/f.png") == "https://cdn.test/f.png"
+    assert join_url(page, "//other.test/f.png") == "https://other.test/f.png"
+    assert join_url(page, "data:,x") == "data:,x"
+    assert join_url("https://cdn.test", "f.png") == "https://cdn.test/f.png"
+    assert join_url("", "f.png") == "f.png"
+}
+
+fn seed(store: Store, url: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(store.cache)?
+    let path = std.path.join(store.cache, key_of(std.bytes.of_str(url)))
+    std.sys.write_text(path, text)?
+    std.sys.write_text("$path.json", std.json.encode(Entry { url: url.clone(), hash: key_of(std.bytes.of_str(text)) }))?
+}
+
+test "the cache answers offline and rejects damaged copies" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bfassets")?
+        defer dir.close_quiet()
+        let made = film_folder(dir)?
+        let store = Store { folder: made.folder.clone(), cache: made.cache.clone(), rules: Rules { offline: true } }
+        assert why(try store.locate("", URL)) == "not in the cache, and offline mode does not download"
+        seed(store, URL, "cached")?
+        let path = store.locate("", "$URL#part")?
+        assert std.sys.Fs.read_text(path)? == "cached"
+        std.sys.write_text(path, "changed")?
+        assert why(try store.locate("", URL)) == "the cached copy is damaged, and offline mode does not download"
+        assert (try made.locate("", URL)).is_err()
+    }
+}
+
+const SERVER: str = "import http.server,sys\nclass H(http.server.BaseHTTPRequestHandler):\n def do_GET(s):\n  if s.path=='/file': s.send_response(302); s.send_header('Location','file:///C:/Windows/win.ini'); s.end_headers(); return\n  if s.path=='/gone': s.send_response(404); s.end_headers(); return\n  b=(s.headers.get('User-Agent','')+'|'+s.headers.get('Referer','')+'|'+s.headers.get('Cookie','')).encode()\n  if s.path=='/big': b=b'x'*5000\n  s.send_response(200); s.send_header('Content-Length',str(len(b))); s.end_headers(); s.wfile.write(b)\n def log_message(s,*a): pass\nh=http.server.HTTPServer(('127.0.0.1',0),H)\nprint(h.server_port,flush=True)\nh.serve_forever()\n"
+
+test "downloads happen once and respect limits" {
+    provide { std.sys.Host } {
+        if std.sys.which("python", .BinaryOnly).is_none() { return }
+        let dir = std.r#test.TempDir.with_prefix("bfassets")?
+        defer dir.close_quiet()
+        let store = film_folder(dir)?
+        let small = Store { folder: store.folder.clone(), cache: store.cache.clone(), rules: Rules { max_bytes: 1000, max_seconds: 5 } }
+        let cmd = std.sys.command("python")
+        for a in ["-I", "-c", SERVER] { std.sys.arg(mut cmd, a) }
+        let server = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true })?
+        let line = std.bytes.Bytes.new()
+        let _ = server.read_stdout_within(mut line, 10_000_000_000) ?? 0
+        let site = "http://127.0.0.1:${(line.to_str() ?? "").trim()}"
+        let got = try small.locate("", "$site/ok")
+        let big = try small.locate("", "$site/big")
+        let file = try small.locate("", "$site/file")
+        let gone = try small.locate("", "$site/gone")
+        server.abort()
+        let .Ok(path) = got else { assert false; return }
+        let seen = std.sys.Fs.read_text(path)?
+        assert seen.starts_with("curl/") && seen.ends_with("||")
+        assert big.is_err() && file.is_err() && gone.is_err()
+        assert small.locate("", "$site/ok")? == path
+    }
+}

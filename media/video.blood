@@ -1,0 +1,241 @@
+namespace media.video
+
+const LEAD: f64 = 1.0
+const EARLY: f64 = 0.001
+const READ_SECONDS: u64 = 60
+
+pub struct Info {
+    width: u64
+    height: u64
+    duration: f64
+    has_picture: bool
+    has_sound: bool
+    alpha: bool
+    untagged_hd: bool
+}
+
+pub struct Clip {
+    path: str
+    info: Info
+    start: f64
+    duration: f64
+    media_start: f64 = 0.0
+    rate: f64 = 1.0
+    width: u64
+    height: u64
+}
+
+struct Reader { child: Vec<std.sys.IoChild>, spare: std.bytes.Bytes, next: u64, held: Option<canvas.Image> }
+
+pub struct Strip { first: u64, images: Vec<canvas.Image>, picks: Vec<u64> }
+
+pub struct Batch { strips: Vec<Strip> }
+
+pub struct Reel { clips: Vec<Clip>, fps: u64, readers: Vec<Reader> }
+
+fn field(line: str, name: str) -> Option<str> {
+    if line.starts_with(name) { .Some(line[name.len()..line.len()].trim().clone()) } else { .None }
+}
+
+fn number(text: str) -> f64 { std.num.parse_f64(text) ?? 0.0 }
+
+pub fn probe(path: str) -> Info needs { std.sys.Process } fails { media.Failure } {
+    let text = media.run_tool("ffprobe", [
+        "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", media.SAFE_FORMATS.clone()
+        "-show_entries", "stream=codec_type,width,height,duration,pix_fmt,color_space:stream_tags=alpha_mode:stream_disposition=attached_pic:stream_side_data=rotation:format=duration"
+        "-of", "default=nokey=0", path.clone()
+    ], 30, path)?
+    read_info(text)
+}
+
+fn read_info(text: str) -> Info {
+    let info = Info { width: 0, height: 0, duration: 0.0, has_picture: false, has_sound: false, alpha: false, untagged_hd: false }
+    let whole: f64 = 0.0
+    let picture = Info { ..info }
+    let in_picture = false
+    let in_stream = false
+    let cover = false
+    let turned = false
+    let matrix_known = false
+    for line in text.lines() {
+        if line.starts_with("[STREAM]") {
+            in_stream = true
+            in_picture = false
+            cover = false
+            turned = false
+            matrix_known = false
+            picture = Info { width: 0, height: 0, duration: 0.0, has_picture: true, has_sound: false, alpha: false, untagged_hd: false }
+        }
+        if field(line, "codec_type=") is .Some(kind) {
+            if kind == "audio" { info.has_sound = true }
+            in_picture = kind == "video"
+        }
+        if in_picture {
+            if field(line, "width=") is .Some(v) { picture.width = std.num.parse_u64(v) ?? 0 }
+            if field(line, "height=") is .Some(v) { picture.height = std.num.parse_u64(v) ?? 0 }
+            if field(line, "pix_fmt=") is .Some(v) { picture.alpha = picture.alpha || v.contains("yuva") || v.contains("bgra") || v.contains("rgba") || v.contains("argb") || v.contains("gbrap") }
+            if field(line, "color_space=") is .Some(v) { matrix_known = v != "unknown" && v != "N/A" }
+            if field(line, "duration=") is .Some(v) { picture.duration = number(v) }
+            if field(line, "DISPOSITION:attached_pic=") is .Some(v) { cover = v == "1" }
+            if field(line, "rotation=") is .Some(v) { turned = std.f64.abs(std.f64.abs(number(v)) - 90.0) < 1.0 || std.f64.abs(std.f64.abs(number(v)) - 270.0) < 1.0 }
+            if field(line, "TAG:alpha_mode=") is .Some(v) { picture.alpha = picture.alpha || v == "1" }
+        }
+        if !in_stream && field(line, "duration=") is .Some(v) { whole = number(v) }
+        if line.starts_with("[/STREAM]") {
+            in_stream = false
+            if in_picture && !cover && !info.has_picture {
+                let (w, h) = if turned { (picture.height, picture.width) } else { (picture.width, picture.height) }
+                info.has_picture = true
+                info.width = w
+                info.height = h
+                info.alpha = picture.alpha
+                info.duration = picture.duration
+                info.untagged_hd = !matrix_known && picture.height >= 720
+            }
+            in_picture = false
+        }
+    }
+    if info.duration <= 0.0 { info.duration = whole }
+    info
+}
+
+pub fn Clip.covers(c: Clip, frame: u64, fps: u64) -> bool {
+    let t = frame.to_f64() / fps.to_f64()
+    t >= c.start - 0.000001 && t < c.start + c.duration - 0.000001
+}
+
+pub fn Clip.media_time(c: Clip, frame: u64, fps: u64) -> f64 {
+    c.media_start + (frame.to_f64() / fps.to_f64() - c.start) * c.rate
+}
+
+fn decode_args(c: Clip, at: f64, back: f64, fps: u64) -> Vec<str> {
+    let seek = std.f64.max(0.0, at - back)
+    let args: Vec<str> = ["-loglevel", "error", "-nostdin", "-protocol_whitelist", "file", "-format_whitelist", media.SAFE_FORMATS.clone()]
+    if c.info.alpha && c.path.ends_with(".webm") { for a in ["-c:v", "libvpx-vp9"] { args.push(a.clone()) } }
+    if seek > 0.0 { for a in ["-ss", "$seek"] { args.push(a.clone()) } }
+    let hold = if back > LEAD { "tpad=stop_mode=clone:stop=-1," } else { "" }
+    let matrix = if c.info.untagged_hd { ":in_color_matrix=bt709" } else { "" }
+    let shift = at - seek + EARLY
+    let filter = "settb=AVTB,setpts=((PTS*TB)-$shift)/${c.rate}/TB,${hold}fps=fps=$fps:round=up:start_time=0,scale=${c.width}:${c.height}:flags=bicubic+full_chroma_int$matrix"
+    for a in ["-i", c.path.clone(), "-map", "0:V:0", "-an", "-sn", "-dn", "-vf", filter, "-pix_fmt", "bgra", "-f", "rawvideo", "-"] { args.push(a.clone()) }
+    args
+}
+
+fn Reader.idle() -> Reader { Reader { child: [], spare: std.bytes.Bytes.new(), next: 0, held: .None } }
+
+fn Reader.stop(mut r: Reader) needs { std.sys.Process } {
+    let old = std.mem.take(mut r.child)
+    for child in move old { child.abort() }
+    r.spare.clear()
+}
+
+fn Reader.pull(mut r: Reader, c: Clip) -> Option<canvas.Image> fails { media.Failure } {
+    let size = c.width * c.height * 4
+    if r.child.is_empty() { return .None }
+    let bytes = std.mem.replace(mut r.spare, std.bytes.Bytes.new())
+    bytes.reserve(size + 65536)
+    while bytes.len() < size {
+        let got = r.child[0].read_stdout_within(mut bytes, READ_SECONDS * 1_000_000_000) catch {
+            _ => fail media.Failure { source: c.path.clone(), reason: "reading the video took too long" }
+        }
+        if got == 0 { return .None }
+    }
+    r.spare.push_bytes(bytes.view_of()[size..bytes.len()])
+    bytes.truncate(size)
+    let img = canvas.Image { w: c.width, h: c.height, px: bytes.into_vec() }
+    if c.info.alpha {
+        let px = img.px.items.slice_mut(0, size)
+        for i in 0..size / 4 { std.bytes.store_u32_le_slice(mut px, i * 4, media.images.premultiply(std.bytes.load_u32_le(px, i * 4))) }
+        img.measure()
+    }
+    .Some(img)
+}
+
+fn Reader.open(mut r: Reader, c: Clip, frame: u64, fps: u64) needs { std.sys.Process } fails { media.Failure } {
+    let at = std.f64.max(0.0, c.media_time(frame, fps))
+    let start = if c.info.duration > 0.0 { std.f64.min(at, c.info.duration) } else { at }
+    let back = LEAD
+    r.held = .None
+    while r.held.is_none() {
+        r.stop()
+        r.child.push(media.spawn_reader(decode_args(c, start, back, fps), c.path)?)
+        r.held = r.pull(c)?
+        if r.held.is_none() && back > start {
+            r.stop()
+            fail media.Failure { source: c.path.clone(), reason: "the video has no readable frame" }
+        }
+        back *= 4.0
+    }
+    r.next = frame + 1
+}
+
+fn Reader.step(mut r: Reader, c: Clip) -> bool needs { std.sys.Process } fails { media.Failure } {
+    r.next += 1
+    if r.child.is_empty() { return false }
+    let fresh = r.pull(c)?
+    if fresh.is_none() {
+        r.stop()
+        return false
+    }
+    let changed = match (r.held, fresh) {
+        (.Some(a), .Some(b)) => !std.bytes.eq(a.px, b.px)
+        _ => true
+    }
+    if changed { r.held = move fresh }
+    changed
+}
+
+pub fn Reel.new(move clips: Vec<Clip>, fps: u64) -> Reel fails { media.Failure } {
+    for c in clips {
+        if !c.info.has_picture { fail media.Failure { source: c.path.clone(), reason: "the file has no video" } }
+        if c.width == 0 || c.height == 0 || !(c.rate >= 0.1 && c.rate <= 10.0) || !(c.media_start >= 0.0) {
+            fail media.Failure { source: c.path.clone(), reason: "the video clip needs a size, an offset of 0 or more, and a rate from 0.1 to 10" }
+        }
+    }
+    let readers = Vec.new_linear<Reader>()
+    for _ in clips { readers.push_linear(Reader.idle()) }
+    Reel { clips: move clips, fps, readers: move readers }
+}
+
+fn load_strip(mut r: Reader, c: Clip, fps: u64, first: u64, count: u64) -> Strip needs { std.sys.Process } fails { media.Failure } {
+    let strip = Strip { first, images: [], picks: [] }
+    for frame in first..first + count {
+        if !c.covers(frame, fps) {
+            if !strip.images.is_empty() { break }
+            strip.first = frame + 1
+            continue
+        }
+        let changed = if r.held.is_none() || r.next != frame {
+            r.open(c, frame, fps)?
+            true
+        } else { r.step(c)? }
+        if (changed || strip.images.is_empty()) && r.held is .Some(img) { strip.images.push(img.clone()) }
+        strip.picks.push(strip.images.len() - 1)
+    }
+    if !c.covers(first + count, fps) { r.stop() }
+    strip
+}
+
+pub fn Reel.load(mut reel: Reel, first: u64, count: u64) -> Batch needs { std.sys.Process } fails { media.Failure } {
+    let strips: Vec<Strip> = []
+    for i in 0..reel.clips.len() {
+        strips.push(load_strip(mut reel.readers[i], reel.clips[i], reel.fps, first, count)?)
+    }
+    Batch { strips: move strips }
+}
+
+pub fn Reel.close(move reel: Reel) needs { std.sys.Process } {
+    let Reel { readers, .. } = move reel
+    readers.drain_with { move r =>
+        let Reader { child, .. } = move r
+        child.drain_with { move c => c.abort() }
+    }
+}
+
+pub fn Batch.empty() -> Batch { Batch { strips: [] } }
+
+pub fn Batch.image(batch: Batch, clip: u64, frame: u64) -> Option<view canvas.Image> {
+    let strip = batch.strips[clip]
+    if frame < strip.first || frame - strip.first >= strip.picks.len() { return .None }
+    strip.images.get_view(strip.picks[frame - strip.first])
+}

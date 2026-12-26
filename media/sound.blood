@@ -1,0 +1,72 @@
+namespace media.sound
+
+const MAX_VOLUME: f64 = 3.98
+const SAMPLE_RATE: f64 = 48000.0
+
+pub struct Track {
+    path: str
+    start: f64
+    duration: f64
+    media_start: f64 = 0.0
+    rate: f64 = 1.0
+    volume: f64 = 1.0
+    fade_in: f64 = 0.0
+    fade_out: f64 = 0.0
+}
+
+pub fn audible(move tracks: Vec<Track>, seconds: f64) -> Vec<Track> needs { std.sys.Process } fails { media.Failure } {
+    let kept: Vec<Track> = []
+    for track in move tracks {
+        if track.start >= seconds || track.duration <= 0.0 || track.volume <= 0.0 { continue }
+        if !(track.start >= 0.0) || !(track.media_start >= 0.0) || !(track.rate >= 0.1 && track.rate <= 10.0) {
+            fail media.Failure { source: track.path.clone(), reason: "the sound clip needs a start and offset of 0 or more, and a rate from 0.1 to 10" }
+        }
+        let info = media.video.probe(track.path)?
+        if info.has_sound { kept.push(move track) }
+    }
+    kept
+}
+
+pub fn input_args(tracks: [Track]) -> Vec<str> {
+    let args: Vec<str> = []
+    for t in tracks {
+        for a in ["-protocol_whitelist", "file", "-format_whitelist", media.SAFE_FORMATS.clone(), "-ss", "${t.media_start}", "-t", "${t.duration * t.rate}", "-i", t.path.clone()] {
+            args.push(a.clone())
+        }
+    }
+    args
+}
+
+fn tempo(rate: f64) -> str {
+    let out = ""
+    let left = rate
+    while left < 0.5 {
+        out.push("atempo=0.5,")
+        left *= 2.0
+    }
+    if left != 1.0 { out.push("atempo=$left,") }
+    out
+}
+
+fn fades(t: Track) -> str {
+    let both = t.fade_in + t.fade_out
+    let fit = if both > t.duration { t.duration / both } else { 1.0 }
+    let out = ""
+    if t.fade_in > 0.0 { out.push(",afade=t=in:curve=tri:d=${t.fade_in * fit}") }
+    if t.fade_out > 0.0 { out.push(",afade=t=out:curve=tri:st=${t.duration - t.fade_out * fit}:d=${t.fade_out * fit}") }
+    out
+}
+
+pub fn mix_filter(tracks: [Track], first_input: u64) -> str {
+    let out = ""
+    let names = ""
+    for i in 0..tracks.len() {
+        let t = tracks[i]
+        let volume = std.f64.clamp(t.volume, 0.0, MAX_VOLUME)
+        let wait = std.f64.round(t.start * SAMPLE_RATE).to_u64()
+        out.push("[${first_input + i}:a:0]asetpts=PTS-STARTPTS,${tempo(t.rate)}aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=$volume${fades(t)},adelay=${wait}S:all=1[a$i];")
+        names.push("[a$i]")
+    }
+    out.push("${names}amix=inputs=${tracks.len()}:duration=longest:normalize=0:dropout_transition=0,apad[mix]")
+    out
+}

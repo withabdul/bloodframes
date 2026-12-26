@@ -1,0 +1,93 @@
+namespace media.images
+
+const MAX_PIXELS: u64 = 67108864
+const DECODE_SECONDS: u64 = 60
+
+fn begins(bytes: [u8], at: u64, mark: [u8]) -> bool {
+    if bytes.len() < at + mark.len() { return false }
+    for i in 0..mark.len() { if bytes[at + i] != mark[i] { return false } }
+    true
+}
+
+fn reader_for(bytes: [u8]) -> Option<str> {
+    if begins(bytes, 0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) { return .Some("png_pipe") }
+    if begins(bytes, 0, [0xff, 0xd8, 0xff]) { return .Some("jpeg_pipe") }
+    if begins(bytes, 0, [0x47, 0x49, 0x46, 0x38]) { return .Some("gif") }
+    if begins(bytes, 0, [0x52, 0x49, 0x46, 0x46]) && begins(bytes, 8, [0x57, 0x45, 0x42, 0x50]) { return .Some("webp_pipe") }
+    .None
+}
+
+fn read_head(path: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let head = std.bytes.Bytes.new()
+    let _ = std.sys.Fs.read_at(fd, 0, 16, mut head)?
+    head
+}
+
+fn image_args(path: str, format: str) -> Vec<str> {
+    [
+        "-loglevel", "error", "-nostdin", "-protocol_whitelist", "file", "-max_pixels", "$MAX_PIXELS"
+        "-f", format.clone(), "-i", path.clone(), "-map", "0:v:0", "-frames:v", "1"
+        "-sws_flags", "bicubic+accurate_rnd+full_chroma_int", "-pix_fmt", "rgba", "-f", "image2pipe", "-c:v", "pam", "-"
+    ]
+}
+
+fn header_value(header: str, name: str) -> u64 {
+    for line in header.lines() {
+        if line.starts_with(name) { return std.num.parse_u64(line[name.len()..line.len()].trim()) ?? 0 }
+    }
+    0
+}
+
+fn header_length(bytes: [u8]) -> u64 {
+    let mark = std.bytes.of_str("ENDHDR\n")
+    for i in 0..std.num.min(bytes.len(), 256) { if begins(bytes, i, mark) { return i + mark.len() } }
+    0
+}
+
+@overflow(wrap)
+pub fn premultiply(p: u32) -> u32 {
+    let a = p >> 24
+    if a == 255 { return p }
+    let rb = (p & 0xff00ff) * a + 0x800080
+    let g = ((p >> 8) & 255) * a + 128
+    let mixed = ((rb + ((rb >> 8) & 0xff00ff)) >> 8) & 0xff00ff
+    (a << 24) | mixed | (((g + (g >> 8)) >> 8) << 8)
+}
+
+@overflow(wrap)
+fn bgra(p: u32) -> u32 { (p & 0xff00ff00) | ((p >> 16) & 255) | ((p & 255) << 16) }
+
+fn from_pam(bytes: [u8]) -> Option<canvas.Image> {
+    let start = header_length(bytes)
+    let header = std.text.from_utf8_slice(bytes[0..start]) ?? ""
+    let w = header_value(header, "WIDTH ")
+    let h = header_value(header, "HEIGHT ")
+    if w == 0 || h == 0 || bytes.len() < start + w * h * 4 { return .None }
+    let img = canvas.Image.blank(w, h)
+    let source = bytes[start..start + w * h * 4]
+    let px = img.px.items.slice_mut(0, w * h * 4)
+    for i in 0..w * h { std.bytes.store_u32_le_slice(mut px, i * 4, premultiply(bgra(std.bytes.load_u32_le(source, i * 4)))) }
+    img.measure()
+    .Some(img)
+}
+
+pub fn decode(path: str) -> canvas.Image needs { std.sys.Fs, std.sys.Process } fails { media.Failure } {
+    let head = read_head(path) catch { _ => fail media.Failure { source: path.clone(), reason: "the image could not be read" } }
+    let .Some(format) = reader_for(head.view_of()) else {
+        fail media.Failure { source: path.clone(), reason: "this image format is not supported; use PNG, JPEG, WebP or GIF" }
+    }
+    let child = media.spawn_reader(image_args(path, format), path)?
+    let bytes = std.bytes.Bytes.new()
+    let broken = media.Failure { source: path.clone(), reason: "the image is damaged, too large or not supported" }
+    while true {
+        let got = child.read_stdout_within(mut bytes, DECODE_SECONDS * 1_000_000_000) catch { _ => {
+            child.abort()
+            fail broken
+        } }
+        if got == 0 { break }
+    }
+    child.abort()
+    from_pam(bytes.view_of()) ?? { fail broken }
+}
