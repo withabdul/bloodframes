@@ -44,7 +44,7 @@ The body has a margin of 8 pixels, and headings, paragraphs and lists have margi
 | `margin-inline` `margin-block` `inset-inline` `inset-block` | `auto` `12px 20px` | |
 | `padding` `padding-top` `padding-right` `padding-bottom` `padding-left` | `12px` `5%` | `-4px` |
 | `padding-inline` `padding-block` | `12px 20px` | |
-| `width` `height` | `auto` `320px` `50%` `fit-content` `min-content` `max-content` `calc(100% - 40px)` `min(80vw, 900px)` `clamp(200px, 50vw, 900px)` | `min(80%, 900px)` |
+| `width` `height` | `auto` `320px` `50%` `fit-content` `min-content` `max-content` `calc(100% - 40px)` `min(80vw, 900px)` `clamp(200px, 50vw, 900px)` `min(80%, 900px)` | `min(80%, 50% + 90px)` |
 | `min-width` `min-height` | `auto` `0` `200px` | `min-content` |
 | `max-width` `max-height` | `none` `900px` `100%` | |
 | `aspect-ratio` | `16 / 9` `1` `auto` | |
@@ -252,7 +252,7 @@ These properties give the warning `no-effect`, because a video has no pointer an
 
 - Lengths: `px` `em` `rem` `%` `vw` `vh` `vmin` `vmax` `cqw` `cqh` `cqi` `cqb` `cqmin` `cqmax` `pt` `pc` `in` `cm` `mm` `q`. `vw` and `vh` use the size of the film. `ch`, `ex` and `lh` do not work.
 - Angles: `deg` `rad` `grad` `turn`. Times: `s` `ms`.
-- `calc()`, `min()`, `max()` and `clamp()` work, also inside each other. `min()`, `max()` and `clamp()` cannot use `%` together with another unit.
+- `calc()`, `min()`, `max()` and `clamp()` work, also inside each other. In `min()`, `max()` and `clamp()`, only one of the values can use `%` when the values have different units.
 - `var(--name, fallback)` works. A custom property that is not defined gives the error `undefined-variable`.
 
 ## Selectors
