@@ -18,6 +18,11 @@ fetch $gsap/gsap.min.js 3d1bea374ab1b703cc5c4105358eec63c4465efdc573931dc116e34a
 fetch $gsap/SplitText.min.js 7b299a6b26b36fd5ce1c0712f31d6d25f98f9a9860778c2d3a78ce8f880f2edf $cdn/gsap@3.15.1/dist/SplitText.min.js
 fetch $gsap/MotionPathPlugin.min.js 695284c76e8a558f37ffd45a98ea790ccc6769d636e53a86406e457b248108d4 $cdn/gsap@3.15.1/dist/MotionPathPlugin.min.js
 echo "GSAP is ready"
+players=script/vendor/players
+fetch $players/anime4.iife.min.js 39e1e0b33dddbf1b1b3c58f241329cb8c5dad4c8b244e3aa1a7fd71dd8a3fa8c $cdn/animejs@4.0.2/lib/anime.iife.min.js
+fetch $players/anime3.min.js b5ce1be3c3f530f192e0f2571d1942846096d66119cbada34bfdc912c4873f35 $cdn/animejs@3.2.2/lib/anime.min.js
+fetch $players/lottie_light.min.js 23cd2c01be3d4da8bb664645d03afaff40879c62dc5f8dfe075ab3aa35c108f3 $cdn/lottie-web@5.12.2/build/player/lottie_light.min.js
+echo "anime.js and Lottie are ready"
 three=gl/vendor/three
 fetch $three/0.170.0/three.module.js ce1fa418de16a19495a9f72495580e3015d7745c296d3ce0485897f902ddedfb $cdn/three@0.170.0/build/three.module.js
 fetch $three/0.188.0/three.module.js 39285d39d35cc2200d6f702a4ecdd72289ee905fdc47efee823b3b254221e25d $cdn/three@0.188.0/build/three.module.js

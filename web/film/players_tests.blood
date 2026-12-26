@@ -1,0 +1,63 @@
+namespace web.film
+
+const WALK: str = r#"{"v":"5.7.4","fr":30,"ip":0,"op":60,"w":200,"h":100,"nm":"t","ddd":0,"assets":[],"layers":[{"ddd":0,"ind":1,"ty":4,"nm":"s1","sr":1,"ks":{"o":{"a":0,"k":100},"r":{"a":0,"k":0},"p":{"a":1,"k":[{"i":{"x":[1],"y":[1]},"o":{"x":[0],"y":[0]},"t":0,"s":[10,50,0]},{"t":60,"s":[190,50,0]}]},"a":{"a":0,"k":[0,0,0]},"s":{"a":0,"k":[100,100,100]}},"ao":0,"shapes":[{"ty":"gr","it":[{"ty":"rc","d":1,"s":{"a":0,"k":[20,20]},"p":{"a":0,"k":[0,0]},"r":{"a":0,"k":0}},{"ty":"fl","c":{"a":0,"k":[1,0,0,1]},"o":{"a":0,"k":100},"r":1},{"ty":"tr","p":{"a":0,"k":[0,0]},"a":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0},"o":{"a":0,"k":100},"sk":{"a":0,"k":0},"sa":{"a":0,"k":0}}],"nm":"g"}],"ip":0,"op":60,"st":0,"bm":0},{"ddd":0,"ind":2,"ty":4,"nm":"s2","sr":1,"ks":{"o":{"a":0,"k":100},"r":{"a":0,"k":0},"p":{"a":1,"k":[{"i":{"x":[1],"y":[1]},"o":{"x":[0],"y":[0]},"t":0,"s":[100,50,0]},{"t":60,"s":[100,50,0]}]},"a":{"a":0,"k":[0,0,0]},"s":{"a":0,"k":[100,100,100]}},"ao":0,"shapes":[{"ty":"gr","it":[{"ty":"rc","d":1,"s":{"a":0,"k":[20,20]},"p":{"a":0,"k":[0,0]},"r":{"a":0,"k":0}},{"ty":"fl","c":{"a":0,"k":[0,0,1,1]},"o":{"a":0,"k":100},"r":1},{"ty":"tr","p":{"a":0,"k":[0,0]},"a":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0},"o":{"a":0,"k":100},"sk":{"a":0,"k":0},"sa":{"a":0,"k":0}}],"nm":"g"}],"ip":30,"op":60,"st":0,"bm":0}]}"#
+
+fn played(library: str, body: str, code: str) -> Film needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper, script.ScriptHost } {
+    let store = media.assets.Store { folder: std.path.resolve("script/vendor/players") ?? "", cache: "out/gl-cache", rules: media.assets.Rules { offline: true } }
+    let html = "<html><body style=\"margin:0;background:#fff\"><div id=\"r\" data-composition-id=\"r\" data-no-timeline data-width=\"400\" data-height=\"200\" data-duration=\"4\">$body</div><script src=\"$library\"></script><script>$code</script></body></html>"
+    Film.from_text(html, "film.html", store, 30)
+}
+
+fn unlike(mut film: Film, wanted: [(f64, u64, u64, (u8, u8, u8))]) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper, script.ScriptHost } fails { media.Failure } {
+    if !film.findings.is_empty() { return web.advice.as_text(film.findings) }
+    let rows: Vec<str> = []
+    for round in 0..2u64 {
+        for i in 0..wanted.len() {
+            let (t, x, y, (r, g, b)) = wanted[if round == 0 { wanted.len() - 1 - i } else { i * 5 % wanted.len() }]
+            let (red, green, blue) = level(film.draw_at(t)?, x, y)
+            if red != r || green != g || blue != b { rows.push("at $t the pixel $x $y is $red $green $blue") }
+        }
+    }
+    std.text.join(rows, "\n")
+}
+
+const BARS: str = "<div id=\"a\" style=\"position:absolute;left:0;top:0;width:50px;height:40px;background:#f00\"></div><div class=\"b\" style=\"position:absolute;left:0;top:60px;width:20px;height:20px;background:#0a0\"></div><div class=\"b\" style=\"position:absolute;left:0;top:90px;width:20px;height:20px;background:#0a0\"></div>"
+const WHITE: (u8, u8, u8) = (255, 255, 255)
+const RED: (u8, u8, u8) = (255, 0, 0)
+const BLUE: (u8, u8, u8) = (0, 0, 255)
+
+fn bar_pixels(end: (u8, u8, u8)) -> Vec<(f64, u64, u64, (u8, u8, u8))> {
+    [
+        (0.0f64, 25u64, 20u64, RED), (0.5, 45, 20, WHITE), (0.5, 10, 70, WHITE), (1.0, 95, 20, WHITE), (1.0, 10, 70, WHITE), (1.5, 110, 70, (0, 170, 0)), (1.5, 110, 100, WHITE)
+        (2.5, 225, 20, end), (2.5, 110, 100, (0, 170, 0)), (3.5, 225, 20, end), (3.5, 25, 20, WHITE)
+    ]
+}
+
+test "anime.js 4 animations follow the film time in any order" {
+    provide { std.sys.Host, text.Shaper, script.ScriptHost } {
+        let film = played("anime4.iife.min.js", BARS, "const one = anime.animate('#a', { translateX: [0, 200], backgroundColor: '#0000ff', duration: 2000, ease: 'linear', autoplay: false }); const tl = anime.createTimeline({ autoplay: false }); tl.add('.b', { x: 100, opacity: [0, 1], duration: 1000, ease: 'linear', delay: anime.stagger(500) }, 500); window.__hfAnime = [one, tl];")
+        defer film.close()
+        assert unlike(mut film, bar_pixels(BLUE))? == ""
+    }
+}
+
+test "anime.js 3 animations are found, also when the film does not list them" {
+    provide { std.sys.Host, text.Shaper, script.ScriptHost } {
+        let film = played("anime3.min.js", BARS, "anime({ targets: '#a', translateX: 200, duration: 2000, easing: 'linear' }); const tl = anime.timeline({ autoplay: false, easing: 'linear' }); tl.add({ targets: '.b', translateX: 100, opacity: [0, 1], duration: 1000, delay: anime.stagger(500) }, 500); window.__hfAnime = [tl];")
+        defer film.close()
+        assert unlike(mut film, bar_pixels(RED))? == ""
+    }
+}
+
+test "Lottie animations loop, hold their last frame and start with their composition" {
+    provide { std.sys.Host, text.Shaper, script.ScriptHost } {
+        let body = "<div id=\"a\" style=\"position:absolute;left:0;top:0;width:200px;height:100px\"></div><div id=\"n\" data-composition-id=\"n\" data-no-timeline data-start=\"1\" data-duration=\"3\" style=\"position:absolute;left:200px;top:100px;width:200px;height:100px\"><div id=\"b\" style=\"width:200px;height:100px\"></div></div>"
+        let film = played("lottie_light.min.js", body, "const data = $WALK; const load = (id, loop) => lottie.loadAnimation({ container: document.getElementById(id), renderer: 'svg', loop, autoplay: false, animationData: JSON.parse(JSON.stringify(data)) }); window.__hfLottie = [load('a', true)]; load('b', false);")
+        defer film.close()
+        let wanted = [
+            (0.0f64, 10u64, 50u64, RED), (0.0, 210, 150, WHITE), (0.5, 55, 50, RED), (0.5, 100, 50, WHITE), (1.0, 210, 150, RED), (1.5, 100, 50, BLUE), (1.5, 145, 50, RED), (1.5, 255, 150, RED)
+            (2.5, 55, 50, RED), (2.5, 100, 50, WHITE), (2.5, 300, 150, BLUE), (3.5, 145, 50, RED), (3.5, 387, 150, RED)
+        ]
+        assert unlike(mut film, wanted)? == ""
+    }
+}

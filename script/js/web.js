@@ -90,6 +90,14 @@
   for (const name of ["addEventListener", "removeEventListener", "dispatchEvent"]) {
     globalThis[name] = (...args) => EventTarget.prototype[name].apply(globalThis, args);
   }
+  class MessageEvent extends Event {
+    constructor(type, init = {}) { super(type, init); this.data = init.data ?? null; this.origin = init.origin ?? ""; this.source = init.source ?? null; }
+  }
+  globalThis.MessageEvent = MessageEvent;
+  globalThis.postMessage = (message) => {
+    const data = structuredClone(message);
+    setTimeout(() => globalThis.dispatchEvent(new MessageEvent("message", { data, source: globalThis })), 0);
+  };
 
   const isAbsolute = (url) => /^[a-z][a-z0-9+.-]*:/i.test(url);
   const dots = (path) => {
