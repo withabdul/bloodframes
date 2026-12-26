@@ -28,19 +28,49 @@ test "render and snapshot show the same picture when a film counts frames or tim
             defer dir.close_quiet()
             let path = write_film(dir, "", code)
             let film = Film.open(path, Options { fps: 10 })?
-            assert web.advice.as_text(film.findings) == "0 errors, 0 warnings"
+            assert [f.code.clone() for f in film.findings] == (if i >= 1 && i <= 3 { ["counts-frames"] } else { [] })
             for each in [(1.9f64, last), (1.0, middle), (1.9, last), (1.0, middle)] {
                 let img = film.draw_at(each.0)?
                 if off(img.px[0], each.1) { wrong.push("snapshot $i at ${each.0}: ${img.px[0]} is not ${each.1}") }
             }
             assert film.render(dir.join("film.mp4")?)?.is_empty()
+            let rendered = pictures_of(dir, "film.mp4", 64, 64)?
             for each in [(10u64, middle), (19, last)] {
-                make(["-i", dir.join("film.mp4")?, "-vf", "select=eq(n\\,${each.0})", "-frames:v", "1", dir.join("shot.png")?])?
-                let seen = level(media.images.decode(dir.join("shot.png")?)?, 32, 32).0
+                let seen = level(rendered[each.0], 32, 32).0
                 if off(seen, each.1) { wrong.push("render $i at frame ${each.0}: $seen is not ${each.1}") }
             }
         }
         assert wrong == []
+    }
+}
+
+const TIMED: [str; 7] = [
+    "let last = 0, x = 0; const f = (now) => { x += (now - last) / 10; last = now; paint(x); requestAnimationFrame(f); }; requestAnimationFrame(f);"
+    "let last = 0, rest = 0, x = 0; const f = (now) => { rest += now - last; last = now; while (rest >= 8) { rest -= 8; x += 1; } paint(x); requestAnimationFrame(f); }; requestAnimationFrame(f);"
+    "let n = 0; setInterval(() => paint(++n), 16);"
+    "let seen = 0; addEventListener('hf-seek', (e) => { seen = Math.max(seen, Math.floor(e.detail.time * 4)); paint(seen * 20); });"
+    "let old = 0; addEventListener('hf-seek', (e) => { paint(old); old = e.detail.time * 100; });"
+    "let on = false; addEventListener('hf-seek', (e) => { if (e.detail.time > 0.1) on = true; paint(on ? 200 : 0); });"
+    "let a = 0; addEventListener('hf-seek', (e) => { a += (e.detail.time * 100 - a) * 0.5; paint(a); });"
+]
+
+test "a film that counts frames gives a finding and a film that uses the time does not" {
+    provide { std.sys.Host, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfpace")?
+        defer dir.close_quiet()
+        let late = "let n = 0; addEventListener('hf-seek', (e) => { if (e.detail.time > 0.5) n += 1; paint(n); });"
+        let drawn = "const pen = document.getElementById('c').getContext('2d'); let turn = 0; const draw = () => { turn += 2; pen.clearRect(0, 0, 64, 64); pen.fillRect(turn, 20, 20, 20); requestAnimationFrame(draw); }; draw();"
+        let beside = "let n = 0; addEventListener('hf-seek', (e) => { document.getElementById('c').style.left = e.detail.time + 'px'; paint(++n); });"
+        for code in [late, drawn, beside] {
+            let film = Film.open(write_film(dir, "<canvas id=\"c\" width=\"64\" height=\"64\"></canvas>", code), Options {})?
+            assert [f.code.clone() for f in film.findings] == ["counts-frames"]
+            film.close()
+        }
+        for code in TIMED {
+            let film = Film.open(write_film(dir, "", code), Options {})?
+            assert film.findings.is_empty()
+            film.close()
+        }
     }
 }
 

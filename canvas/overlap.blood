@@ -1,0 +1,162 @@
+namespace canvas
+
+const STRIPS: u64 = 8
+const MOST_PAIRS: u64 = 65536
+
+@derive(Copy)
+struct Ring { from: u64, to: u64, x0: f64, y0: f64, x1: f64, y1: f64, forward: bool }
+
+@derive(Copy)
+struct Group { y0: f64, y1: f64 }
+
+@derive(Copy)
+struct Edge { top: Pt, bottom: Pt, turn: f64 }
+
+@derive(Copy)
+struct Crossing { middle: f64, above: f64, below: f64, turn: f64 }
+
+fn ring_of(path: Path, from: u64, to: u64) -> Ring {
+    let first = path.pts[from]
+    let out = Ring { from, to, x0: first.x, y0: first.y, x1: first.x, y1: first.y, forward: true }
+    let area = 0.0
+    let last = path.pts[to - 1]
+    for i in from..to {
+        let p = path.pts[i]
+        out.x0 = std.f64.min(out.x0, p.x)
+        out.y0 = std.f64.min(out.y0, p.y)
+        out.x1 = std.f64.max(out.x1, p.x)
+        out.y1 = std.f64.max(out.y1, p.y)
+        area += last.x * p.y - p.x * last.y
+        last = p
+    }
+    out.forward = area > 0.0
+    out
+}
+
+fn rings_of(path: Path) -> Vec<Ring> {
+    let out = Vec.with_capacity<Ring>(path.starts.len())
+    for s in 0..path.starts.len() {
+        let to = if s + 1 < path.starts.len() { path.starts[s + 1] } else { path.pts.len() }
+        if to - path.starts[s] > 2 { out.push(ring_of(path, path.starts[s], to)) }
+    }
+    out
+}
+
+fn chief(owners: [u64], ring: u64) -> u64 {
+    let at = ring
+    while owners[at] != at { at = owners[at] }
+    at
+}
+
+fn add_edges(mut edges: Vec<Edge>, path: Path, ring: Ring, group: Group) {
+    let last = path.pts[ring.to - 1]
+    for i in ring.from..ring.to {
+        let p = path.pts[i]
+        if p.y != last.y && std.f64.max(p.y, last.y) > group.y0 && std.f64.min(p.y, last.y) < group.y1 {
+            edges.push(if last.y < p.y { Edge { top: last, bottom: p, turn: 1.0 } } else { Edge { top: p, bottom: last, turn: -1.0 } })
+        }
+        last = p
+    }
+}
+
+fn cut_strip(edges: [Edge], live: [u64], r: Region, y0: f64, y1: f64, mut out: Vec<Crossing>) {
+    let y = (y0 + y1) * 0.5
+    let left = r.x0.to_f64()
+    let wide = (r.x1 - r.x0).to_f64()
+    out.clear()
+    for index in live {
+        let e = edges[index]
+        if y < e.top.y || y >= e.bottom.y { continue }
+        let slope = (e.bottom.x - e.top.x) / (e.bottom.y - e.top.y)
+        let at = e.top.x + (y - e.top.y) * slope - left
+        let half = (y1 - y0) * 0.5 * slope
+        let crossing = Crossing { middle: at, above: std.f64.clamp(at - half, 0.0, wide), below: std.f64.clamp(at + half, 0.0, wide), turn: e.turn }
+        out.push(crossing)
+        let i = out.len() - 1
+        while i > 0 && out[i - 1].middle > at {
+            out[i] = out[i - 1]
+            i -= 1
+        }
+        out[i] = crossing
+    }
+}
+
+fn add_level(mut levels: Vec<f64>, y: f64, top: f64) { if y > top && y < top + 1.0 { levels.push(y) } }
+
+fn find_levels(edges: [Edge], live: [u64], top: f64, mut levels: Vec<f64>) {
+    levels.clear()
+    for strip in 0..STRIPS + 1 { levels.push(top + strip.to_f64() / STRIPS.to_f64()) }
+    for index in live {
+        add_level(mut levels, edges[index].top.y, top)
+        add_level(mut levels, edges[index].bottom.y, top)
+    }
+    levels.sort_by_key { y => y }
+}
+
+fn extra_turns(turns: f64) -> f64 { if turns > 1.5 { turns - 1.0 } else if turns < -1.5 { turns + 1.0 } else { 0.0 } }
+
+fn trim_group(mut acc: [f32], r: Region, edges: [Edge], group: Group) {
+    let stride = r.x1 - r.x0 + 2
+    let crossings: Vec<Crossing> = []
+    let live: Vec<u64> = []
+    let levels: Vec<f64> = []
+    let next: u64 = 0
+    let first = to_edge(std.f64.floor(group.y0), r.y0, r.y1)
+    let last = to_edge(std.f64.ceil(group.y1), r.y0, r.y1)
+    for row in first..last {
+        let top = row.to_f64()
+        live = [i for i in live if edges[i].bottom.y > top]
+        while next < edges.len() && edges[next].top.y < top + 1.0 {
+            if edges[next].bottom.y > top { live.push(next) }
+            next += 1
+        }
+        if live.len() < 4 { continue }
+        let base = (row - r.y0) * stride
+        find_levels(edges, live, top, mut levels)
+        for i in 1..levels.len() {
+            let high = levels[i] - levels[i - 1]
+            if high <= 0.0 { continue }
+            cut_strip(edges, live, r, levels[i - 1], levels[i], mut crossings)
+            let turns = 0.0
+            for c in crossings {
+                let change = extra_turns(turns) - extra_turns(turns + c.turn)
+                turns += c.turn
+                if change != 0.0 { accumulate_row(mut acc[base..base + stride], c.above.to_f32(), c.below.to_f32(), (change * high).to_f32()) }
+            }
+        }
+    }
+}
+
+pub fn trim_overlaps(mut acc: Vec<f32>, r: Region, path: Path) {
+    if path.starts.len() < 2 { return }
+    let rings = rings_of(path)
+    rings.sort_by_key { ring => ring.x0 }
+    let owners = [i for i in 0..rings.len()]
+    let hot: Vec<(u64, Group)> = []
+    for i in 0..rings.len() {
+        let a = rings[i]
+        for j in i + 1..rings.len() {
+            let b = rings[j]
+            if b.x0 >= a.x1 { break }
+            let y0 = std.f64.max(a.y0, b.y0)
+            let y1 = std.f64.min(a.y1, b.y1)
+            if y0 >= y1 { continue }
+            let (one, other) = (chief(owners, i), chief(owners, j))
+            owners[other] = one
+            if hot.len() >= MOST_PAIRS { return }
+            if a.forward == b.forward { hot.push((i, Group { y0, y1 })) }
+        }
+    }
+    let groups = Vec.filled<Option<Group>>(rings.len(), .None)
+    for (ring, own) in hot {
+        let owner = chief(owners, ring)
+        groups[owner] = .Some(if groups[owner] is .Some(g) { Group { y0: std.f64.min(g.y0, own.y0), y1: std.f64.max(g.y1, own.y1) } } else { own })
+    }
+    for owner in 0..rings.len() {
+        let .Some(group) = groups[owner] else { continue }
+        let edges: Vec<Edge> = []
+        for k in 0..rings.len() { if chief(owners, k) == owner { add_edges(mut edges, path, rings[k], group) } }
+        edges.sort_by_key { edge => edge.top.y }
+        trim_group(mut acc, r, edges, group)
+    }
+}

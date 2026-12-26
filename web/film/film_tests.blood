@@ -6,6 +6,13 @@ fn make(args: [str]) needs { std.sys.Process } fails { media.Failure } {
     let _ = media.run_tool("ffmpeg", all, 30, "test media")?
 }
 
+fn pictures_of(dir: std.r#test.TempDir, name: str, w: u64, h: u64) -> Vec<canvas.Image> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, media.Failure } {
+    make(["-i", dir.join(name)?, "-pix_fmt", "bgra", "-f", "rawvideo", dir.join("$name.raw")?])?
+    let bytes = std.sys.Fs.read(dir.join("$name.raw")?)?
+    let size = w * h * 4
+    [canvas.Image { w, h, px: bytes.view_of()[i * size..(i + 1) * size].to_vec() } for i in 0..bytes.len() / size]
+}
+
 fn has(film: Film, code: str, line: u64) -> bool {
     for f in film.findings { if f.code == code && f.line == line { return true } }
     false

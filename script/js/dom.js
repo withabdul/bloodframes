@@ -211,6 +211,13 @@
     for (const kid of node._kids) out += `\x1e${bf.printOf(kid)}`;
     return `${out}\x1d`;
   };
+  const traitsOf = (node) => [
+    ...node.getAttributeNames().filter((name) => name !== "style").map((name) => [name, node.getAttribute(name)]),
+    ...styleParts(node).split(";").map((part) => [`style ${part.slice(0, part.indexOf(":"))}`, part]),
+    ["text", `${node._kids.length} ${node._kids.map((kid) => kid instanceof Text ? kid._data : "").join("")}`],
+  ];
+  bf.traits = () => document.querySelectorAll("*").filter((node) => node._tag !== "script")
+    .flatMap((node) => traitsOf(node).map((trait) => [node._id, ...trait].join("\x1f"))).join("\x1e");
   const SVG = "http://www.w3.org/2000/svg";
   const build = (rows, fresh) => {
     const byId = new Map();

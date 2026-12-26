@@ -7,7 +7,17 @@ pub struct Rgba { r: f64 = 0.0, g: f64 = 0.0, b: f64 = 0.0, a: f64 = 0.0 }
 pub enum Fit { Min, Max, Room }
 
 @derive(Copy)
-pub enum Length { Auto, Px(f64), Percent(f64), Calc { px: f64, percent: f64 }, Between { low: f64, high: f64, px: f64, percent: f64 }, Content(Fit) }
+pub enum Length { Auto, Px(f64), Percent(f64), Calc { px: f64, percent: f64 }, Between { low: f64, high: f64, px: f64, percent: f64 }, Either(Either), Content(Fit) }
+
+@derive(Copy)
+pub struct Either { low: f32, high: f32, px: f32, percent: f32, other_px: f32, other_percent: f32, least: bool }
+
+pub fn Either.of(e: Either, whole: f64) -> f64 {
+    let one = e.px.to_f64() + whole * e.percent.to_f64() / 100.0
+    let other = e.other_px.to_f64() + whole * e.other_percent.to_f64() / 100.0
+    if e.least { return held_between(e.low.to_f64(), e.high.to_f64(), std.f64.min(one, other)) }
+    std.f64.max(one, held_between(e.low.to_f64(), e.high.to_f64(), other))
+}
 
 pub fn held_between(low: f64, high: f64, v: f64) -> f64 { std.f64.max(low, std.f64.min(high, v)) }
 

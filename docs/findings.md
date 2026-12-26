@@ -17,6 +17,7 @@ A test compares this table with the codes in the source.
 | `missing-start` | warning | A video or sound has no `data-start` | Add `data-start` in seconds |
 | `missing-src` | error | A picture, video or sound has no `src` | Add `src` |
 | `invalid-number` | error or warning | A time, speed or volume is not a number, or is outside its limits | Correct the value. The message gives the limits |
+| `unknown-timing` | warning | A `data-*` name is almost the same as a timing attribute, for example `data-duraton` | Correct the name. If the attribute is your own, use a different name |
 | `timing-reference` | error | `data-start` names a clip that is not there, or that has no known length | Use the `id` of a clip in the same composition, with spaces around `+` and `-` |
 | `timing-cycle` | error | Two clips wait for each other | Give one of them a start in seconds |
 
@@ -34,6 +35,7 @@ A test compares this table with the codes in the source.
 | `unknown-tag` | warning | The element name is not known. It is drawn like `<span>` | Use `<div>` or `<span>` |
 | `unsupported-tag` | error | The engine cannot draw this element | See [css.md](css.md#html-elements) |
 | `unsupported-attribute` | error | The engine does not know what this attribute does to the picture or sound | Remove it, or make the change in the media file |
+| `unsupported-srcset` | warning | A `srcset` has no picture for `1x`, for example only widths such as `800w`, or the `media` of a `<source>` cannot be read. The `src` of the `<img>` is used | Use one picture, or `1x` and `2x` |
 | `unsupported-list-marker` | warning | Bullets and numbers of lists are not drawn | Add `list-style: none`, and use `::before` for the marker |
 | `native-look` | warning | A `<button>` has no border and background of its own | Set `border` and `background` |
 | `block-in-inline` | warning | An inline element holds a block | Use `<div>` for the outer element, or `display: block` |
@@ -82,6 +84,7 @@ A test compares this table with the codes in the source.
 | `nested-limit` | error | More than 20 levels of files, more than 100000 elements, or more than 128 MB of text | Use fewer nested files |
 | `unsupported-nested-file` | error | A script added `data-composition-src` | Write the host element in the HTML |
 | `invalid-variables` | warning | A variable list or value is not valid JSON of the right kind | Correct the JSON. See [film-format.md](film-format.md#variables) |
+| `unknown-variable` | warning | `data-variable-values` has a name that the nested file does not declare | Correct the name, or add it to `data-composition-variables` of the nested file |
 
 ## Scripts
 
@@ -99,6 +102,7 @@ A test compares this table with the codes in the source.
 | `late-asset` | error | A file is first used after the first frame | Put it in the HTML, or load it while the page starts |
 | `media-control` | error or warning | A script tries to play or move a video or sound | Use `data-start` and `data-media-start` |
 | `kept-state` | warning | A picture depends on earlier frames. The MP4 is correct, but a snapshot can be different | Calculate each frame from the time only |
+| `counts-frames` | warning | A script adds one step for each frame, for example `x += 1` in `requestAnimationFrame`. The film is faster at 60 fps than at 30 fps | Calculate the value from the time |
 | `console` | warning | The script called `console.warn` or `console.error`. `console.log` is not shown | Read the message |
 | `invalid-import-map` | error | The import map is not valid JSON | Correct it |
 | `unsupported-import-map` | error | The import map uses `scopes` | Use only `imports` |

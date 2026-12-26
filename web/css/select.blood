@@ -13,7 +13,7 @@ enum Test {
     Tag(str)
     Id(str)
     Class(str)
-    Attr { name: str, how: Match, value: str }
+    Attr { name: str, how: Match, value: str, any_case: bool }
     Root
     Nth { step: i64, offset: i64, from_end: bool, same_tag: bool = false }
     Not(Vec<Selector>)
@@ -163,7 +163,7 @@ fn attribute_test(text: str) -> Option<Test> {
     if end == 0 { return .None }
     let name = lower(text[0..end])
     let rest = text[end..text.len()].trim()
-    if rest.is_empty() { return .Some(.Attr { name, how: .Exists, value: "" }) }
+    if rest.is_empty() { return .Some(.Attr { name, how: .Exists, value: "", any_case: false }) }
     let how: Match = match rest.byte(0) {
         61 => .Equals
         126 => .Word
@@ -175,7 +175,29 @@ fn attribute_test(text: str) -> Option<Test> {
     }
     let skip: u64 = if how == .Equals { 1 } else { 2 }
     if rest.len() < skip || rest.byte(skip - 1) != 61 { return .None }
-    .Some(.Attr { name, how, value: unquote(rest[skip..rest.len()].trim()) })
+    let given = rest[skip..rest.len()].trim().clone()
+    let .Some(split) = value_end(given) else { return .None }
+    let flag = lower(given[split..given.len()].trim())
+    if !(flag is "" | "i" | "s") { return .None }
+    .Some(.Attr { name, how, value: unquote(given[0..split].clone()), any_case: flag == "i" })
+}
+
+fn value_end(text: str) -> Option<u64> {
+    if text.is_empty() { return .None }
+    if text.byte(0) == 34 || text.byte(0) == 39 { return .Some(quoted_end(text, 0)) }
+    .Some(text.find(" ") ?? text.len())
+}
+
+fn attr_matches(own: str, how: Match, value: str) -> bool {
+    match how {
+        .Exists => true
+        .Equals => own == value
+        .Word => split_top(own, SPACE).contains(value)
+        .Dash => own == value || own.starts_with("$value-")
+        .Prefix => !value.is_empty() && own.starts_with(value)
+        .Suffix => !value.is_empty() && own.ends_with(value)
+        .Contains => !value.is_empty() && own.contains(value)
+    }
 }
 
 fn nth_pattern(text: str) -> Option<(i64, i64)> {
@@ -232,9 +254,9 @@ fn pseudo_class(name: str, args: str, mut compound: Compound, mut out: Selector)
         "hover" | "focus" | "focus-visible" | "focus-within" | "active" | "visited" | "target" | "fullscreen" | "autofill" => compound.tests.push(.Never)
         "link" | "any-link" => {
             compound.tests.push(.Tag("a"))
-            compound.tests.push(.Attr { name: "href", how: .Exists, value: "" })
+            compound.tests.push(.Attr { name: "href", how: .Exists, value: "", any_case: false })
         }
-        "disabled" | "checked" | "required" => compound.tests.push(.Attr { name: name.clone(), how: .Exists, value: "" })
+        "disabled" | "checked" | "required" => compound.tests.push(.Attr { name: name.clone(), how: .Exists, value: "", any_case: false })
         "empty" => compound.tests.push(.Empty)
         "first-of-type" | "last-of-type" => compound.tests.push(.Nth { step: 0, offset: 1, from_end: name == "last-of-type", same_tag: true })
         "only-of-type" => {
@@ -293,17 +315,9 @@ fn passes(d: web.dom.Document, node: u64, check: Test) -> bool {
         .Tag(tag) => d.tag(node) == tag
         .Id(id) => d.attr(node, "id") is .Some(own) && own == id
         .Class(class) => d.attr(node, "class") is .Some(own) && split_top(own, SPACE).contains(class)
-        .Attr { name, how, value } => {
+        .Attr { name, how, value, any_case } => {
             let .Some(own) = d.attr(node, name) else { return false }
-            match how {
-                .Exists => true
-                .Equals => own == value
-                .Word => split_top(own, SPACE).contains(value)
-                .Dash => own == value || own.starts_with("$value-")
-                .Prefix => !value.is_empty() && own.starts_with(value)
-                .Suffix => !value.is_empty() && own.ends_with(value)
-                .Contains => !value.is_empty() && own.contains(value)
-            }
+            if any_case { attr_matches(lower(own), how, lower(value)) } else { attr_matches(own, how, value) }
         }
         .Root => node == d.root
         .Has { link, inner } => has_near(d, node, link, inner)

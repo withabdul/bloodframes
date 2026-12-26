@@ -40,6 +40,8 @@ pub fn hint(code: str) -> str {
         "nested-cycle" => "Remove `data-composition-src` from one of these files"
         "nested-limit" => "Use fewer nested compositions, or put some of them in one file"
         "invalid-variables" => "Write `data-composition-variables` as a JSON list of `{\"id\", \"type\", \"default\"}` and `data-variable-values` as a JSON object"
+        "unknown-variable" => "Correct the name, or add it to `data-composition-variables` of the nested file"
+        "unknown-timing" => "Correct the name. If the attribute is your own, give it a different name"
         "unsupported-list-marker" => "Add `list-style: none` and draw the marker as text or with `::before`"
         "missing-composition" => "Add `data-composition-id`, `data-start=\"0\"`, `data-width`, `data-height` and `data-duration` to one root element"
         "missing-size" | "default-size" => "Add for example `data-width=\"1920\" data-height=\"1080\"`"
@@ -55,7 +57,7 @@ pub fn hint(code: str) -> str {
         "no-transition" => "Use a GSAP tween or `@keyframes` for a change over time"
         "native-look" => "Set `border` and `background` on the button"
         "invalid-size" => "Use even numbers such as 1920 and 1080"
-        "asset" => "Check the path, which is relative to the HTML file. Files outside its folder need `--allow-outside`"
+        "asset" => "Check the path, which is relative to the HTML file, and check that the file opens in another program"
         "too-many-elements" => "Use fewer elements, or draw many small parts in one canvas"
         "too-much-text" => "Show only the text that this part of the film needs"
         "too-many-imports" => "Put the rules of several files in one stylesheet"
@@ -74,6 +76,20 @@ pub fn hint(code: str) -> str {
         "unsupported-font-descriptor" => "Remove it. Use `font-family`, `src`, `font-weight` and `font-style`"
         "color-glyph" => "Use a COLR version of the font (COLRv0 or COLRv1), or remove the font to use the bundled emoji"
         "kept-state" => "Calculate each frame only from the timeline time. Do not keep counters or change earlier values between frames"
+        "counts-frames" => "Calculate the value from the time, for example `requestAnimationFrame((now) => draw(now / 1000 * speed))`, or from `event.detail.time` of `hf-seek`"
+        "unsupported-srcset" => "Use `srcset` with one picture, or with sizes such as `1x` and `2x`"
+        "duplicate-attribute" => "Remove one of the two attributes"
+        "duplicate-body" => "Keep one `<body>` element"
+        "self-closing-tag" => "Write the end tag, for example `<div></div>`"
+        "unknown-entity" => "Write the character itself, or write `&amp;` for a plain `&`"
+        "unknown-reference" => "Correct the `href`, or add an element with this `id`"
+        "no-effect" => "Remove it, or ignore this message"
+        "invalid-number" => "Write a plain number in the limits of the message, without a unit"
+        "console" => "This message comes from the film. Read it, and correct the script if it reports a problem"
+        "invalid-import-map" => "Write the import map as JSON, for example `{ \"imports\": { \"three\": \"./three.module.js\" } }`"
+        "unsupported-import-map" => "Put all names in `imports`, and remove `scopes`"
+        "unsupported-media-query" => "Use `min-width`, `max-width`, `min-height`, `max-height` or `orientation`"
+        "unsupported-computed-style" => "Keep this value in a variable of your script"
         "missing-glyph" => "Add an `@font-face` with a font that has this character"
         "missing-font" => "Add an `@font-face` for it, or name a bundled font: `sans-serif`, `serif`, `monospace` or `cursive`"
         _ => ""
@@ -82,9 +98,41 @@ pub fn hint(code: str) -> str {
 
 const SCRIPT_NETWORK: str = "Add `<link rel=\"preload\" href=\"...\">` with this address to the HTML, or use `--allow-script-network` to allow all downloads by scripts"
 
+const SPLIT_RADIUS: str = "GSAP splits `borderRadius` at each space, so a value with `/` does not work in a browser either. Animate each corner, for example `borderTopLeftRadius: \"60px 20px\"`, or use `@keyframes`"
+
+const REASONS: [(str, str); 13] = [
+    ("--allow-script-network", SCRIPT_NETWORK)
+    ("offline mode does not download", "Run the command one time without `--offline`. Then the file is in the cache")
+    ("on a local or private network", "Download the file and put it in the film folder. Films cannot use addresses of this computer or of a private network")
+    ("outside the film folder", "Copy the file into the film folder, or use `--allow-outside` if you trust the film")
+    ("network paths are not allowed", "Copy the file into the film folder")
+    ("the server gave the unexpected answer", "Open the address in a browser. If it does not work there, use a different address")
+    ("took longer than", "Check the internet connection and run the command again, or download the file and put it in the film folder")
+    ("the host `", "Check the address and the internet connection, then run the command again")
+    ("curl: (", "Check the address and the internet connection, then run the command again")
+    ("curl.exe", "Check the internet connection, then run the command again")
+    ("first frame. Load it", "Load the file while the page starts, for example before the timeline is made")
+    ("not a usable TTF", "Use a TTF, OTF, WOFF or WOFF2 file")
+    ("was not found. Install FFmpeg", "Install FFmpeg, open a new terminal, then try again")
+]
+
+fn reason_hint(message: str) -> str {
+    for each in REASONS { if message.contains(each.0) { return each.1.clone() } }
+    ""
+}
+
+fn is_web_file(message: str) -> bool { message.contains("http://") || message.contains("https://") }
+
+fn asset_hint(message: str) -> str {
+    if is_web_file(message) { "Check the address, or download the file and put it in the film folder" } else { hint("asset") }
+}
+
 fn hint_for(f: web.dom.Finding) -> str {
+    if f.code == "unsupported-value" && f.message.contains("-radius: /`") { return SPLIT_RADIUS.clone() }
     if f.code == "missing-glyph" { return text.missing_hint(f.message) }
-    if f.code == "asset" && f.message.contains("--allow-script-network") { SCRIPT_NETWORK } else { hint(f.code) }
+    if f.code != "asset" && f.code != "script-error" { return hint(f.code) }
+    let known = reason_hint(f.message)
+    if !known.is_empty() { known } else if f.code == "asset" { asset_hint(f.message) } else { hint(f.code) }
 }
 
 fn severity_name(s: web.dom.Severity) -> str { if s == .Error { "error" } else { "warning" } }

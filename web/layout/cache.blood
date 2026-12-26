@@ -37,7 +37,7 @@ fn key_for(items: [text.Item], backward: bool) -> str {
                 push_text(mut key, value)
             }
             .Box { .. } => key.push("\u{3}")
-            .Gap { opens, .. } => key.push(if opens { "\u{4}" } else { "\u{5}" })
+            .Gap { opens, joins, .. } => key.push(if joins { if opens { "\u{8}" } else { "\u{9}" } } else if opens { "\u{4}" } else { "\u{5}" })
             .Break => key.push("\u{6}")
         }
         key.push("\u{7}")

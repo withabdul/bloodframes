@@ -1,0 +1,82 @@
+namespace web.srcset
+
+const READABLE: [str; 5] = ["image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp"]
+
+pub struct Candidate { url: str, size: str }
+
+fn is_blank(b: u8) -> bool { b == 32 || (b >= 9 && b <= 13) }
+
+pub fn candidates(text: str) -> Vec<Candidate> {
+    let out: Vec<Candidate> = []
+    let at: u64 = 0
+    while true {
+        while at < text.len() && (is_blank(text.byte(at)) || text.byte(at) == 44) { at += 1 }
+        if at >= text.len() { return out }
+        let start = at
+        while at < text.len() && !is_blank(text.byte(at)) { at += 1 }
+        let end = at
+        while end > start && text.byte(end - 1) == 44 { end -= 1 }
+        let from = at
+        if end == at { while at < text.len() && text.byte(at) != 44 { at += 1 } }
+        out.push(Candidate { url: text[start..end].clone(), size: text[from..at].trim() })
+    }
+    out
+}
+
+pub fn text(all: [Candidate]) -> str { std.text.join(["${one.url} ${one.size}".trim() for one in all], ", ") }
+
+fn plain_choice(srcset: str) -> Option<str> {
+    let all = candidates(srcset)
+    for one in all { if !one.size.is_empty() && !one.size.ends_with("x") { return .None } }
+    for one in all { if one.size.is_empty() || web.css.number(one.size[0..one.size.len() - 1]) == .Some(1.0) { return .Some(one.url.clone()) } }
+    .None
+}
+
+fn sources_before(d: web.dom.Document, image: u64) -> Vec<u64> {
+    let .Some(parent) = d.nodes[image].parent else { return [] }
+    if d.tag(parent) != "picture" { return [] }
+    let out: Vec<u64> = []
+    for child in d.nodes[parent].children {
+        if child == image { break }
+        if d.tag(child) == "source" && d.has_attr(child, "srcset") { out.push(child) }
+    }
+    out
+}
+
+fn is_readable(d: web.dom.Document, source: u64) -> bool {
+    let .Some(kind) = d.attr(source, "type") else { return true }
+    let plain = web.css.lower(kind).trim()
+    for known in READABLE { if plain == known { return true } }
+    false
+}
+
+fn film_screen(d: web.dom.Document, file: str) -> web.css.Screen {
+    let .Some(c) = web.clock.read(d, file, Map.new<u64, f64>()).clock.composition else { return web.css.Screen { width: 1920.0, height: 1080.0 } }
+    web.css.Screen { width: c.width.to_f64(), height: c.height.to_f64() }
+}
+
+pub fn settle(mut d: web.dom.Document, mut report: web.sources.Report) {
+    let file = report.file.clone()
+    let images = [node for node in d.in_order() if d.tag(node) == "img"]
+    let screen: Option<web.css.Screen> = .None
+    for image in images {
+        let wanted = sources_before(d, image)
+        if d.has_attr(image, "srcset") { wanted.push(image) }
+        for node in wanted {
+            if node != image && !is_readable(d, node) { continue }
+            let query = web.css.media_query(if node == image { "" } else { d.attr(node, "media") ?? "" })
+            if query is .Some(q) {
+                let size = screen ?? film_screen(d, file)
+                screen = .Some(size)
+                if !q.holds(size) { continue }
+            }
+            if query.is_some() && plain_choice(d.attr(node, "srcset") ?? "") is .Some(url) {
+                d.set_attr(image, "src", url)
+                break
+            }
+            if node == image && d.has_attr(image, "src") && !(d.attr(node, "srcset") ?? "").contains("w") { break }
+            report.add(.Warning, "unsupported-srcset", "This `srcset` has no picture for a density of `1x`, or its `media` cannot be read, so the `src` of the `<img>` is used", file, d.nodes[node].line)
+            break
+        }
+    }
+}

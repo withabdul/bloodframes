@@ -196,3 +196,53 @@ test "an image squeezed to nothing draws nothing" {
     c.draw_image(stamp, 1.0, 1.0)
     for y in 0..8u64 { for x in 0..8u64 { assert alpha_at(c.img, x, y) == 0 } }
 }
+
+fn ring(mut path: Path, points: [(f64, f64)]) {
+    path.start(pt(points[0].0, points[0].1))
+    for p in points[1..points.len()] { path.pts.push(pt(p.0, p.1)) }
+}
+
+fn covered(path: Path) -> Vec<u8> {
+    let r = Region { x0: 0, y0: 0, x1: 12, y1: 12 }
+    let acc: Vec<f32> = []
+    accumulate_path(mut acc, r, path)
+    trim_overlaps(mut acc, r, path)
+    let out = Vec.filled<u8>(144, 0)
+    for y in 0..12u64 { resolve_row(mut acc[y * 14..y * 14 + 14], false, mut out[y * 12..y * 12 + 12]) }
+    out
+}
+
+fn differs(a: [u8], b: [u8]) -> u64 {
+    let most: u64 = 0
+    for i in 0..a.len() { most = std.num.max(most, std.num.max(a[i], b[i]).to_u64() - std.num.min(a[i], b[i]).to_u64()) }
+    most
+}
+
+test "contours that overlap are filled as one shape" {
+    let whole: [(f64, f64); 4] = [(1.3, 1.4), (10.6, 2.2), (10.2, 9.7), (1.1, 9.4)]
+    let once = Path.new()
+    ring(mut once, whole)
+    let twice = Path.new()
+    ring(mut twice, whole)
+    ring(mut twice, whole)
+    assert differs(covered(once), covered(twice)) <= 1
+    let holed = Path.new()
+    ring(mut holed, whole)
+    ring(mut holed, [(3.5, 3.5), (3.5, 7.5), (7.5, 7.5), (7.5, 3.5)])
+    let plain = covered(holed)
+    assert plain[5 * 12 + 5] == 0 && plain[3 * 12 + 5] == 128
+    ring(mut holed, whole)
+    let joined = covered(holed)
+    assert joined[5 * 12 + 5] == 255 && joined[1 * 12 + 5] == covered(once)[1 * 12 + 5]
+    let bars = Path.new()
+    ring(mut bars, [(1.0, 1.5), (7.0, 1.5), (7.0, 8.5), (1.0, 8.5)])
+    ring(mut bars, [(4.0, 1.5), (11.0, 1.5), (11.0, 8.5), (4.0, 8.5)])
+    let both = covered(bars)
+    for x in 1..11u64 { assert both[12 + x] == 128 && both[8 * 12 + x] == 128 && both[5 * 12 + x] == 255 }
+    let serif = Path.new()
+    ring(mut serif, [(4.0, 1.0), (8.0, 1.0), (8.0, 8.63), (4.0, 8.63)])
+    ring(mut serif, [(1.0, 7.37), (11.0, 7.37), (11.0, 9.71), (1.0, 9.71)])
+    let foot = covered(serif)
+    for y in 1..9u64 { assert foot[y * 12 + 5] == 255 }
+    assert foot[9 * 12 + 5] == foot[9 * 12 + 2]
+}

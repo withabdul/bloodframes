@@ -15,7 +15,7 @@ fn mix_color(a: web.style.Rgba, b: web.style.Rgba, k: f64) -> web.style.Rgba {
 
 fn length_parts(v: web.style.Length) -> Option<(f64, f64)> {
     match v {
-        .Auto | .Content(_) | .Between { .. } => .None
+        .Auto | .Content(_) | .Between { .. } | .Either(_) => .None
         .Px(px) => .Some((px, 0.0))
         .Percent(percent) => .Some((0.0, percent))
         .Calc { px, percent } => .Some((px, percent))

@@ -126,6 +126,14 @@ test "WebGL problems become findings with their line" {
     }
 }
 
+test "the number of WebGL objects has a limit" {
+    provide { std.sys.Host, text.Shaper, script.ScriptHost } {
+        let film = drawn("<canvas id=\"a\"></canvas>", "$GL const gl = make('a'); for (let i = 0; i < 262200; i++) gl.createBuffer();")
+        defer film.close()
+        assert listing(film).contains("more than 2048 MB of GPU memory")
+    }
+}
+
 test "wrong sizes, offsets and lists cannot leave their buffers" {
     provide { std.sys.Host, text.Shaper, script.ScriptHost } {
         let film = drawn("<canvas id=\"a\"></canvas>", "$GL

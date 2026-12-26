@@ -1,0 +1,55 @@
+namespace web.film
+
+const WATCHED_CALLS: u64 = 8
+const LEAST_CHANGES: u64 = 3
+const LATEST_START: u64 = 300
+
+fn Film.trace(mut film: Film, from: u64, calls: u64, pace: f64) -> Vec<Map<(u64, str), str>> needs { std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } {
+    film.restart(false)
+    let fps = film.fps.to_f64()
+    let out: Vec<Map<(u64, str), str>> = []
+    for s in mut film.scripted {
+        for i in 0..from { s.pass(i.to_f64() / fps) }
+        for i in 0..calls {
+            let shot = s.shoot((from.to_f64() + i.to_f64() * pace) / fps)
+            out.push(s.traits(shot))
+            s.release([shot])
+        }
+    }
+    out
+}
+
+fn counts(key: (u64, str), usual: [Map<(u64, str), str>], slow: [Map<(u64, str), str>]) -> bool {
+    let changes: u64 = 0
+    for i in 0..usual.len() {
+        let now = usual[i].lookup(key)
+        if now != slow[i].lookup(key) { return false }
+        if i > 0 && now != usual[i - 1].lookup(key) { changes += 1 }
+    }
+    changes >= LEAST_CHANGES
+}
+
+fn Film.counting_node(mut film: Film, from: u64) -> Option<u64> needs { std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } {
+    let calls = std.num.min(WATCHED_CALLS, film.frames - from)
+    if calls <= LEAST_CHANGES { return .None }
+    let usual = film.trace(from, calls, 1.0)
+    let slow = film.trace(from, calls, 0.5)
+    if usual.is_empty() || usual.len() != slow.len() { return .None }
+    let first: Option<u64> = .None
+    for key in usual[usual.len() - 1].keys() {
+        if (first is .Some(node) && node <= key.0) || !counts(key, usual, slow) { continue }
+        first = .Some(key.0)
+    }
+    first
+}
+
+fn Film.find_counting(mut film: Film, mut report: web.sources.Report) needs { std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } {
+    for from in [0u64, std.num.min(film.frames / 2, LATEST_START)] {
+        let .Some(node) = film.counting_node(from) else { continue }
+        for s in film.scripted {
+            let line = if node < s.page.document.nodes.len() { s.page.document.nodes[node].line } else { 1 }
+            report.add(.Warning, "counts-frames", "A script changes this element by one step for each frame, not by the time, so the film is faster with a higher `--fps`", film.page.file.clone(), line)
+        }
+        return
+    }
+}

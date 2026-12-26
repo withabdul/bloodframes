@@ -1,0 +1,38 @@
+namespace web.srcset
+
+fn settled(body: str) -> str {
+    let html = "<div data-composition-id=\"r\" data-width=\"800\" data-height=\"400\" data-duration=\"1\">$body</div>"
+    let d = web.markup.parse(html, "film.html").document
+    let report = web.sources.Report { file: "film.html", findings: [] }
+    settle(mut d, mut report)
+    let out = ""
+    for node in d.in_order() { if d.tag(node) == "img" { out.push("${d.attr(node, "src") ?? "-"};") } }
+    for note in report.findings { out.push(note.code) }
+    out
+}
+
+test "srcset candidates are read with their sizes" {
+    assert text(candidates(" a.png 1x,b.png 2x , c,d.png,\n data:image/png;base64,AA== 300w")) == "a.png 1x, b.png 2x, c,d.png, data:image/png;base64,AA== 300w"
+    assert candidates(" , ").is_empty()
+}
+
+test "a picture uses the first source that fits the film" {
+    let image = "<img src=\"old.jpg\"></picture>"
+    for each in [
+        ("<source srcset=\"a.png\">", "a.png;")
+        ("<source srcset=\"a.avif\" type=\"image/avif\"><source srcset=\"a.webp 1x, b.webp 2x\" type=\"image/webp\">", "a.webp;")
+        ("<source srcset=\"a.avif\" type=\"image/avif\">", "old.jpg;")
+        ("<source srcset=\"a.png\" media=\"(max-width: 600px)\"><source srcset=\"b.png\" media=\"(min-width: 700px)\">", "b.png;")
+        ("<source srcset=\"a.png\" media=\"(orientation: portrait)\">", "old.jpg;")
+        ("<source srcset=\"a.png 300w, b.png 900w\">", "old.jpg;unsupported-srcset")
+        ("<source srcset=\"a.png\" media=\"(foo\">", "old.jpg;unsupported-srcset")
+        ("<source src=\"a.png\">", "old.jpg;")
+    ] { assert settled("<picture>${each.0}$image") == each.1 }
+}
+
+test "an image with srcset uses the picture for one pixel" {
+    assert settled("<img src=\"a.png\" srcset=\"b.png 2x\">") == "a.png;"
+    assert settled("<img srcset=\"b.png 1x, c.png 2x\">") == "b.png;"
+    assert settled("<img src=\"a.png\" srcset=\"b.png 400w\">") == "a.png;unsupported-srcset"
+    assert settled("<img src=\"a.png\">") == "a.png;"
+}

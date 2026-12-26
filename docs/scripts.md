@@ -27,7 +27,7 @@ There are three good ways to draw a frame:
 
 Rules:
 
-- Calculate each picture from the time only. Do not write `x += speed` in a frame: write `x = speed * time`.
+- Calculate each picture from the time only. Do not write `x += speed` in a frame: write `x = speed * time`. A counter gives the warning `counts-frames`, but only if the element or canvas that it changes shows nothing that follows the time.
 - `Math.random()` gives the same numbers in each render, but new numbers in each frame. For a fixed random layout, call it while the page starts and keep the results.
 - All loading must end before the first frame. Module scripts, `await` and promises are ready before it.
 - `event.detail.waitUntil(promise)` in `hf-seek` holds the frame for a promise. The promise must end without a timer and without the network.
@@ -52,6 +52,7 @@ GSAP is free to use, but its licence is not an open source licence. It is not a 
 - Put each tween in this timeline. A lone `gsap.to(...)` does not follow the film, and `lint` gives `unregistered-animation`.
 - The time in the timeline is the time of the composition, also for elements in a clip.
 - If a tween hides an element (`opacity: 0`) but its clip is still on screen, that is not a problem.
+- `borderRadius` cannot have a `/` in a tween, because GSAP splits the value at each space. Animate each corner with `borderTopLeftRadius: "60px 20px"`, or use `@keyframes`. If the start value has only one radius, GSAP starts the second one at 0. Use `fromTo` with two radii in both values.
 - `onUpdate` runs, so a tween can change a counter or a three.js object.
 
 The tests use GSAP 3.15.1 with SplitText and MotionPathPlugin. DrawSVGPlugin, MorphSVGPlugin, CustomEase, TextPlugin and ScrambleTextPlugin of the same version were tried by hand and work. ScrollTrigger, Draggable and Observer have no use, because nothing scrolls.

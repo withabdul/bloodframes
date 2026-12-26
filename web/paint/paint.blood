@@ -200,9 +200,10 @@ fn straight_row(mut cov: [u8], x: u64, from: f64, to: f64, share: f64) {
 
 enum Shape { Straight(Box), Curved }
 
-fn prepare(path: canvas.Path, r: canvas.Region, mut acc: Vec<f32>) -> Shape {
+fn prepare(path: canvas.Path, r: canvas.Region, trims: bool, mut acc: Vec<f32>) -> Shape {
     if straight_box(path) is .Some(b) { return .Straight(b) }
     canvas.accumulate_path(mut acc, r, path)
+    if trims { canvas.trim_overlaps(mut acc, r, path) }
     .Curved
 }
 
@@ -272,7 +273,7 @@ fn Clip.within(clip: Clip, steps: [web.picture.Step], even_odd: bool, m: canvas.
     }
     let wide = r.x1 - r.x0
     let cov = Vec.filled<u8>(wide * (r.y1 - r.y0), 0)
-    let shape = prepare(path, r, mut s.acc)
+    let shape = prepare(path, r, !even_odd, mut s.acc)
     for y in r.y0..r.y1 {
         let base = (y - r.y0) * wide
         shape_row(shape, r, y, even_odd, mut s.acc, mut cov[base..base + wide])
@@ -293,10 +294,10 @@ fn lay(mut img: canvas.Image, r: canvas.Region, y: u64, ink: Ink, sources: [view
     lay_row(mut img.px[base..base + wide * 4], s.cov[0..wide], s.line[0..wide * 4])
 }
 
-fn fill_path(mut img: canvas.Image, path: canvas.Path, even_odd: bool, ink: Ink, sources: [view Source], clip: Clip, alpha: f64, mut s: Scratch) {
+fn fill_path(mut img: canvas.Image, path: canvas.Path, even_odd: bool, trims: bool, ink: Ink, sources: [view Source], clip: Clip, alpha: f64, mut s: Scratch) {
     let r = canvas.path_region(path, clip.area) ?? return
     let wide = r.x1 - r.x0
-    let shape = prepare(path, r, mut s.acc)
+    let shape = prepare(path, r, trims, mut s.acc)
     grow(mut s.cov, wide)
     for y in r.y0..r.y1 {
         shape_row(shape, r, y, even_odd, mut s.acc, mut s.cov[0..wide])
@@ -311,7 +312,7 @@ fn coverage(steps: [web.picture.Step], m: canvas.Affine, r: canvas.Region, mut s
     let out = Vec.filled<u8>(wide * (r.y1 - r.y0), 0)
     let path = trace(steps, m)
     let inner = canvas.path_region(path, r) ?? return out
-    let shape = prepare(path, inner, mut s.acc)
+    let shape = prepare(path, inner, true, mut s.acc)
     for y in inner.y0..inner.y1 {
         let base = (y - r.y0) * wide + inner.x0 - r.x0
         shape_row(shape, inner, y, false, mut s.acc, mut out[base..base + inner.x1 - inner.x0])
@@ -383,13 +384,13 @@ fn paint_mark(mut img: canvas.Image, mark: web.picture.Mark, sources: [view Sour
     match mark {
         .Fill { path, paint, even_odd } => {
             let ink = ink_for(paint, m) ?? return
-            fill_path(mut img, trace(path, m), even_odd, ink, sources, clip, alpha, mut s)
+            fill_path(mut img, trace(path, m), even_odd, !even_odd, ink, sources, clip, alpha, mut s)
         }
         .Stroke { path, paint, width, cap, join, limit } => {
             if width <= 0.0 { return }
             let ink = ink_for(paint, m) ?? return
             let outline = canvas.stroke(trace(path, m), canvas.Pen { radius: width * m.size() * 0.5, cap, join, limit })
-            fill_path(mut img, outline, false, ink, sources, clip, alpha, mut s)
+            fill_path(mut img, outline, false, false, ink, sources, clip, alpha, mut s)
         }
         .Shadow { path, edge, blur, color, inset } => {
             let shade = Shade { sigma: std.f64.clamp(blur * 0.5 * m.size(), 0.0, MOST_SHADOW_SIGMA), color, inset }
@@ -398,12 +399,12 @@ fn paint_mark(mut img: canvas.Image, mark: web.picture.Mark, sources: [view Sour
         .Image { source, from, to } => {
             if source >= sources.len() { return }
             let sampler = sampler_for(sources[source], from, to, m) ?? return
-            fill_path(mut img, rect_path(to, m), false, .Picture { source, sampler }, sources, clip, alpha, mut s)
+            fill_path(mut img, rect_path(to, m), false, false, .Picture { source, sampler }, sources, clip, alpha, mut s)
         }
         .Tiles { source, from, to, path } => {
             if source >= sources.len() { return }
             let sampler = sampler_for(sources[source], from, to, m) ?? return
-            fill_path(mut img, trace(path, m), false, .Pattern { source, sampler }, sources, clip, alpha, mut s)
+            fill_path(mut img, trace(path, m), false, true, .Pattern { source, sampler }, sources, clip, alpha, mut s)
         }
         .Open(_) | .Close => {}
     }
@@ -465,7 +466,7 @@ fn paint_layer(mut img: canvas.Image, marks: [web.picture.Mark], layer: web.pict
     let inner = Clip { area: whole(top), cov: [] }
     let shifted = canvas.Affine { e: -x, f: -y }.then(m)
     paint_range(mut top, marks, at + 1, end, plan, sources, shifted, canvas.pt(origin.x + x, origin.y + y), inner, mut s)
-    for filter in layer.filter { apply_filter(mut top, filter, m) }
+    apply_filters(mut top, layer.filter, m, raw.moved(-x, -y), box_of(clip.area).moved(-x, -y))
     for effect in layer.effects {
         match effect {
             .Backdrop { filters, edge } => lay_under(mut top, img, filters, edge, m, x.to_i64(), y.to_i64(), mut s)

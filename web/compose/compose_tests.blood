@@ -256,6 +256,19 @@ test "dashes draw a line from start to end" {
     assert drawn_length(dashed(path, [], 0.0, .None)) == 100.0
 }
 
+test "a dash that starts at the end of the path is not drawn" {
+    let curve: Vec<web.picture.Step> = [.Move { x: 100.0, y: 100.0 }, .Cubic { ax: 300.0, ay: 50.0, bx: 600.0, by: 150.0, x: 900.0, y: 100.0 }]
+    let real = path_length(curve)
+    for (dash, own) in [(1.0f64, 1.0f64), (100.0, 100.0), (7.0, 7.0), (real, real)] {
+        for shift in [0.0f64, 0.0000000001, -0.0000000001] {
+            assert dashed(curve, [dash], dash + shift, .Some(own)).is_empty()
+            assert dashed(curve, [dash, dash * 2.0], dash + shift, .Some(own)).is_empty()
+        }
+        assert drawn_length(dashed(curve, [dash], 0.0, .Some(own))) > real - 0.01
+        assert std.f64.abs(drawn_length(dashed(curve, [dash], dash * 0.99, .Some(own))) - real * 0.01) < 0.01
+    }
+}
+
 test "a background runs on across the lines of an inline element" {
     provide { text.Shaper } {
         let page = page_of("<b id=a style=\"background:linear-gradient(90deg,#000,#fff)\"></b>")

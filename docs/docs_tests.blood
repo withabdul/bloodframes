@@ -279,6 +279,7 @@ test "the table of findings has exactly the codes of the source" {
         let wrong: Vec<str> = []
         for each in found { if !listed.contains(each) { wrong.push("not in docs/findings.md: $each") } }
         for each in listed { if !found.contains(each) { wrong.push("not in the source: $each") } }
+        for each in listed { if web.advice.hint(each.split(" ")[0]).is_empty() { wrong.push("has no hint: $each") } }
         for name in words_in(std.sys.Fs.read_text("web/advice.blood")?) { if !web.advice.hint(name).is_empty() && !listed.contains("$name error") && !listed.contains("$name warning") { wrong.push("has a hint but no row: $name") } }
         for row in std.sys.Fs.read_text("$SKILL/references/fixes.md")?.lines() {
             let parts = cells(row)

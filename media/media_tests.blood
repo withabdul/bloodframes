@@ -283,3 +283,17 @@ test "very large pictures and videos are refused before they are read" {
     assert images.is_sane_size(8192, 8192) && !images.is_sane_size(65537, 1) && !images.is_sane_size(0, 5) && !images.is_sane_size(4294967296, 4294967296)
     assert video.read_ahead(640, 360, 12) == 12 && video.read_ahead(8192, 8192, 12) == 1
 }
+
+test "videos that are on the screen together have a memory limit" {
+    provide { std.sys.Host } {
+        let info = media.video.Info { width: 8000, height: 8000, duration: 9.0, has_picture: true, has_sound: false, alpha: false, untagged_hd: false }
+        let clips = [media.video.Clip { path: "none.mp4", info: info.clone(), start: 1.0, duration: 2.0, width: 8000, height: 8000 } for _ in 0..5u64]
+        let reel = media.video.Reel.new(clips, 10)?
+        defer reel.close()
+        assert reel.load(0, 1)?.image(0, 0).is_none()
+        assert match try reel.load(10, 1) {
+            .Err(failure) => failure.reason.contains("on the screen at one time need more than 1024 MB")
+            .Ok(_) => false
+        }
+    }
+}

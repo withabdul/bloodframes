@@ -225,18 +225,27 @@ fn bounded(text: str, units: Units) -> Option<web.style.Length> {
     if name != "min" && name != "max" && name != "clamp" { return .None }
     let low = -MOST_LENGTH
     let high = MOST_LENGTH
-    let moving: Option<Term> = .None
+    let moving: Vec<Term> = []
+    let least = name == "min"
     let place: u64 = 0
     for part in split_top(text[open + 1..text.len() - 1], COMMA) {
         let .Some(term) = expression(part, units) else { return .None }
-        if term.number || term.angle || (term.percent != 0.0 && moving.is_some()) { return .None }
-        if term.percent != 0.0 { moving = .Some(term) } else if name == "max" || (name == "clamp" && place == 0) { low = std.f64.max(low, term.px) } else { high = std.f64.min(high, term.px) }
+        if term.number || term.angle || (term.percent != 0.0 && moving.len() == 2) { return .None }
+        if term.percent != 0.0 {
+            if name == "clamp" && moving.is_empty() { least = place > 0 }
+            moving.push(term)
+        } else if name == "max" || (name == "clamp" && place == 0) { low = std.f64.max(low, term.px) } else { high = std.f64.min(high, term.px) }
         place += 1
     }
     if name == "clamp" && place != 3 { return .None }
-    let .Some(term) = moving else { return .None }
-    .Some(.Between { low, high, px: held(term.px, MOST_LENGTH), percent: held(term.percent, MOST_LENGTH) })
+    if moving.is_empty() { return .None }
+    let one = moving[0]
+    if moving.len() == 1 { return .Some(.Between { low, high, px: held(one.px, MOST_LENGTH), percent: held(one.percent, MOST_LENGTH) }) }
+    let other = moving[1]
+    .Some(.Either(web.style.Either { low: low.to_f32(), high: high.to_f32(), px: small(one.px), percent: small(one.percent), other_px: small(other.px), other_percent: small(other.percent), least }))
 }
+
+fn small(v: f64) -> f32 { held(v, MOST_LENGTH).to_f32() }
 
 fn length(text: str, units: Units) -> Option<web.style.Length> {
     if text == "auto" { return .Some(.Auto) }

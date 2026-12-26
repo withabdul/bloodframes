@@ -252,6 +252,7 @@ fn Nest.moved_value(n: Nest, base: str, attr: web.dom.Attr) -> str needs { std.s
     match attr.name {
         "src" | "href" | "xlink:href" | "poster" => n.moved(base, attr.value)
         "style" => n.moved_css(base, attr.value)
+        "srcset" => web.srcset.text([web.srcset.Candidate { url: n.moved(base, one.url), size: one.size.clone() } for one in web.srcset.candidates(attr.value)])
         _ => attr.value.clone()
     }
 }
@@ -381,6 +382,7 @@ fn Nest.fill(mut n: Nest, host: u64, wanted: str, root: u64, source: Source, key
     if n.declared(source.document, source.document.root, host) is .Some(more) { values.add(more) }
     if n.declared(source.document, root, host) is .Some(more) { values.add(more) }
     let given = n.given(host)
+    n.check_names(host, given, values, source)
     values.add(given)
     n.d.nodes[host].children = content.clone()
     let root_id = ""
@@ -452,6 +454,39 @@ fn Nest.given(mut n: Nest, host: u64) -> web.variables.Values {
         return web.variables.Values.new()
     }
     found
+}
+
+fn in_word(b: u8) -> bool { web.css.is_letter(b) || web.css.is_digit(b) || b == 45 || b == 95 || b >= 128 }
+
+fn holds_word(text: str, word: str) -> bool {
+    let from: u64 = 0
+    if word.is_empty() { return false }
+    while (try text[from..text.len()].find(word)) is .Ok(at) {
+        let start = from + at
+        let end = start + word.len()
+        if (start == 0 || text.byte(start - 1) == 45 || !in_word(text.byte(start - 1))) && (end == text.len() || !in_word(text.byte(end))) { return true }
+        from = end
+    }
+    false
+}
+
+fn mentions(d: web.dom.Document, name: str) -> bool {
+    for node in d.nodes {
+        match node.kind {
+            .Text { value } => if holds_word(value, name) { return true }
+            .Element { attrs, .. } => if attrs.any({ each => each.name != "class" && each.name != "id" && holds_word(each.value, name) }) { return true }
+        }
+    }
+    false
+}
+
+fn Nest.check_names(mut n: Nest, host: u64, given: web.variables.Values, declared: web.variables.Values, source: Source) {
+    let listed = std.text.join(["`$name`" for name in declared.names], ", ")
+    for name in given.names {
+        if declared.names.contains(name) || (listed.is_empty() && mentions(source.document, name)) { continue }
+        let rest = if listed.is_empty() { "It declares no variables" } else { "It declares $listed" }
+        n.note(.Warning, "unknown-variable", "The nested file does not declare the variable `$name`. $rest", host)
+    }
 }
 
 fn Nest.bind(mut n: Nest, top: u64, values: web.variables.Values) {

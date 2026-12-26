@@ -6,7 +6,7 @@ fn put_length(mut target: web.style.Length, value: str, units: Units, can_auto: 
     match v {
         .Auto => { if !can_auto { return false } }
         .Px(n) | .Percent(n) => { if n < 0.0 && !can_shrink { return false } }
-        .Calc { .. } | .Between { .. } | .Content(_) => {}
+        .Calc { .. } | .Between { .. } | .Either(_) | .Content(_) => {}
     }
     target = v
     true

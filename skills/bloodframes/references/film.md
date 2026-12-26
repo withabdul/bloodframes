@@ -52,7 +52,7 @@ In the film:
 
 - Times in the part count from the start of its host. Its styles and ids stay inside it.
 - Use one part many times. Give each host its own `id`, and the `data-composition-id` of the part.
-- A name in `data-variable-values` that the part does not declare gives **no finding**, and the default stays. Check the spelling.
+- A name in `data-variable-values` that the part does not declare gives the warning `unknown-variable`. Correct the spelling.
 - Without GSAP, write `data-no-timeline` as above. With GSAP, load the library one time in the film, and put this inside the root of the part:
 
   ```js

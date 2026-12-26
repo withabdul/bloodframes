@@ -1,0 +1,58 @@
+namespace web.spelling
+
+const TIMING: [str; 9] = ["data-start", "data-duration", "data-end", "data-media-start", "data-playback-start", "data-playback-rate", "data-fade-in", "data-fade-out", "data-volume"]
+const OTHER_WORDS: [str; 18] = ["and", "ends", "send", "bend", "lend", "tend", "nd", "enc", "env", "stat", "stats", "star", "stars", "stark", "smart", "tart", "column", "curation"]
+const PREFIX: u64 = 5
+const LONG_NAME: u64 = 13
+
+fn least(a: u64, b: u64, c: u64) -> u64 { std.num.min(a, std.num.min(b, c)) }
+
+pub fn distance(a: str, b: str) -> u64 {
+    let wide = b.len() + 1
+    let cost = Vec.filled<u64>((a.len() + 1) * wide, 0)
+    for i in 0..=a.len() {
+        for j in 0..=b.len() {
+            if i == 0 || j == 0 {
+                cost[i * wide + j] = i + j
+                continue
+            }
+            let same: u64 = if a.byte(i - 1) == b.byte(j - 1) { 0 } else { 1 }
+            let best = least(cost[(i - 1) * wide + j] + 1, cost[i * wide + j - 1] + 1, cost[(i - 1) * wide + j - 1] + same)
+            if i > 1 && j > 1 && a.byte(i - 1) == b.byte(j - 2) && a.byte(i - 2) == b.byte(j - 1) { best = std.num.min(best, cost[(i - 2) * wide + j - 2] + 1) }
+            cost[i * wide + j] = best
+        }
+    }
+    cost[a.len() * wide + b.len()]
+}
+
+fn holds(names: [str], name: str) -> bool {
+    for each in names { if each == name { return true } }
+    false
+}
+
+fn allowed(name: str) -> u64 { if name.len() >= LONG_NAME { 2 } else { 1 } }
+
+pub fn meant(name: str) -> Option<str> {
+    if !name.starts_with("data-") || holds(TIMING, name) || holds(OTHER_WORDS, name[PREFIX..name.len()]) { return .None }
+    let best: Option<str> = .None
+    let nearest = std.u64.MAX
+    for known in TIMING {
+        let away = distance(name, known)
+        if away > allowed(known) || away >= nearest { continue }
+        nearest = away
+        best = .Some(known.clone())
+    }
+    best
+}
+
+pub fn check(document: web.dom.Document, mut report: web.sources.Report) {
+    let file = report.file.clone()
+    for node in document.nodes {
+        let .Element { attrs, .. } = node.kind else { continue }
+        for attr in attrs {
+            let .Some(known) = meant(attr.name) else { continue }
+            if attrs.any({ each => each.name == known }) { continue }
+            report.add(.Warning, "unknown-timing", "`${attr.name}` does nothing. Its name is almost the same as `$known`", file, node.line)
+        }
+    }
+}
