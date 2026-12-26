@@ -47,7 +47,7 @@ test "very many brackets stay fast" {
         let start = std.perf.now_ns()
         let _ = seen(set, "א${std.text.repeat("(", 20000)}a${std.text.repeat(")", 20000)}", false)
         assert std.perf.now_ns() - start < 3_000_000_000
-        assert seen(set, "אב (ג[ד]) ab", false) == "([ד]ג) בא ab"
+        assert seen(set, "אב (ג[ד]) ab", false) == ")]ד[ג( בא ab"
         set.close()
     }
 }

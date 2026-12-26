@@ -2,7 +2,7 @@
   const bf = globalThis.__bf;
   const { Array, Error, Event, EventTarget, Map, Math, Number, Object, Proxy, Set, String, Symbol, TypeError, getComputedStyle } = globalThis;
   const dom = bf.dom;
-  const { all, nodeAt, dirty, safe, op, ask, asked, throwing, camel, dashed, valuesOf, CSSStyleDeclaration, DOMRect } = dom;
+  const { all, nodeAt, dirty, safe, op, keep, ask, asked, throwing, camel, dashed, valuesOf, CSSStyleDeclaration, DOMRect } = dom;
 
   class NodeList extends Array {
     static get [Symbol.species]() { return Array; }
@@ -53,10 +53,11 @@
       if (child.contains(this)) throw new TypeError("a node cannot be put inside itself");
       if (before && before._parent !== this) throw new TypeError("the reference node is not a child of this node");
       if (!fits(child, MOST_LEVELS - levelOf(this))) throw tooDeep();
-      const items = child instanceof DocumentFragment ? child._kids.slice() : [child];
+      const items = child instanceof DocumentFragment ? child._empty() : [child];
       for (const item of items) item._detach();
       const at = before ? this._kids.indexOf(before) : this._kids.length;
-      this._kids.splice(at, 0, ...items);
+      if (items.length === 1) this._kids.splice(at, 0, items[0]);
+      else this._kids = this._kids.slice(0, at).concat(items, this._kids.slice(at));
       for (const item of items) item._parent = this;
       this._keep();
       if (bf.ready && this.isConnected) {
@@ -82,7 +83,15 @@
       this._parent = null;
       from._keep();
     }
-    _keep() { if (this._id !== undefined) op("c", this._id, this._kids.map((k) => k._id).join(",")); }
+    _empty() {
+      const kids = this._kids;
+      if (kids.length === 0) return kids;
+      this._kids = [];
+      for (const kid of kids) kid._parent = null;
+      this._keep();
+      return kids;
+    }
+    _keep() { if (this._id !== undefined) keep(this); }
     normalize() {}
     compareDocumentPosition(other) {
       if (other === this) return 0;
@@ -140,7 +149,7 @@
     get lastElementChild() { const c = this.children; return c[c.length - 1] ?? null; }
     append(...items) { for (const n of nodesOf(items)) this.appendChild(n); }
     prepend(...items) { const first = this.firstChild; for (const n of nodesOf(items)) this.insertBefore(n, first); }
-    replaceChildren(...items) { for (const k of this._kids.slice()) k._detach(); this.append(...items); }
+    replaceChildren(...items) { this._empty(); this.append(...items); }
     querySelectorAll(selector) {
       const scope = this === document ? "" : this._id;
       if (scope !== "" && !this.isConnected) {
@@ -157,7 +166,7 @@
     set textContent(value) {
       value = value === null || value === undefined ? "" : String(value);
       if (this._kids.length === 1 && this._kids[0] instanceof Text && value !== "") return void (this._kids[0].data = value);
-      for (const k of this._kids.slice()) k._detach();
+      this._empty();
       if (value !== "") this.appendChild(new Text(value));
     }
   };
@@ -308,7 +317,7 @@
     get innerHTML() { return this._kids.map(htmlOf).join(""); }
     set innerHTML(html) {
       const made = fragmentOf(String(html), this._svg);
-      for (const k of this._kids.slice()) k._detach();
+      this._empty();
       this.appendChild(made);
     }
     get outerHTML() { return htmlOf(this); }

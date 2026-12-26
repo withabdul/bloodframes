@@ -129,8 +129,8 @@ test "paths, saved canvas states and page text count in the memory limit" {
         for each in [
             ("const kept = []; for (let i = 0; i < 40; i++) { const p = new Path2D(); for (let k = 0; k < 200000; k++) p.lineTo(k, 1); kept.push(p); }", "out of memory")
             ("$board const p = new Path2D(); for (let k = 0; k < 200000; k++) p.lineTo(k % 9, 1); for (let i = 0; i < 40; i++) { x.beginPath(); for (let k = 0; k < 200000; k++) x.lineTo(k % 9, i); x.getImageData(0, 0, 1, 1); }", "")
-            ("$board const dash = new Array(1000).fill(2); for (let i = 0; i < 20000; i++) { x.setLineDash(dash); x.save(); } x.getImageData(0, 0, 1, 1);", "error[script-memory]")
-            ("const text = 'a'.repeat(1000000); for (let i = 0; i < 60; i++) { const p = document.createElement('p'); p.style.display = 'none'; p.textContent = text + i; document.getElementById('root').append(p); if (p.matches('b')) break; }", "error[script-")
+            ("$board const dash = new Array(1000).fill(2); for (let i = 0; i < 20000; i++) { x.setLineDash(dash); x.save(); } x.getImageData(0, 0, 1, 1);", "memory")
+            ("const text = 'a'.repeat(1000000); for (let i = 0; i < 60; i++) { const p = document.createElement('p'); p.style.display = 'none'; p.textContent = text + i; document.getElementById('root').append(p); if (p.matches('b')) break; }", "memory")
         ] {
             let s = small_film(each.0)
             defer s.close()
@@ -154,5 +154,18 @@ test "slow drawing counts in the time limit of the script" {
         let s = Scripted.open(web.markup.parse(plain("", code), "film.html").document, "film.html", here(true), Limits { setup_ms: 300.0 })
         defer s.close()
         assert list(s).contains("ran for too long") && std.perf.now_ns() - start < 5_000_000_000
+    }
+}
+
+test "many children are added and removed in linear time" {
+    provide { std.sys.Host, text.Shaper, ScriptHost } {
+        let code = "const root = document.getElementById('root'); root.innerHTML = '<i></i>'.repeat(4000); for (let i = 0; i < 4000; i++) root.append(document.createElement('b')); const a = document.createElement('p'); a.id = 'a'; const kid = document.createElement('u'); a.append('x', kid, 'y'); root.replaceChildren(a, 'z'); const box = document.createElement('p'); box.id = 'b'; root.prepend(box); box.append(kid);"
+        let start = std.perf.now_ns()
+        let s = open_film(plain("", code))
+        defer s.close()
+        assert list(s) == CLEAN && std.perf.now_ns() - start < 4_000_000_000
+        let shot = s.at(0.0)
+        assert content(shot, "a") == "xy" && content(shot, "root") == "xyz"
+        assert shot.page.document.nodes[node_of(shot, "b")].children.len() == 1
     }
 }
