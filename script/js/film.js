@@ -8,7 +8,6 @@
   let filmEnd = 0;
   let rootNode = null;
   let erases = false;
-  let openings = [];
   let visits = 0;
 
   bf.begin = (text) => {
@@ -122,7 +121,20 @@
     return [...uses.values()].flatMap((own) => [...own.values()].flatMap(insiders));
   };
 
-  bf.prime = () => {
+  const start = (timeline, span, fps) => {
+    if (typeof timeline.progress !== "function") return;
+    const late = lateStarts(timeline);
+    if (late.some((each) => each.erases)) {
+      erases = true;
+      timeline.progress(FIRST_STEP, true).progress(0, true);
+      return;
+    }
+    const frameAfter = (time) => span.lead + (Math.ceil((span.start + (time - span.lead) / span.rate) * fps - TOUCH) / fps - span.start) * span.rate;
+    for (const time of [...new Set(late.map((each) => frameAfter(each.start)))].sort((a, b) => a - b)) moveTo(timeline, time, true);
+    timeline.progress(1, true).progress(0, true);
+  };
+
+  bf.prime = (fps) => {
     bf.keepTexturePixels();
     const known = registry();
     for (const node of missing()) {
@@ -150,12 +162,8 @@
     for (const c of compositions) {
       try {
         c.timeline.pause();
-        if (typeof c.timeline.progress === "function") c.timeline.progress(lengthOf(c.timeline) > 0 ? FIRST_STEP : 1, true).progress(0, true);
+        start(c.timeline, c.span, Number(fps));
         for (const child of childrenOf(c.timeline)) owned.add(child);
-        for (const late of lateStarts(c.timeline)) {
-          erases ||= late.erases;
-          openings.push(c.span.start + (late.start - c.span.lead) / c.span.rate);
-        }
       } catch (e) { bf.fault(e); }
     }
     const loose = globalThis.gsap?.globalTimeline?.getChildren?.(true, true, true) ?? [];
@@ -165,7 +173,6 @@
       bf.scriptLine = first._line || 1;
       bf.report("warning", "unregistered-animation", `${lost.length} GSAP animation(s) are not in a timeline on \`window.__timelines\`, so seeking does not control them`, "");
     }
-    openings = [...new Set(openings)].sort((a, b) => a - b);
     bf.setNow(0);
     bf.startTimers();
     bf.rewindPlayers();
@@ -198,7 +205,7 @@
     filmTime = t;
   };
   bf.seek = (text) => {
-    const [t, fps] = text.split(" ").map(Number);
+    const t = Number(text);
     if (t < filmTime || filmTime < 0) {
       if (filmTime >= 0) {
         for (const c of compositions) { try { moveTo(c.timeline, 0, true); } catch (e) { bf.fault(e); } }
@@ -208,10 +215,6 @@
         bf.loadExtras(baseline.extras);
       }
       show(0);
-    }
-    for (const opening of openings) {
-      const first = Math.ceil(opening * fps - TOUCH) / fps;
-      if (first > filmTime && first < t) show(first);
     }
     if (t > filmTime) show(t);
     bf.flushPens();

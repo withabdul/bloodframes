@@ -37,7 +37,7 @@ fn Kind.code(kind: Kind) -> u32 {
     }
 }
 
-pub struct Limits { memory: u64 = 536870912, setup_ms: f64 = 20000.0, frame_ms: f64 = 10000.0 }
+pub struct Limits { memory: u64 = 536870912, setup_ms: f64 = 20000.0, frame_ms: f64 = 10000.0, fps: u64 = 30 }
 
 fn Scripted.host_text(mut s: Scripted) -> str needs { ScriptHost } {
     let bytes = Vec.filled<u8>(ScriptHost.text_len(s.engine.handle), 0)
