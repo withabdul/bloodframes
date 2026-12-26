@@ -4,7 +4,7 @@ Terakhir diperbarui: 27 Desember 2026. Status umum ada di [PROGRESS.md](PROGRESS
 
 ## Keadaan repo
 
-- Branch kerja `stage-2`, 396 tes lulus. Tidak ada pekerjaan yang setengah jalan, dan semua branch agent sudah di-merge.
+- Branch kerja `stage-2`, 396 tes lulus. Tidak ada pekerjaan yang setengah jalan, dan semua branch fitur sudah di-merge. Tiga branch `worktree-agent-a2396…`, `a4e58…` dan `ae437…` hanya eksperimen awal dan sengaja tidak di-merge.
 - Tidak ada remote. Tidak ada yang di-push.
 - Paket rilis: `out/release/bloodframes-0.1.0-windows-x64.zip`. Program siap pakai: `out/bin`.
 
