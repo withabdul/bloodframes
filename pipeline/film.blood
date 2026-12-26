@@ -2,6 +2,7 @@ namespace bloodframes
 
 const FRAMES_PER_BATCH: u64 = 24
 const STAGE_BATCH: u64 = 12
+const CANVAS_MEMORY: u64 = 402653184
 
 pub trait Drawing {
     fn frame(drawing: Self, t: f64) -> canvas.Image;
@@ -55,38 +56,49 @@ fn paint_stage(batch: media.video.Batch, shots: [script.Shot], first: u64, count
     })
 }
 
-fn load_shots(mut scripted: Vec<script.Scripted>, film: Encode, first: u64) -> Vec<script.Shot> needs { text.Shaper, script.ScriptHost } {
+fn load_shots(mut scripted: Vec<script.Scripted>, film: Encode, first: u64, size: u64) -> Vec<script.Shot> needs { text.Shaper, script.ScriptHost } {
     let out: Vec<script.Shot> = []
-    for s in mut scripted { for i in 0..stage_count(film, first) { out.push(s.at((first + i).to_f64() / film.fps.to_f64())) } }
+    for s in mut scripted {
+        for i in 0..stage_count(film, first, size) { out.push(s.shoot((first + i).to_f64() / film.fps.to_f64())) }
+        s.settle()
+    }
     out
 }
 
-fn load_batch(mut reel: media.video.Reel, film: Encode, first: u64) -> media.video.Batch needs { std.sys.Process } fails { media.Failure } {
+fn load_batch(mut reel: media.video.Reel, film: Encode, first: u64, size: u64) -> media.video.Batch needs { std.sys.Process } fails { media.Failure } {
     if first >= film.frames { return media.video.Batch.empty() }
-    reel.load(first, stage_count(film, first))?
+    reel.load(first, stage_count(film, first, size))?
 }
 
-fn stage_count(film: Encode, first: u64) -> u64 {
-    if first >= film.frames { 0 } else { std.num.min(STAGE_BATCH, film.frames - first) }
+fn stage_count(film: Encode, first: u64, size: u64) -> u64 {
+    if first >= film.frames { 0 } else { std.num.min(size, film.frames - first) }
+}
+
+fn stage_size(scripted: Vec<script.Scripted>) -> u64 needs { script.ScriptHost } {
+    let bytes: u64 = 0
+    for s in scripted { bytes += script.ScriptHost.canvas_bytes(s.handle) }
+    if bytes == 0 { STAGE_BATCH } else { std.num.clamp(CANVAS_MEMORY / (bytes * 2), 1, STAGE_BATCH) }
 }
 
 fn send_stage(mut encoder: std.sys.PipeChild, film: Encode, mut reel: media.video.Reel, mut scripted: Vec<script.Scripted>) needs { std.sys.Process, std.tasks.Tasks, Painter, text.Shaper, script.ScriptHost } fails { std.sys.IoError, media.Failure } {
     let ready: Vec<Vec<u8>> = []
     let first: u64 = 0
-    let batch = load_batch(mut reel, film, first)?
-    let shots = load_shots(mut scripted, film, first)
+    let size = stage_size(scripted)
+    let batch = load_batch(mut reel, film, first, size)?
+    let shots = load_shots(mut scripted, film, first, size)
     while first < film.frames || !ready.is_empty() {
-        let next = first + STAGE_BATCH
+        let next = first + size
         let (painted, sent, loaded, following) = scope {
-            let task = fork { paint_stage(batch, shots, first, stage_count(film, first)) }
+            let task = fork { paint_stage(batch, shots, first, stage_count(film, first, size)) }
             let sent = try write_batch(mut encoder, ready)
-            let loaded = try load_batch(mut reel, film, next)
-            let following = load_shots(mut scripted, film, next)
+            let loaded = try load_batch(mut reel, film, next, size)
+            let following = load_shots(mut scripted, film, next, size)
             (task.join_ok(), sent, loaded, following)
         }
         sent?
         ready = move painted
         batch = loaded?
+        for s in scripted { s.release(shots) }
         shots = move following
         first = next
     }

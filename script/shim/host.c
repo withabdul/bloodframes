@@ -15,6 +15,7 @@ static DWORD bf_utc_zone(TIME_ZONE_INFORMATION *zone) {
 #define localtime_r gmtime_r
 #endif
 #include "../vendor/quickjs/quickjs-amalgam.c"
+#include "../../gl/shim/webgl.h"
 
 enum { FIBER_STACK = 4 * 1024 * 1024, SCRIPT_STACK = 1024 * 1024 };
 enum { DONE = 0, FAILED = 1, ASKING = 2 };
@@ -39,6 +40,7 @@ typedef struct {
     JSValue *rejected;
     JSValue *rejected_promises;
     int rejected_count;
+    BfGlHost *gl;
 #if defined(_WIN32)
     void *fiber;
     void *caller;
@@ -73,6 +75,9 @@ static const char elements_js[] = {
 static const char svg_js[] = {
 #embed "../js/svg.js"
     , 0};
+static const char gl_js[] = {
+#embed "../../gl/js/gl.js"
+    , 0};
 static const char page_js[] = {
 #embed "../js/page.js"
     , 0};
@@ -93,6 +98,7 @@ static const struct {
     {"bf:dom.js", dom_js, sizeof dom_js - 1},
     {"bf:elements.js", elements_js, sizeof elements_js - 1},
     {"bf:svg.js", svg_js, sizeof svg_js - 1},
+    {"bf:gl.js", gl_js, sizeof gl_js - 1},
     {"bf:page.js", page_js, sizeof page_js - 1},
     {"bf:film.js", film_js, sizeof film_js - 1},
 };
@@ -114,6 +120,7 @@ static void to_script(BfScript *s) {
 #else
     swapcontext(&s->caller, &s->fiber);
 #endif
+    bfgl_rest(s->gl);
 }
 
 static void set_text(BfScript *s, const char *text, size_t len) {
@@ -152,6 +159,8 @@ static JSValue host_set_now(JSContext *ctx, JSValueConst self, int argc, JSValue
     return JS_UNDEFINED;
 }
 
+BfGlHost *bfgl_host_of(JSContext *ctx) { return ((BfScript *)JS_GetContextOpaque(ctx))->gl; }
+
 static uint32_t ask(BfScript *s, const char *payload, size_t len) {
     set_text(s, payload, len);
     s->state = ASKING;
@@ -180,6 +189,34 @@ static JSValue host_utf8(JSContext *ctx, JSValueConst self, int argc, JSValueCon
     if (!bytes || JS_ToUint32(ctx, &from, argv[1]) || JS_ToUint32(ctx, &count, argv[2])) return JS_ThrowTypeError(ctx, "text needs bytes");
     if ((uint64_t)from + count > len) return JS_ThrowRangeError(ctx, "the range is outside the buffer");
     return JS_NewStringLen(ctx, (char *)bytes + from, count);
+}
+
+static JSValue host_base64(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+    static const char SIGNS[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    size_t len, at = 0;
+    uint8_t *bytes = JS_GetArrayBuffer(ctx, &len, argv[0]);
+    if (!bytes && len) return JS_EXCEPTION;
+    char *out = malloc(len / 3 * 4 + 5);
+    if (!out) return JS_ThrowOutOfMemory(ctx);
+    for (size_t i = 0; i < len; i += 3) {
+        uint32_t v = (uint32_t)bytes[i] << 16 | (i + 1 < len ? bytes[i + 1] << 8 : 0) | (i + 2 < len ? bytes[i + 2] : 0);
+        out[at++] = SIGNS[v >> 18];
+        out[at++] = SIGNS[v >> 12 & 63];
+        out[at++] = i + 1 < len ? SIGNS[v >> 6 & 63] : '=';
+        out[at++] = i + 2 < len ? SIGNS[v & 63] : '=';
+    }
+    JSValue text = JS_NewStringLen(ctx, out, at);
+    free(out);
+    return text;
+}
+
+static JSValue host_premultiply(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+    size_t len;
+    uint8_t *px = JS_GetArrayBuffer(ctx, &len, argv[0]);
+    if (!px && len) return JS_EXCEPTION;
+    for (size_t i = 0; i + 3 < len; i += 4)
+        for (int k = 0; k < 3; k++) px[i + k] = (uint8_t)((px[i + k] * px[i + 3] + 127) / 255);
+    return JS_UNDEFINED;
 }
 
 static char *copy_js_string(JSContext *ctx, JSValue v) {
@@ -346,6 +383,7 @@ static int boot(BfScript *s, const char *source, size_t len, const char *name) {
 
 void bfscript_close(uint64_t handle) {
     BfScript *s = (BfScript *)(uintptr_t)handle;
+    bfgl_close(s->gl);
     if (s->ctx) {
         JS_UpdateStackTop(s->rt);
         for (int i = 0; i < s->rejected_count; i++) {
@@ -392,6 +430,9 @@ uint64_t bfscript_open(uint64_t memory) {
     JS_SetPropertyStr(s->ctx, host, "setNow", JS_NewCFunction(s->ctx, host_set_now, "setNow", 1));
     JS_SetPropertyStr(s->ctx, host, "ask", JS_NewCFunction(s->ctx, host_ask, "ask", 1));
     JS_SetPropertyStr(s->ctx, host, "utf8", JS_NewCFunction(s->ctx, host_utf8, "utf8", 3));
+    JS_SetPropertyStr(s->ctx, host, "base64", JS_NewCFunction(s->ctx, host_base64, "base64", 1));
+    JS_SetPropertyStr(s->ctx, host, "premultiply", JS_NewCFunction(s->ctx, host_premultiply, "premultiply", 1));
+    s->gl = bfgl_open(s->ctx, host);
     JS_SetPropertyStr(s->ctx, global, "__bf", JS_DupValue(s->ctx, host));
     s->bf = host;
     int ok = 1;
@@ -456,3 +497,21 @@ void bfscript_copy_text(uint64_t handle, uint8_t *out, size_t len) {
     BfScript *s = (BfScript *)(uintptr_t)handle;
     memcpy(out, s->text, len < s->text_len ? len : s->text_len);
 }
+
+uint64_t bfscript_shoot(uint64_t handle, uint64_t node) {
+    BfScript *s = (BfScript *)(uintptr_t)handle;
+    uint64_t frame = bfgl_shoot(s->gl, node);
+    bfgl_rest(s->gl);
+    return frame;
+}
+
+uint32_t bfscript_settle(uint64_t handle) {
+    BfScript *s = (BfScript *)(uintptr_t)handle;
+    uint32_t ok = bfgl_settle(s->gl);
+    bfgl_rest(s->gl);
+    return ok;
+}
+
+uint64_t bfscript_canvas_bytes(uint64_t handle) { return bfgl_frame_bytes(((BfScript *)(uintptr_t)handle)->gl); }
+
+void bfscript_release(uint64_t handle, uint64_t frame) { bfgl_release(((BfScript *)(uintptr_t)handle)->gl, frame); }

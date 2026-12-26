@@ -1,6 +1,7 @@
 (() => {
   const bf = globalThis.__bf;
   const dom = bf.dom;
+  bf.loadedImages = new Set();
   const { safe, ask, throwing, HTMLElement, DocumentFragment, CLASSES } = dom;
 
   class HTMLImageElement extends HTMLElement {
@@ -8,6 +9,7 @@
     set src(url) {
       this.setAttribute("src", url);
       this._asked = new Error().stack;
+      bf.loadedImages.add(this);
       this._loading = Promise.resolve().then(() => {
         const failed = this._size() === null;
         this.dispatchEvent(new Event(failed ? "error" : "load"));
@@ -19,7 +21,7 @@
       const url = this.src;
       if (this._known?.url === url) return this._known.size;
       let size = null;
-      try { size = url ? ask("image", safe(url)).split(" ").map(Number) : null; } catch (e) { bf.report("error", "asset", e.message, this._asked); }
+      try { size = url ? ask("image", safe(bf.assetUrl(url))).split(" ").map(Number) : null; } catch (e) { bf.report("error", "asset", e.message, this._asked); }
       this._known = { url, size };
       return size;
     }
@@ -30,19 +32,33 @@
     get height() { return Number(this.getAttribute("height")) || (this.isConnected ? this.offsetHeight : this.naturalHeight); }
     set height(v) { this.setAttribute("height", v); }
     get complete() { return true; }
+    _pixels() {
+      const url = this.src;
+      if (this._drawn?.url !== url) this._drawn = { url, picture: bf.decodePixels(bf.assetUrl(url)) };
+      return this._drawn.picture;
+    }
     decode() { return this._loading ?? Promise.resolve(); }
   }
+  const sizeOf = (text, normal) => { const n = parseInt(text, 10); return Number.isFinite(n) && n >= 0 ? n : normal; };
   class HTMLCanvasElement extends HTMLElement {
-    get width() { return Number(this.getAttribute("width") ?? 300); }
-    set width(v) { this.setAttribute("width", v | 0); this._context?.bfResize?.(this.width, this.height); }
-    get height() { return Number(this.getAttribute("height") ?? 150); }
-    set height(v) { this.setAttribute("height", v | 0); this._context?.bfResize?.(this.width, this.height); }
+    get width() { return sizeOf(this.getAttribute("width"), 300); }
+    set width(v) { this.setAttribute("width", v >>> 0); this._resize(); }
+    get height() { return sizeOf(this.getAttribute("height"), 150); }
+    set height(v) { this.setAttribute("height", v >>> 0); this._resize(); }
+    _resize() { this._context?.bfResize?.(this.width, this.height); }
+    _changed(name, change) {
+      const before = this.getAttribute(name);
+      change();
+      if (/^(width|height)$/i.test(name) && this.getAttribute(name) !== before) this._resize();
+    }
+    setAttribute(name, value) { this._changed(name, () => super.setAttribute(name, value)); }
+    removeAttribute(name) { this._changed(name, () => super.removeAttribute(name)); }
     getContext(kind, options) {
+      kind = String(kind);
       if (this._context) return this._contextKind === kind ? this._context : null;
-      const made = bf.context?.(this, kind, options);
-      if (!made) throw bf.unsupported(`canvas.getContext("${kind}")`);
+      this._context = bf.context(this, kind, options);
       this._contextKind = kind;
-      return (this._context = made);
+      return this._context;
     }
   }
   for (const name of ["toDataURL", "toBlob", "captureStream", "transferControlToOffscreen"]) HTMLCanvasElement.prototype[name] = throwing(`HTMLCanvasElement.${name}`);

@@ -3,9 +3,10 @@ Package {
     version: "0.1.0"
     entry: "bloodframes.main"
     ffi: .Some { value: Ffi {
-        symbols: ["bftext_*", "bfscript_*"]
+        symbols: ["bftext_*", "bfscript_*", "bfgl_*"]
         common: Link {
-            c_sources: ["text/shim/shaper.cc", "text/shim/fonts.c", "script/shim/host.c"]
+            c_sources: ["text/shim/shaper.cc", "text/shim/fonts.c", "script/shim/host.c", "gl/shim/webgl.c"]
+            include_dirs: ["gl/vendor/include"]
             c_flags: ["-w", "-O2"]
         }
     } }

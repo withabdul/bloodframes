@@ -75,6 +75,7 @@
   };
 
   bf.prime = () => {
+    bf.keepTexturePixels();
     const known = registry();
     for (const node of missing()) {
       const id = node.getAttribute("data-composition-id");
@@ -125,6 +126,7 @@
     return Math.max(0, Math.min(local, total));
   };
   const show = (t) => {
+    bf.presentCanvases();
     bf.mark(t);
     bf.moveClock(t * 1000);
     for (const c of compositions) {

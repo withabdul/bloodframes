@@ -7,6 +7,13 @@ pub shareable extern service ScriptHost {
     fn answer(handle: u64, ok: u32, is_buffer: u32, bytes: [u8]) -> u32 = "bfscript_answer"
     fn text_len(handle: u64) -> u64 = "bfscript_text_len"
     fn copy_text(handle: u64, mut out: [u8]) = "bfscript_copy_text"
+    fn shoot(handle: u64, node: u64) -> u64 = "bfscript_shoot"
+    fn settle(handle: u64) -> u32 = "bfscript_settle"
+    fn canvas_bytes(handle: u64) -> u64 = "bfscript_canvas_bytes"
+    fn release(handle: u64, frame: u64) = "bfscript_release"
+    fn frame_size(frame: u64) -> u64 = "bfgl_frame_size"
+    fn copy_frame(frame: u64, mut out: [u8]) = "bfgl_copy_frame"
+    fn prefer_gl(folder: [u8], warp: u32) = "bfgl_prefer"
 }
 
 const FAILED: u32 = 1

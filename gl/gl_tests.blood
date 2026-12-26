@@ -1,0 +1,266 @@
+namespace gl
+
+const THREE_170: str = "vendor/three/0.170.0/three.module.js"
+const THREE_188: str = "vendor/three/0.188.0/three.module.js"
+
+fn open(body: str, scripts: str) -> web.film.Film needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } {
+    script.ScriptHost.prefer_gl(std.bytes.of_str(std.path.resolve("gl/vendor/win-x64") ?? "").view_of(), 0)
+    let store = media.assets.Store { folder: std.path.resolve("gl") ?? "gl", cache: "out/gl-cache", rules: media.assets.Rules { offline: true } }
+    let html = "<html><body style=\"margin:0;background:#0000ff\">\n<div id=\"r\" data-composition-id=\"r\" data-no-timeline data-start=\"0\" data-width=\"160\" data-height=\"80\" data-duration=\"2\" style=\"position:relative;width:160px;height:80px\">$body</div>\n$scripts</body></html>"
+    web.film.Film.from_text(html, "film.html", store, 30)
+}
+
+fn drawn(body: str, code: str) -> web.film.Film needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } { open(body, "<script>$code</script>") }
+
+fn listing(film: web.film.Film) -> str { web.advice.as_text(film.findings) }
+
+fn is_near(img: canvas.Image, x: u64, y: u64, r: u8, g: u8, b: u8) -> bool {
+    let at = (y * img.w + x) * 4
+    distance(img.px[at + 2], r) < 4 && distance(img.px[at + 1], g) < 4 && distance(img.px[at], b) < 4
+}
+
+fn distance(a: u8, b: u8) -> u8 { if a > b { a - b } else { b - a } }
+
+const GL: str = "const make = (id, options) => document.getElementById(id).getContext('webgl2', options);\nconst fill = (gl, r, g, b, a) => { gl.clearColor(r, g, b, a); gl.clear(gl.COLOR_BUFFER_BIT); };\n"
+
+test "canvases mix with HTML by alpha, order, opacity, radius, fit and transform" {
+    provide { std.sys.Host, text.Shaper, script.ScriptHost } {
+        let body = "<canvas id=\"a\" width=\"40\" height=\"40\" style=\"position:absolute;left:0;top:0\"></canvas><div style=\"position:absolute;left:0;top:0;width:10px;height:10px;background:#00ff00\"></div><canvas id=\"b\" width=\"20\" height=\"20\" style=\"position:absolute;left:40px;top:0;width:40px;opacity:0.5\"></canvas><canvas id=\"c\" width=\"40\" height=\"20\" style=\"position:absolute;left:80px;top:0;width:40px;height:40px;object-fit:contain\"></canvas><canvas id=\"d\" width=\"40\" height=\"40\" style=\"position:absolute;left:120px;top:0;border-radius:20px\"></canvas><canvas id=\"e\" width=\"20\" height=\"20\" style=\"position:absolute;left:0;top:50px;transform:translate(100px,0)\"></canvas>"
+        let film = drawn(body, "$GL
+fill(make('a'), 0.5, 0, 0, 0.5); fill(make('b', { alpha: false }), 1, 0, 0, 0); fill(make('c'), 1, 1, 1, 1); fill(make('d'), 1, 0, 0, 1);
+const e = make('e', { premultipliedAlpha: false }); fill(e, 1, 0, 0, 0.5); e.enable(e.SCISSOR_TEST); e.scissor(0, 0, 20, 10); fill(e, 0, 1, 0, 1);")
+        defer film.close()
+        assert listing(film) == "0 errors, 0 warnings"
+        let img = film.draw_at(0.5)?
+        assert is_near(img, 5, 5, 0, 255, 0) && is_near(img, 30, 30, 128, 0, 127)
+        assert is_near(img, 60, 30, 128, 0, 127)
+        assert is_near(img, 100, 5, 0, 0, 255) && is_near(img, 100, 20, 255, 255, 255) && is_near(img, 100, 35, 0, 0, 255)
+        assert is_near(img, 121, 1, 0, 0, 255) && is_near(img, 140, 20, 255, 0, 0)
+        assert is_near(img, 110, 54, 128, 0, 127) && is_near(img, 110, 66, 0, 255, 0) && is_near(img, 10, 60, 0, 0, 255)
+    }
+}
+
+test "a canvas takes its size from its attributes and setting them clears it" {
+    provide { std.sys.Host, text.Shaper, script.ScriptHost } {
+        let film = drawn("<canvas id=\"a\" style=\"display:block\"></canvas>", "$GL
+const c = document.getElementById('a'); const gl = make('a'); fill(gl, 1, 0, 0, 1);
+addEventListener('hf-seek', (e) => { const t = e.detail.time; if (t < 0.5) { c.width = 20; c.height = 20; fill(gl, 0, 1, 0, 1); } else if (t < 1) c.setAttribute('width', 60); });
+console.warn(c.clientWidth, c.clientHeight, gl.drawingBufferWidth);")
+        defer film.close()
+        assert film.findings.len() == 1 && film.findings[0].message == "300 150 300"
+        let small = film.draw_at(0.2)?
+        assert is_near(small, 10, 10, 0, 255, 0) && is_near(small, 30, 10, 0, 0, 255)
+        let wide = film.draw_at(0.8)?
+        assert is_near(wide, 10, 10, 0, 0, 255)
+        assert film.draw_at(0.2)?.px == small.px
+    }
+}
+
+test "a canvas that is not drawn again keeps its picture, and drawing starts from an empty buffer" {
+    provide { std.sys.Host, text.Shaper, script.ScriptHost } {
+        let film = drawn("<canvas id=\"a\" width=\"80\" height=\"40\"></canvas><canvas id=\"b\" width=\"8\" height=\"8\" style=\"display:none\"></canvas>", "$GL
+const gl = make('a'); fill(make('b'), 1, 1, 1, 1); gl.enable(gl.SCISSOR_TEST);
+addEventListener('hf-seek', (e) => { const t = e.detail.time; if (t > 1) return; gl.scissor(Math.round(t * 60), 0, 10, 40); fill(gl, 1, 0, 0, 1); });")
+        defer film.close()
+        assert listing(film) == "0 errors, 0 warnings"
+        for t in [0.5f64, 0.1, 1.0, 0.5] {
+            let img = film.draw_at(t)?
+            let red: u64 = 0
+            for x in 0..80u64 { if is_near(img, x, 20, 255, 0, 0) { red += 1 } }
+            assert red == 10 && is_near(img, (t * 60.0).to_u64() + 5, 20, 255, 0, 0)
+        }
+        for s in mut film.scripted {
+            let first = s.shoot(1.0)
+            let second = s.shoot(1.5)
+            let third = s.shoot(1.6)
+            assert first.frames.len() == 1 && second.frames == third.frames && first.frames == second.frames
+            s.settle()
+            s.release([move first, move second, move third])
+        }
+    }
+}
+
+test "textures honour flipY, alpha options, images, bitmaps and other canvases" {
+    provide { std.sys.Host, text.Shaper, script.ScriptHost } {
+        let picture = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAACCAYAAACZgbYnAAAAEklEQVR4nGM4kcLwn+FEipExABUPA73evyyjAAAAAElFTkSuQmCC"
+        let film = drawn("<canvas id=\"a\"></canvas><canvas id=\"b\" width=\"1\" height=\"2\"></canvas>", "$GL
+const gl = make('a'); const two = new Uint8Array([200, 100, 0, 255, 200, 100, 50, 51]);
+const back = (width = 1) => { const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0); const out = new Uint8Array(8 * width); gl.readPixels(0, 0, width, 2, gl.RGBA, gl.UNSIGNED_BYTE, out); return out.join(); };
+let texture; const fresh = (flip, premultiply) => { texture = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, texture); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, flip); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, premultiply); };
+const raw = (flip, premultiply, data) => { fresh(flip, premultiply); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 2, 0, gl.RGBA, gl.UNSIGNED_BYTE, data); return back(); };
+const image = (flip, source) => { fresh(flip, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source); return back(); };
+const b = make('b'); b.enable(b.SCISSOR_TEST); b.scissor(0, 0, 1, 1); fill(b, 0, 1, 0, 1);
+const results = [raw(false, false, two), raw(true, false, two), raw(false, true, two), raw(false, false, null), image(false, new ImageData(new Uint8ClampedArray(two), 1, 2)), image(true, new ImageData(new Uint8ClampedArray(two), 1, 2)), image(false, document.getElementById('b'))];
+(async () => {
+  results.push(image(true, await createImageBitmap(new ImageData(new Uint8ClampedArray(two), 1, 2), { premultiplyAlpha: 'none' })));
+  results.push(image(false, await createImageBitmap(new ImageData(new Uint8ClampedArray(two), 1, 2), 0, 1, 1, 2, { premultiplyAlpha: 'none' })));
+  const img = new Image(); img.src = '$picture'; await img.decode(); const plain = image(false, img), turned = image(true, img);
+  const blob = await (await fetch(img.src)).blob(); const bitmap = image(false, await createImageBitmap(blob));
+  results.push(img.naturalHeight, plain === bitmap, plain, turned);
+  console.warn(results.join('|'));
+})();")
+        defer film.close()
+        assert film.findings[0].message == "200,100,0,255,200,100,50,51|200,100,50,51,200,100,0,255|200,100,0,255,40,20,10,51|0,0,0,0,0,0,0,0|200,100,0,255,200,100,50,51|200,100,50,51,200,100,0,255|0,0,0,0,0,255,0,255|200,100,0,255,200,100,50,51|200,100,50,51,0,0,0,0|2|false|200,100,0,255,200,100,50,51|200,100,50,51,200,100,0,255"
+    }
+}
+
+test "WebGL problems become findings with their line" {
+    provide { std.sys.Host, text.Shaper, script.ScriptHost } {
+        let shader = "const gl = document.getElementById('a').getContext('webgl2');\nconst s = gl.createShader(gl.VERTEX_SHADER); gl.shaderSource(s, `#version 300 es\nvoid main() {\n  gl_Position = vec4(nothing, 1.0);\n}`);\ngl.compileShader(s);"
+        let cases: Vec<(str, str, u64)> = [
+            ("document.getElementById('a').getContext('2d');", "unsupported-canvas", 3)
+            ("document.getElementById('a').getContext('webgl');", "unsupported-canvas", 3)
+            (shader, "webgl-shader", 6)
+            ("const gl = document.getElementById('a').getContext('webgl2');\ngl.beginQuery(1, 2);", "script-error", 4)
+            ("const gl = document.getElementById('a').getContext('webgl2');\n\ngl.enable(1);", "webgl-error", 5)
+            ("const c = document.getElementById('a'); c.width = 20000;\ntry { c.getContext('webgl2'); } catch {}", "webgl-error", 4)
+            ("const gl = document.getElementById('a').getContext('webgl2');\nfor (;;) { gl.bindTexture(gl.TEXTURE_2D, gl.createTexture()); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, 4096, 4096); }", "script-error", 4)
+        ]
+        for each in cases {
+            let film = drawn("<canvas id=\"a\"></canvas>", each.0)
+            let found = false
+            for f in film.findings { if f.code == each.1 && f.line == each.2 { found = true } }
+            assert found
+            assert !web.advice.hint(each.1).is_empty()
+            film.close()
+        }
+    }
+}
+
+test "wrong sizes, offsets and lists cannot leave their buffers" {
+    provide { std.sys.Host, text.Shaper, script.ScriptHost } {
+        let film = drawn("<canvas id=\"a\"></canvas>", "$GL
+const gl = make('a'); const a = new Uint8Array(64); const read = (into) => gl.readPixels(0, 0, 4, 4, gl.RGBA, gl.UNSIGNED_BYTE, into);
+const upload = (w, h, data) => gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+gl.bindTexture(gl.TEXTURE_2D, gl.createTexture()); gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+const wrong = [() => upload(4, 4, 4096), () => upload(5, 4, a), () => upload(2147483647, 2147483647, a), () => gl.pixelStorei(gl.UNPACK_ALIGNMENT, 0), () => gl.pixelStorei(gl.UNPACK_SKIP_ROWS, -1), () => read(64), () => read(new Uint8Array(63)), () => { gl.pixelStorei(gl.PACK_SKIP_ROWS, 1); try { read(a); } finally { gl.pixelStorei(gl.PACK_SKIP_ROWS, 0); } }, () => gl.bufferData(gl.ARRAY_BUFFER, a, gl.STATIC_DRAW, 65), () => gl.bufferSubData(gl.ARRAY_BUFFER, -4, a), () => gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, -16), () => gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, { width: 9, height: 9, get data() { return new Uint8Array(4); } }), () => gl.clearBufferfv(gl.COLOR, 0, { length: -5 })];
+const missed = wrong.map((run, i) => { try { run(); return i; } catch { return null; } }).filter((i) => i !== null);
+upload(4, 4, a); read(a);
+gl.bufferData(gl.ARRAY_BUFFER, a, gl.STATIC_DRAW, { valueOf() { a.buffer.transfer(); return 0; } });
+if (missed.length) console.warn('missed', missed.join());")
+        defer film.close()
+        assert listing(film) == "0 errors, 0 warnings"
+    }
+}
+
+fn three(library: str, setup: str) -> web.film.Film needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } {
+    open("<canvas id=\"a\" width=\"160\" height=\"80\"></canvas>", "<script type=\"importmap\">{ \"imports\": { \"three\": \"$library\", \"three/addons/\": \"vendor/three/0.188.0/jsm/\" } }</script>\n<script type=\"module\">import * as THREE from 'three';\nconst renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('a'), antialias: true }); const scene = new THREE.Scene(); const camera = new THREE.PerspectiveCamera(40, 2, 0.1, 50); camera.position.set(0, 0.8, 4);\nlet move;\n$setup\nconst renderAt = (t) => { move(t); renderer.render(scene, camera); };\naddEventListener('hf-seek', (e) => renderAt(e.detail.time)); renderAt(window.__hfThreeTime ?? 0);</script>")
+}
+
+const CUBE: str = "const cube = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.4, 1.4), new THREE.MeshNormalMaterial()); scene.add(cube); move = (t) => cube.rotation.set(t, t * 1.3, 0);"
+
+const LIT: str = "renderer.shadowMap.enabled = true; const sun = new THREE.DirectionalLight(0xffffff, 3); sun.position.set(2, 4, 3); sun.castShadow = true; scene.add(sun, new THREE.AmbientLight(0xffffff, 0.3)); const pixels = new Uint8Array(16384).map((_, i) => i * 7); const map = new THREE.DataTexture(pixels, 64, 64); map.needsUpdate = true; const ball = new THREE.Mesh(new THREE.SphereGeometry(0.5, 24, 16), new THREE.MeshStandardMaterial({ map })); ball.castShadow = true; const floor = new THREE.Mesh(new THREE.PlaneGeometry(6, 6), new THREE.MeshStandardMaterial()); floor.rotation.x = -1.5; floor.receiveShadow = true; scene.add(ball, floor); move = (t) => { ball.position.set(Math.sin(t * 3), 0.6, 0); pixels.fill(t * 100, 0, 4096); map.needsUpdate = true; };"
+
+const MODEL: str = "const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js'); scene.add(new THREE.HemisphereLight(0xffffff, 0x887766, 3)); const model = await new GLTFLoader().loadAsync('vendor/models/CesiumMan.glb'); scene.add(model.scene); const mixer = new THREE.AnimationMixer(model.scene); mixer.clipAction(model.animations[0]).play(); move = (t) => mixer.setTime(t);"
+
+fn count_changes(img: canvas.Image) -> u64 {
+    let n: u64 = 0
+    for i in 1..img.w * img.h { if img.px[i * 4] != img.px[i * 4 - 4] { n += 1 } }
+    n
+}
+
+fn check_order(library: str, setup: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } fails { media.Failure } {
+    let film = three(library, setup)
+    assert listing(film) == "0 errors, 0 warnings"
+    let straight = [film.draw_at(i.to_f64() / 10.0)? for i in 0..12u64]
+    assert count_changes(straight[5]) > 200 && straight[5].px != straight[9].px
+    for i in 0..24u64 {
+        let at = (i * 7 + 3) % 12
+        assert film.draw_at(at.to_f64() / 10.0)?.px == straight[at].px
+    }
+    for s in mut film.scripted {
+        for i in 0..60u64 { let _ = s.at(0.1 + i.to_f64() * 0.03) }
+    }
+    assert film.draw_at(0.9)?.px == straight[9].px
+    film.close()
+}
+
+test "three.js cubes give the same bytes in any seek order" {
+    provide { std.sys.Host, text.Shaper, script.ScriptHost } {
+        check_order(THREE_170, CUBE)?
+        check_order(THREE_188, CUBE)?
+    }
+}
+
+test "lit scenes with shadows and changing textures give the same bytes in any seek order" {
+    provide { std.sys.Host, text.Shaper, script.ScriptHost } { check_order(THREE_188, LIT)? }
+}
+
+test "animated glTF models give the same bytes in any seek order" {
+    provide { std.sys.Host, text.Shaper, script.ScriptHost } { check_order(THREE_188, MODEL)? }
+}
+
+fn unread_frames_change_nothing(setup: str) -> u64 needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } fails { media.Failure } {
+    let film = three(THREE_188, setup)
+    let truth = film.draw_at(1.4)?
+    let wrong: u64 = 0
+    for i in 0..60u64 {
+        for s in mut film.scripted { let _ = s.at(0.1 + i.to_f64() * 0.02) }
+        if film.draw_at(1.4)?.px != truth.px { wrong += 1 }
+    }
+    film.close()
+    wrong
+}
+
+test "frames that are drawn but not read do not leak into the next frame" {
+    provide { std.sys.Host, text.Shaper, script.ScriptHost } {
+        assert unread_frames_change_nothing(MODEL)? == 0
+        assert unread_frames_change_nothing(LIT)? == 0
+    }
+}
+
+fn sum_of(given: script.Scripted) -> str needs { text.Shaper, script.ScriptHost } {
+    let own = given.clone()
+    let sum = ""
+    for t in [0.3f64, 0.9, 0.1, 1.5] {
+        let shot = own.shoot(t)
+        own.settle()
+        for frame in shot.frames {
+            let bytes = Vec.filled<u8>(160 * 80 * 4, 0)
+            script.ScriptHost.copy_frame(frame, mut bytes)
+            sum.push(std.enc.hex_32(std.hash.blake3(bytes.view_of())))
+        }
+        own.release([move shot])
+    }
+    sum
+}
+
+test "films with WebGL can run on several threads" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let films = [three(THREE_188, LIT) for _ in 0..6u64]
+        let given = [film.scripted[0].clone() for film in films]
+        let sums = std.tasks.par_map_dynamic([0u64, 1, 2, 3, 4, 5], 1, { i => sum_of(given[i]) })
+        for sum in sums { assert sum == sums[0] && sum.len() == 256 }
+        for film in move films { film.close() }
+    }
+}
+
+test "render bounds its canvas batches and matches single frames" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfgl")?
+        defer dir.close_quiet()
+        let body = "<canvas id=\"a\" width=\"4096\" height=\"2048\" style=\"width:160px;height:80px\"></canvas>"
+        let film = drawn(body, "$GL const gl = make('a'); addEventListener('hf-seek', (e) => fill(gl, e.detail.time < 1 ? 1 : 0, 0, 0, 1));")
+        assert bloodframes.stage_size(film.scripted) == 6
+        let output = dir.join("film.mp4")?
+        assert film.render(output)?.is_empty()
+        assert media.video.probe(output)?.width == 160
+    }
+}
+
+test "a video in a film with scripts is painted" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfglv")?
+        defer dir.close_quiet()
+        let clip = dir.join("green.mp4")?
+        let _ = media.run_tool("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=lime:s=64x64:r=30:d=2", "-c:v", "libx264", "-pix_fmt", "yuv420p", clip.clone()], 30, "test media")?
+        let path = dir.join("film.html")?
+        std.sys.write_text(path, "<div data-composition-id=\"r\" data-no-timeline data-start=\"0\" data-width=\"160\" data-height=\"80\" data-duration=\"2\"><video src=\"green.mp4\" muted data-start=\"0\" style=\"position:absolute;left:0;top:0;width:64px;height:64px\"></video><canvas id=\"a\" width=\"40\" height=\"40\" style=\"position:absolute;left:100px;top:0\"></canvas></div><script>$GL fill(make('a'), 1, 0, 0, 1);</script>")?
+        script.ScriptHost.prefer_gl(std.bytes.of_str(std.path.resolve("gl/vendor/win-x64")?).view_of(), 0)
+        let film = web.film.Film.open(path, web.film.Options {})?
+        defer film.close()
+        let img = film.draw_at(1.0)?
+        assert is_near(img, 120, 20, 255, 0, 0)
+        assert img.px[(20 * 160 + 20) * 4 + 1] > 240 && img.px[(20 * 160 + 20) * 4 + 2] < 20
+    }
+}

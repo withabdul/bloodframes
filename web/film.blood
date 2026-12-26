@@ -142,6 +142,7 @@ fn Film.place_media(mut film: Film, found: [web.sources.Media], mut report: web.
         let (width, height) = decode_size(natural, box_of(tree, m.node))
         film.shelf.nodes.insert(m.node, film.stills.len() + film.clips.len())
         film.shelf.sizes.push(web.box.Natural { width: width.to_f64(), height: height.to_f64() })
+        for s in mut film.scripted { s.show_clip(m.node, film.shelf.sizes) }
         film.clips.push(media.video.Clip { path: m.path.clone(), info: m.info.clone(), start, duration: end - start, media_start: m.offset, rate: m.rate, width, height })
     }
 }
@@ -200,15 +201,34 @@ fn Film.compose(film: Film, page: web.cascade.Page, styles: Vec<web.style.Style>
 
 pub fn Film.paint(film: Film, batch: media.video.Batch, frame: u64) -> canvas.Image needs { text.Shaper } {
     let outlines = text.Outlines.new()
-    film.paint_picture(film.picture(frame.to_f64() / film.fps.to_f64(), mut outlines), batch, frame)
+    film.paint_picture(film.picture(frame.to_f64() / film.fps.to_f64(), mut outlines), batch, frame, [])
 }
 
-fn Film.paint_shot(film: Film, shot: script.Shot, batch: media.video.Batch, frame: u64) -> canvas.Image needs { text.Shaper } {
+fn is_reduced(picture: web.picture.Picture, source: u64) -> bool {
+    for mark in picture.marks {
+        if mark is .Image { source: own, from, to } && own == source && from.w > to.w * 1.5 { return true }
+    }
+    false
+}
+
+fn canvas_source(picture: web.picture.Picture, source: u64, frame: u64) -> web.paint.Source needs { script.ScriptHost } {
+    let size = script.ScriptHost.frame_size(frame)
+    let img = canvas.Image.blank(size >> 32, size & 0xffffffff)
+    script.ScriptHost.copy_frame(frame, mut img.px)
+    img.measure()
+    if is_reduced(picture, source) { web.paint.Source.new(move img) } else { web.paint.Source.flat(move img) }
+}
+
+fn Film.paint_shot(film: Film, shot: script.Shot, batch: media.video.Batch, frame: u64) -> canvas.Image needs { text.Shaper, script.ScriptHost } {
     let outlines = text.Outlines.new()
-    film.paint_picture(film.compose(shot.page, shot.styles, shot.shelf, mut outlines), batch, frame)
+    let picture = film.compose(shot.page, shot.styles, shot.shelf, mut outlines)
+    let first = film.stills.len() + film.clips.len()
+    let drawn: Vec<web.paint.Source> = []
+    for i in 0..shot.frames.len() { drawn.push(canvas_source(picture, first + i, shot.frames[i])) }
+    film.paint_picture(picture, batch, frame, drawn)
 }
 
-fn Film.paint_picture(film: Film, picture: web.picture.Picture, batch: media.video.Batch, frame: u64) -> canvas.Image {
+fn Film.paint_picture(film: Film, picture: web.picture.Picture, batch: media.video.Batch, frame: u64, drawn: Vec<web.paint.Source>) -> canvas.Image {
     let live: Vec<web.paint.Source> = []
     for i in 0..film.clips.len() {
         live.push(if batch.image(i, frame) is .Some(img) { web.paint.Source.flat(img.to_owned()) } else { web.paint.Source { levels: [] } })
@@ -222,10 +242,14 @@ fn Film.paint_picture(film: Film, picture: web.picture.Picture, batch: media.vid
         let moving: view web.paint.Source = live[i]
         shown.push(moving)
     }
+    for i in 0..drawn.len() {
+        let canvas_view: view web.paint.Source = drawn[i]
+        shown.push(canvas_view)
+    }
     web.paint.paint_views(picture, shown)
 }
 
-pub layer FilmPainter(move film: Film): bloodframes.Painter needs { text.Shaper } {
+pub layer FilmPainter(move film: Film): bloodframes.Painter needs { text.Shaper, script.ScriptHost } {
     fn paint(batch: media.video.Batch, shots: [script.Shot], first: u64, frame: u64) -> canvas.Image {
         if shots.is_empty() { film.paint(batch, frame) } else { film.paint_shot(shots[frame - first], batch, frame) }
     }
@@ -257,11 +281,21 @@ fn write_png(img: canvas.Image, output: str) needs { std.sys.Process, std.sys.Fs
     if !(result.status is .Code { code: 0 }) || sent.is_err() { fail media.Failure { source: output.clone(), reason: "ffmpeg could not write the PNG" } }
 }
 
-pub fn Film.snapshot(mut film: Film, t: f64, output: str) needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, text.Shaper, script.ScriptHost } fails { std.sys.IoError, media.Failure } {
+pub fn Film.draw_at(mut film: Film, t: f64) -> canvas.Image needs { std.sys.Process, std.sys.Fs, text.Shaper, script.ScriptHost } fails { media.Failure } {
     let frame = std.num.min(std.f64.round(t * film.fps.to_f64()).to_u64(), film.frames - 1)
     let reel = media.video.Reel.new(film.clips.clone(), film.fps)?
     defer reel.close()
     let batch = reel.load(frame, 1)?
-    let shots = film.shots(frame.to_f64() / film.fps.to_f64(), 1)
-    write_png(if shots.is_empty() { film.paint(batch, frame) } else { film.paint_shot(shots[0], batch, frame) }, output)?
+    let shots: Vec<script.Shot> = []
+    for s in mut film.scripted {
+        shots.push(s.shoot(frame.to_f64() / film.fps.to_f64()))
+        s.settle()
+    }
+    let img = if shots.is_empty() { film.paint(batch, frame) } else { film.paint_shot(shots[0], batch, frame) }
+    for s in film.scripted { s.release(shots) }
+    img
+}
+
+pub fn Film.snapshot(mut film: Film, t: f64, output: str) needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, text.Shaper, script.ScriptHost } fails { std.sys.IoError, media.Failure } {
+    write_png(film.draw_at(t)?, output)?
 }
