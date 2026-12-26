@@ -10,6 +10,10 @@ fn report(error: pipeline.RenderError) -> u8 needs { std.sys.Stdio } {
             std.sys.Stdio.eprintln("ffmpeg failed")
             3
         }
+        .Output => {
+            std.sys.Stdio.eprintln("The finished file could not be moved to its place. If the old file is open in another program, close it, then try again")
+            3
+        }
     }
 }
 
@@ -22,10 +26,16 @@ fn tracks_of(args: [str], seconds: f64, fade_out: f64) -> Vec<media.sound.Track>
 
 pub fn run_drawing<F: pipeline.Drawing + std.Shareable>(args: [str], film: pipeline.Encode, fade_out: f64, drawing: F) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
     let output = output_of(args, film.output)
-    let chosen = pipeline.Encode { width: film.width, height: film.height, fps: film.fps, frames: film.frames, output: output.clone(), tracks: tracks_of(args, film.seconds(), fade_out) }
-    pipeline.render_drawing(chosen, drawing) catch {
+    let draft = pipeline.Draft.start(output)
+    defer draft.discard()
+    let chosen = pipeline.Encode { width: film.width, height: film.height, fps: film.fps, frames: film.frames, output: draft.part.clone(), tracks: tracks_of(args, film.seconds(), fade_out) }
+    try {
+        pipeline.render_drawing(chosen, drawing)?
+        draft.keep()?
+    } catch {
         pipeline.RenderError.Surface => return report(.Surface)
         pipeline.RenderError.Encoder => return report(.Encoder)
+        pipeline.RenderError.Output => return report(.Output)
         _ => ?
     }
     std.sys.Stdio.eprintln("wrote $output")
@@ -35,9 +45,15 @@ pub fn run_drawing<F: pipeline.Drawing + std.Shareable>(args: [str], film: pipel
 fn run_intro(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, ui.WindowHost } fails { std.sys.IoError } {
     let output = output_of(args, "out/intro.mp4")
     let spec = pipeline.Spec { width_pt: 960.0, height_pt: 540.0, fps: 30, frames: 180 }
-    pipeline.render_window(spec, output, tracks_of(args, 6.0, 0.3), intro.draw) catch {
+    let draft = pipeline.Draft.start(output)
+    defer draft.discard()
+    try {
+        pipeline.render_window(spec, draft.part, tracks_of(args, 6.0, 0.3), intro.draw)?
+        draft.keep()?
+    } catch {
         pipeline.RenderError.Surface => return report(.Surface)
         pipeline.RenderError.Encoder => return report(.Encoder)
+        pipeline.RenderError.Output => return report(.Output)
         _ => ?
     }
     std.sys.Stdio.eprintln("wrote $output")

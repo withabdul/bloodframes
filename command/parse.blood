@@ -11,13 +11,16 @@ Options for render, snapshot and lint:
   --fps N           frames per second, 1 to 240 (default 30)
   --offline         use only the download cache for http and https files
   --allow-outside   allow local files outside the film's folder
+  --allow-script-network
+                    let scripts download any public address, not only
+                    the ones that the HTML and CSS name
 
 Exit codes: 0 ok, 1 the film has errors, 2 GPU, 3 encoder, 64 wrong command."#
 
 @derive(Copy, Eq, Show)
 pub enum Verb { Render, Snapshot, Lint }
 
-pub struct Job { verb: Verb, film: str, output: str = "", times: Vec<f64> = [], fps: u64 = 30, json: bool = false, offline: bool = false, allow_outside: bool = false }
+pub struct Job { verb: Verb, film: str, output: str = "", times: Vec<f64> = [], fps: u64 = 30, json: bool = false, offline: bool = false, allow_outside: bool = false, script_network: bool = false }
 
 pub enum Command {
     Help
@@ -26,7 +29,7 @@ pub enum Command {
     Wrong { message: str }
 }
 
-const OPTIONS: [str; 7] = ["-o", "--output", "--fps", "--at", "--json", "--offline", "--allow-outside"]
+const OPTIONS: [str; 8] = ["-o", "--output", "--fps", "--at", "--json", "--offline", "--allow-outside", "--allow-script-network"]
 
 fn takes_value(name: str) -> bool { name == "-o" || name == "--output" || name == "--fps" || name == "--at" }
 
@@ -55,6 +58,7 @@ fn Job.apply(mut job: Job, name: str, value: str) -> Option<str> {
         "--json" => { job.json = true }
         "--offline" => { job.offline = true }
         "--allow-outside" => { job.allow_outside = true }
+        "--allow-script-network" => { job.script_network = true }
         _ => return .Some(unknown_option(name))
     }
     .None

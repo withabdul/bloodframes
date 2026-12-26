@@ -1,6 +1,6 @@
 namespace script
 
-fn Scripted.take_reports(mut s: Scripted) needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } {
+fn Scripted.take_reports(mut s: Scripted) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper, ScriptHost } {
     s.read_reports(s.run(.Call, "", "takeReports"))
 }
 
