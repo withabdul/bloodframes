@@ -1,0 +1,32 @@
+namespace bloodframes
+
+fn words(line: str) -> Vec<str> { [w.clone() for w in line.split(" ") if !w.is_empty()] }
+
+fn job_of(line: str) -> Option<Job> { if read_command(words(line)) is .Film(job) { .Some(job.clone()) } else { .None } }
+
+fn complaint(line: str) -> str { if read_command(words(line)) is .Wrong { message } { message.clone() } else { "" } }
+
+test "commands read their options in any order" {
+    let .Some(job) = job_of("render --fps 60 a/film.html --offline -o out/x.mp4") else { fail std.NotFound {} }
+    assert job.film == "a/film.html" && job.output == "out/x.mp4" && job.fps == 60 && job.offline && !job.allow_outside
+    let .Some(shots) = job_of("snapshot f.html --at 0.5 --at 2 -o s.png") else { fail std.NotFound {} }
+    assert shots.snapshot_path(0) == "s-0.5s.png" && shots.snapshot_path(1) != shots.snapshot_path(0)
+    let .Some(plain) = job_of("render dir.v1/film.html") else { fail std.NotFound {} }
+    assert plain.output == "dir.v1/film.mp4"
+    assert read_command([]) is .Help
+    assert read_command(["intro"]) is .Intro
+}
+
+test "wrong commands explain what to do" {
+    assert complaint("render f.html --fsp 3").contains("Known options")
+    assert complaint("render f.html --allow").contains("Did you mean `--allow-outside`")
+    assert complaint("play f.html").contains("Unknown command `play`")
+    assert complaint("render").contains("needs an HTML file")
+    assert complaint("render a.html b.html").contains("Only one film")
+    assert complaint("render a.html --fps 0").contains("1 to 240")
+    assert complaint("render a.html --fps").contains("needs a value")
+    assert complaint("render a.html --at 1").contains("only with `snapshot`")
+    assert complaint("snapshot a.html").contains("--at 2.5")
+    assert complaint("snapshot a.html --at soon").contains("time in seconds")
+    assert complaint("lint a.html -o x").contains("no `-o`")
+}

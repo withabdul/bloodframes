@@ -18,3 +18,131 @@ pub fn report(error: RenderError) -> u8 needs { std.sys.Stdio } {
         }
     }
 }
+
+pub const USAGE: str = r#"bloodframes turns HTML and CSS into video.
+
+  bloodframes render film.html -o film.mp4 [--fps 30]
+  bloodframes snapshot film.html --at 2.5 -o frame.png   (repeat --at for more frames)
+  bloodframes lint film.html [--json]
+  bloodframes intro [output.mp4] [sound]
+
+Options for render, snapshot and lint:
+  --fps N           frames per second, 1 to 240 (default 30)
+  --offline         use only the download cache for http and https files
+  --allow-outside   allow local files outside the film's folder
+
+Exit codes: 0 ok, 1 the film has errors, 2 GPU, 3 encoder, 64 wrong command."#
+
+@derive(Copy, Eq, Show)
+pub enum Verb { Render, Snapshot, Lint }
+
+pub struct Job { verb: Verb, film: str, output: str = "", times: Vec<f64> = [], fps: u64 = 30, json: bool = false, offline: bool = false, allow_outside: bool = false }
+
+pub enum Command {
+    Help
+    Intro
+    Film(Job)
+    Wrong { message: str }
+}
+
+const OPTIONS: [str; 7] = ["-o", "--output", "--fps", "--at", "--json", "--offline", "--allow-outside"]
+
+fn takes_value(name: str) -> bool { name == "-o" || name == "--output" || name == "--fps" || name == "--at" }
+
+fn wrong(message: str) -> Command { .Wrong { message: message.clone() } }
+
+fn unknown_option(name: str) -> str {
+    for known in OPTIONS {
+        if known.len() > 3 && (known.starts_with(name) || name.starts_with(known) || "--$name" == known || "-$name" == known) { return "Unknown option `$name`. Did you mean `$known`?" }
+    }
+    "Unknown option `$name`. Known options: ${std.text.join([o.clone() for o in OPTIONS], ", ")}"
+}
+
+fn Job.apply(mut job: Job, name: str, value: str) -> Option<str> {
+    match name {
+        "-o" | "--output" => { job.output = value.clone() }
+        "--fps" => {
+            let fps = std.num.parse_u64(value) ?? 0
+            if fps == 0 || fps > 240 { return .Some("`--fps $value` must be a whole number from 1 to 240") }
+            job.fps = fps
+        }
+        "--at" => {
+            let at = std.num.parse_f64(value) ?? -1.0
+            if !(at >= 0.0) || at > 1.0e6 { return .Some("`--at $value` must be a time in seconds, such as 2.5") }
+            job.times.push(at)
+        }
+        "--json" => { job.json = true }
+        "--offline" => { job.offline = true }
+        "--allow-outside" => { job.allow_outside = true }
+        _ => return .Some(unknown_option(name))
+    }
+    .None
+}
+
+fn Job.problem(job: Job) -> Option<str> {
+    let verb = verb_name(job.verb)
+    if job.film.is_empty() { return .Some("`bloodframes $verb` needs an HTML file") }
+    if job.verb == .Lint && !job.output.is_empty() { return .Some("`lint` writes no file, so it has no `-o`") }
+    if job.json && job.verb != .Lint { return .Some("`--json` works only with `lint`") }
+    if job.verb != .Snapshot && !job.times.is_empty() { return .Some("`--at` works only with `snapshot`") }
+    if job.verb == .Snapshot && job.times.is_empty() { return .Some("`snapshot` needs a time, for example `--at 2.5`") }
+    .None
+}
+
+fn verb_name(verb: Verb) -> str {
+    match verb {
+        .Render => "render"
+        .Snapshot => "snapshot"
+        .Lint => "lint"
+    }
+}
+
+fn without_extension(path: str) -> str {
+    let bytes = std.bytes.of_str(path)
+    for i in 0..bytes.len() {
+        let at = bytes.len() - 1 - i
+        if bytes[at] == 47 || bytes[at] == 92 { break }
+        if bytes[at] == 46 { return path[0..at].clone() }
+    }
+    path.clone()
+}
+
+pub fn read_command(args: [str]) -> Command {
+    if args.is_empty() { return .Help }
+    let verb = match args[0] {
+        "help" | "--help" | "-h" => return .Help
+        "intro" => return .Intro
+        "render" => Verb.Render
+        "snapshot" => Verb.Snapshot
+        "lint" => Verb.Lint
+        _ => return wrong("Unknown command `${args[0]}`. Use `render`, `snapshot`, `lint` or `intro`")
+    }
+    let job = Job { verb, film: "" }
+    let i: u64 = 1
+    while i < args.len() {
+        let name = args[i].clone()
+        i += 1
+        if !name.starts_with("-") {
+            if !job.film.is_empty() { return wrong("Only one film is allowed, but `${job.film}` and `$name` were given") }
+            job.film = name
+            continue
+        }
+        let value = ""
+        if takes_value(name) {
+            if i >= args.len() { return wrong("`$name` needs a value") }
+            value = args[i].clone()
+            i += 1
+        }
+        if job.apply(name, value) is .Some(message) { return wrong(message) }
+    }
+    if job.problem() is .Some(message) { return wrong(message) }
+    if job.output.is_empty() { job.output = "${without_extension(job.film)}${if job.verb == .Snapshot { ".png" } else { ".mp4" }}" }
+    .Film(job)
+}
+
+pub fn Job.snapshot_path(job: Job, index: u64) -> str {
+    if job.times.len() == 1 { return job.output.clone() }
+    let stem = without_extension(job.output)
+    let ending = job.output[stem.len()..job.output.len()].clone()
+    "$stem-${job.times[index]}s$ending"
+}

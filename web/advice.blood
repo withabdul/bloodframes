@@ -1,0 +1,63 @@
+namespace web.advice
+
+@derive(std.Json)
+struct Entry { severity: str, code: str, message: str, file: str, line: u64, hint: str }
+
+@derive(std.Json)
+struct Listing { ok: bool, errors: u64, warnings: u64, findings: Vec<Entry> }
+
+pub fn hint(code: str) -> str {
+    match code {
+        "unsupported-script" => "Remove the script and animate with CSS `@keyframes`"
+        "unsupported-property" => "Remove it, or use a supported property such as `transform`, `opacity`, `filter`, flex or absolute positioning"
+        "unsupported-value" => "Use a simpler value for this property"
+        "unsupported-selector" => "Give the element a class and select that class"
+        "unsupported-at-rule" => "Write the rules directly. A video has one fixed size, so `@media` is not needed"
+        "unsupported-nesting" => "Write the nested rule as its own rule with the full selector"
+        "unsupported-tag" => "Use `<div>`, `<span>`, `<img>`, `<video>`, `<audio>` or `<svg>` shapes"
+        "unsupported-nested-file" => "Copy the nested composition into this file"
+        "unsupported-list-marker" => "Add `list-style: none` and draw the marker as text or with `::before`"
+        "unsupported-loop" => "Repeat the clip, or use a longer file"
+        "missing-composition" => "Add `data-composition-id`, `data-start=\"0\"`, `data-width`, `data-height` and `data-duration` to one root element"
+        "missing-size" => "Add for example `data-width=\"1920\" data-height=\"1080\"`"
+        "missing-duration" => "Add `data-duration` in seconds"
+        "missing-start" => "Add `data-start` in seconds"
+        "missing-id" => "Add a unique `id`"
+        "missing-src" => "Add `src` with a file path or address"
+        "timing-reference" => "Use seconds, or the `id` of a timed clip in the same composition"
+        "timing-cycle" => "Give one of these clips a start in seconds"
+        "unknown-animation" => "Add the `@keyframes`, or correct the name"
+        "undefined-variable" => "Define the custom property on `:root`, or give `var()` a fallback"
+        "approximate-value" => "Use an angle such as `45deg`"
+        "invalid-size" => "Use even numbers such as 1920 and 1080"
+        "asset" => "Check the path, which is relative to the HTML file. Files outside its folder need `--allow-outside`"
+        "missing-font" => "Add an `@font-face`, or use `sans-serif`, `serif` or `monospace`"
+        "missing-glyph" => "Add an `@font-face` with a font that has this character"
+        _ => ""
+    }
+}
+
+fn severity_name(s: web.dom.Severity) -> str { if s == .Error { "error" } else { "warning" } }
+
+fn count(findings: [web.dom.Finding], severity: web.dom.Severity) -> u64 {
+    let n: u64 = 0
+    for f in findings { if f.severity == severity { n += 1 } }
+    n
+}
+
+pub fn as_text(findings: [web.dom.Finding]) -> str {
+    let out = ""
+    for f in findings {
+        out.push("${f.file}:${f.line}: ${severity_name(f.severity)}[${f.code}]: ${f.message}\n")
+        let help = hint(f.code)
+        if !help.is_empty() { out.push("  hint: $help\n") }
+    }
+    out.push("${count(findings, .Error)} errors, ${count(findings, .Warning)} warnings")
+    out
+}
+
+pub fn as_json(findings: [web.dom.Finding]) -> str {
+    let entries = [Entry { severity: severity_name(f.severity), code: f.code.clone(), message: f.message.clone(), file: f.file.clone(), line: f.line, hint: hint(f.code) } for f in findings]
+    let errors = count(findings, .Error)
+    std.json.encode(Listing { ok: errors == 0, errors, warnings: count(findings, .Warning), findings: entries })
+}

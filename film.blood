@@ -43,14 +43,14 @@ pub fn render_canvas<F: Drawing + std.Shareable>(film: Encode, drawing: F) needs
     sent?
 }
 
-pub trait Stage {
-    fn frame(stage: Self, batch: media.video.Batch, frame: u64) -> canvas.Image;
+pub shareable service Painter {
+    fn paint(batch: media.video.Batch, frame: u64) -> canvas.Image;
 }
 
-fn paint_stage<S: Stage + std.Shareable>(stage: S, batch: media.video.Batch, first: u64, count: u64) -> Vec<Vec<u8>> needs { std.tasks.Tasks } {
+fn paint_stage(batch: media.video.Batch, first: u64, count: u64) -> Vec<Vec<u8>> needs { std.tasks.Tasks, Painter } {
     let frames = [first + i for i in 0..count]
     std.tasks.par_map_dynamic(frames, 1, { frame =>
-        let img = Stage.frame(stage, batch, frame)
+        let img = Painter.paint(batch, frame)
         canvas.nv12(img.px, img.w, img.h)
     })
 }
@@ -64,14 +64,14 @@ fn stage_count(film: Encode, first: u64) -> u64 {
     if first >= film.frames { 0 } else { std.num.min(STAGE_BATCH, film.frames - first) }
 }
 
-fn send_stage<S: Stage + std.Shareable>(mut encoder: std.sys.PipeChild, film: Encode, stage: S, mut reel: media.video.Reel) needs { std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError, media.Failure } {
+fn send_stage(mut encoder: std.sys.PipeChild, film: Encode, mut reel: media.video.Reel) needs { std.sys.Process, std.tasks.Tasks, Painter } fails { std.sys.IoError, media.Failure } {
     let ready: Vec<Vec<u8>> = []
     let first: u64 = 0
     let batch = load_batch(mut reel, film, first)?
     while first < film.frames || !ready.is_empty() {
         let next = first + STAGE_BATCH
         let (painted, sent, loaded) = scope {
-            let task = fork { paint_stage(stage, batch, first, stage_count(film, first)) }
+            let task = fork { paint_stage(batch, first, stage_count(film, first)) }
             let sent = try write_batch(mut encoder, ready)
             let loaded = try load_batch(mut reel, film, next)
             (task.join_ok(), sent, loaded)
@@ -83,13 +83,13 @@ fn send_stage<S: Stage + std.Shareable>(mut encoder: std.sys.PipeChild, film: En
     }
 }
 
-pub fn render_stage<S: Stage + std.Shareable>(film: Encode, stage: S, move clips: Vec<media.video.Clip>) needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, RenderError, media.Failure } {
+pub fn render_stage(film: Encode, move clips: Vec<media.video.Clip>) needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, Painter } fails { std.sys.IoError, RenderError, media.Failure } {
     media.check_tools()?
     let reel = media.video.Reel.new(move clips, film.fps)?
     defer reel.close()
     let encoder = open_encoder(film)?
     let sent = try {
-        send_stage(mut encoder, film, stage, mut reel)?
+        send_stage(mut encoder, film, mut reel)?
         true
     } catch {
         std.sys.IoError { .. } => false

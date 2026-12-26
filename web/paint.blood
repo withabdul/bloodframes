@@ -272,7 +272,7 @@ fn Clip.within(clip: Clip, steps: [web.picture.Step], m: canvas.Affine, mut s: S
     Clip { area: r, cov: move cov }
 }
 
-fn lay(mut img: canvas.Image, r: canvas.Region, y: u64, ink: Ink, sources: [Source], mut s: Scratch) {
+fn lay(mut img: canvas.Image, r: canvas.Region, y: u64, ink: Ink, sources: [view Source], mut s: Scratch) {
     let wide = r.x1 - r.x0
     let base = (y * img.w + r.x0) * 4
     if row_color(ink, y) is .Some(color) {
@@ -284,7 +284,7 @@ fn lay(mut img: canvas.Image, r: canvas.Region, y: u64, ink: Ink, sources: [Sour
     lay_row(mut img.px[base..base + wide * 4], s.cov[0..wide], s.line[0..wide * 4])
 }
 
-fn fill_path(mut img: canvas.Image, path: canvas.Path, even_odd: bool, ink: Ink, sources: [Source], clip: Clip, alpha: f64, mut s: Scratch) {
+fn fill_path(mut img: canvas.Image, path: canvas.Path, even_odd: bool, ink: Ink, sources: [view Source], clip: Clip, alpha: f64, mut s: Scratch) {
     let r = canvas.path_region(path, clip.area) ?? return
     let wide = r.x1 - r.x0
     let shape = prepare(path, r, mut s.acc)
@@ -370,7 +370,7 @@ fn rect_path(r: web.picture.Rect, m: canvas.Affine) -> canvas.Path {
     p
 }
 
-fn paint_mark(mut img: canvas.Image, mark: web.picture.Mark, sources: [Source], m: canvas.Affine, clip: Clip, alpha: f64, mut s: Scratch) {
+fn paint_mark(mut img: canvas.Image, mark: web.picture.Mark, sources: [view Source], m: canvas.Affine, clip: Clip, alpha: f64, mut s: Scratch) {
     match mark {
         .Fill { path, paint, even_odd } => {
             let ink = ink_for(paint, m) ?? return
@@ -417,7 +417,7 @@ fn lay_layer(mut img: canvas.Image, top: canvas.Image, x: i64, y: i64, layer: we
     }
 }
 
-fn paint_layer(mut img: canvas.Image, marks: [web.picture.Mark], layer: web.picture.Layer, at: u64, plan: Plan, sources: [Source], m: canvas.Affine, origin: canvas.Pt, clip: Clip, mut s: Scratch) {
+fn paint_layer(mut img: canvas.Image, marks: [web.picture.Mark], layer: web.picture.Layer, at: u64, plan: Plan, sources: [view Source], m: canvas.Affine, origin: canvas.Pt, clip: Clip, mut s: Scratch) {
     let end = plan.ends[at]
     let direct = layer.filter.is_empty() && layer.blend == .Normal
     if direct && layer.opacity >= 1.0 && !layer.isolate {
@@ -442,7 +442,7 @@ fn paint_layer(mut img: canvas.Image, marks: [web.picture.Mark], layer: web.pict
     lay_layer(mut img, top, x.to_i64(), y.to_i64(), layer, clip, mut s)
 }
 
-fn paint_range(mut img: canvas.Image, marks: [web.picture.Mark], from: u64, to: u64, plan: Plan, sources: [Source], m: canvas.Affine, origin: canvas.Pt, clip: Clip, mut s: Scratch) {
+fn paint_range(mut img: canvas.Image, marks: [web.picture.Mark], from: u64, to: u64, plan: Plan, sources: [view Source], m: canvas.Affine, origin: canvas.Pt, clip: Clip, mut s: Scratch) {
     let i = from
     while i < to {
         if marks[i] is .Open(layer) {
@@ -464,6 +464,15 @@ fn paint_range(mut img: canvas.Image, marks: [web.picture.Mark], from: u64, to: 
 }
 
 pub fn paint(picture: web.picture.Picture, sources: [Source]) -> canvas.Image {
+    let shown: Vec<view Source> = []
+    for i in 0..sources.len() {
+        let source: view Source = sources[i]
+        shown.push(source)
+    }
+    paint_views(picture, shown)
+}
+
+pub fn paint_views(picture: web.picture.Picture, sources: [view Source]) -> canvas.Image {
     let img = canvas.Image.blank(picture.width, picture.height)
     let scratch = Scratch { acc: [], cov: [], line: [], spare: [] }
     let plan = plan_layers(picture.marks)

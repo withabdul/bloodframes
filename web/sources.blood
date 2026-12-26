@@ -1,0 +1,219 @@
+namespace web.sources
+
+pub struct Media { node: u64, path: str, info: media.video.Info, offset: f64, rate: f64 }
+
+pub struct Shelves { shelf: web.compose.Shelf, stills: Vec<web.paint.Source>, by_path: Map<str, u64> }
+
+pub struct Report { file: str, findings: Vec<web.dom.Finding> }
+
+pub fn Report.add(mut r: Report, severity: web.dom.Severity, code: str, message: str, file: str, line: u64) {
+    for known in r.findings { if known.line == line && known.code == code && known.message == message && known.file == file { return } }
+    r.findings.push(web.dom.Finding { severity, code: code.clone(), message: message.clone(), file: file.clone(), line })
+}
+
+pub fn Report.add_all(mut r: Report, more: [web.dom.Finding]) { for f in more { r.add(f.severity, f.code, f.message, f.file, f.line) } }
+
+fn Report.failed(mut r: Report, failure: media.Failure, url: str, file: str, line: u64) {
+    let shown = if url.len() > 120 { "${url[0..url.floor_char_boundary(120)]}..." } else { url.clone() }
+    r.add(.Error, "asset", "`$shown` could not be loaded: ${failure.reason}", file, line)
+}
+
+pub fn is_absolute(url: str) -> bool {
+    if url.starts_with("/") || url.starts_with("\\") || url.starts_with("#") { return true }
+    let colon = url.find(":") catch { NotFound => return false }
+    let slash = url.find("/") ?? url.len()
+    colon < slash
+}
+
+pub fn from_sheet(sheet: str, url: str) -> str {
+    if is_absolute(sheet) && sheet.contains("://") { return media.assets.join_url(sheet, url) }
+    if is_absolute(url) { return url.clone() }
+    let folder: u64 = 0
+    let bytes = std.bytes.of_str(sheet)
+    for i in 0..bytes.len() { if bytes[i] == 47 || bytes[i] == 92 { folder = i + 1 } }
+    "${sheet[0..folder]}$url"
+}
+
+fn next_url(text: str, from: u64) -> Option<(u64, u64)> {
+    let open = text.find_from("url(", from) catch { NotFound => return .None }
+    let end = web.css.closing_paren(text, open + 3)
+    if end >= text.len() { .None } else { .Some((open + 4, end)) }
+}
+
+pub fn rebased(text: str, sheet: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while next_url(text, at) is .Some(found) {
+        let (start, end) = found
+        out.push(text[at..start])
+        out.push("\"${from_sheet(sheet, web.css.unquote(text[start..end].trim()))}\"")
+        at = end
+    }
+    out.push(text[at..text.len()])
+    out
+}
+
+pub fn urls_in(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while next_url(text, at) is .Some(found) {
+        out.push(web.css.unquote(text[found.0..found.1].trim()))
+        at = found.1
+    }
+    out
+}
+
+fn read_sheet(store: media.assets.Store, href: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { media.Failure } {
+    let path = store.locate("", href)?
+    std.sys.Fs.read_text(path) catch { _ => fail media.Failure { source: href.clone(), reason: "the stylesheet is not readable UTF-8 text" } }
+}
+
+pub fn sheets(store: media.assets.Store, document: web.dom.Document, mut report: Report) -> Vec<web.css.Sheet> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let out: Vec<web.css.Sheet> = []
+    for source in web.cascade.sheet_sources(document) {
+        match source {
+            .Embedded { text: css, line } => out.push(web.css.Sheet.parse(css, report.file, line))
+            .Linked { href, line } => {
+                match try read_sheet(store, href) {
+                    .Ok(css) => out.push(web.css.Sheet.parse(rebased(css, href), href, 1))
+                    .Err(failure) => report.failed(failure, href, report.file.clone(), line)
+                }
+            }
+        }
+    }
+    out
+}
+
+fn try_font(store: media.assets.Store, mut fonts: text.FontSet, face: web.css.FontFace, url: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper } fails { media.Failure } {
+    let path = store.locate("", url)?
+    let bytes = std.sys.Fs.read(path) catch { _ => fail media.Failure { source: url.clone(), reason: "the font file could not be read" } }
+    let source = text.FaceSource { family: face.family.clone(), weight_min: face.weight_from, weight_max: face.weight_to, italic: face.italic }
+    fonts.add(source, bytes) catch { _ => fail media.Failure { source: url.clone(), reason: "the file is not a usable TTF, OTF, WOFF or WOFF2 font" } }
+}
+
+pub fn fonts(store: media.assets.Store, sheets: [web.css.Sheet], mut report: Report) -> text.FontSet needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper } {
+    let set = text.FontSet.bundled()
+    for sheet in sheets {
+        for face in sheet.fonts {
+            let problem: Option<(str, media.Failure)> = .None
+            let ready = false
+            for url in face.urls {
+                if ready { break }
+                match try try_font(store, mut set, face, url) {
+                    .Ok(_) => { ready = true }
+                    .Err(failure) => { problem = .Some((url.clone(), failure)) }
+                }
+            }
+            if !ready && problem is .Some(first) { report.failed(first.1, first.0, sheet.file, face.line) }
+        }
+    }
+    set
+}
+
+pub fn number(document: web.dom.Document, node: u64, name: str, normal: f64, low: f64, high: f64, mut report: Report) -> f64 {
+    let .Some(given) = document.attr(node, name) else { return normal }
+    if web.css.number(given.trim()) is .Some(v) && v >= low && v <= high { return v }
+    report.add(.Error, "invalid-number", "`$name=\"$given\"` must be a number from $low to $high", report.file.clone(), document.nodes[node].line)
+    normal
+}
+
+fn media_url(document: web.dom.Document, node: u64) -> Option<str> {
+    if document.attr(node, "src") is .Some(url) { return .Some(url) }
+    for child in document.nodes[node].children {
+        if document.tag(child) == "source" && document.attr(child, "src") is .Some(url) { return .Some(url) }
+    }
+    .None
+}
+
+fn probe(store: media.assets.Store, url: str) -> (str, media.video.Info) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { media.Failure } {
+    let path = store.locate("", url)?
+    let info = media.video.probe(path)?
+    (path, info)
+}
+
+pub fn media_files(store: media.assets.Store, document: web.dom.Document, mut report: Report) -> Vec<Media> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let out: Vec<Media> = []
+    for node in document.in_order() {
+        let tag = document.tag(node)
+        if tag != "video" && tag != "audio" { continue }
+        let file = report.file.clone()
+        let line = document.nodes[node].line
+        let .Some(url) = media_url(document, node) else {
+            report.add(.Error, "missing-src", "`<$tag>` needs a `src`", file, line)
+            continue
+        }
+        if document.has_attr(node, "loop") { report.add(.Warning, "unsupported-loop", "`loop` on `<$tag>` is not supported, so it plays once", file, line) }
+        if !document.has_attr(node, "data-start") { report.add(.Warning, "missing-start", "`<$tag>` has no `data-start`, so it starts with its parent clip", file, line) }
+        let offset = number(document, node, "data-media-start", 0.0, 0.0, 1000000.0, mut report)
+        let rate = number(document, node, "data-playback-rate", 1.0, 0.1, 10.0, mut report)
+        match try probe(store, url) {
+            .Ok(found) => {
+                if tag == "video" && !found.1.has_picture { report.add(.Error, "asset", "`$url` has no video", file, line) }
+                if tag == "audio" && !found.1.has_sound { report.add(.Error, "asset", "`$url` has no sound", file, line) }
+                out.push(Media { node, path: found.0.clone(), info: found.1.clone(), offset, rate })
+            }
+            .Err(failure) => report.failed(failure, url, file, line)
+        }
+    }
+    out
+}
+
+pub fn Media.length(m: Media) -> f64 { std.f64.max((m.info.duration - m.offset) / m.rate, 0.0) }
+
+pub fn Shelves.new() -> Shelves { Shelves { shelf: web.compose.Shelf.new(), stills: [], by_path: Map.new<str, u64>() } }
+
+fn load_still(store: media.assets.Store, mut shelves: Shelves, url: str) -> u64 needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { media.Failure } {
+    let path = store.locate("", url)?
+    if shelves.by_path.lookup(path) is .Some(known) { return known }
+    let img = media.images.decode(path)?
+    let index = shelves.stills.len()
+    shelves.shelf.sizes.push(web.box.Natural { width: img.w.to_f64(), height: img.h.to_f64() })
+    shelves.stills.push(web.paint.Source.new(move img))
+    shelves.by_path.insert(path, index)
+    index
+}
+
+fn add_background(store: media.assets.Store, mut shelves: Shelves, url: str, file: str, line: u64, mut report: Report) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if shelves.shelf.urls.contains(url) { return }
+    match try load_still(store, mut shelves, url) {
+        .Ok(index) => shelves.shelf.urls.insert(url.clone(), index)
+        .Err(failure) => report.failed(failure, url, file, line)
+    }
+}
+
+pub fn images(store: media.assets.Store, page: web.cascade.Page, mut report: Report) -> Shelves needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let shelves = Shelves.new()
+    for node in page.order {
+        let line = page.document.nodes[node].line
+        for fill in page.styles[node].background {
+            if fill is .Image { url, .. } { add_background(store, mut shelves, url, page.file, line, mut report) }
+        }
+        if page.document.tag(node) != "img" { continue }
+        let .Some(url) = page.document.attr(node, "src") else {
+            report.add(.Error, "missing-src", "`<img>` needs a `src`", page.file, line)
+            continue
+        }
+        match try load_still(store, mut shelves, url) {
+            .Ok(index) => {
+                shelves.shelf.nodes.insert(node, index)
+                shelves.shelf.naturals.insert(node, shelves.shelf.sizes[index])
+            }
+            .Err(failure) => report.failed(failure, url, page.file, line)
+        }
+    }
+    for sheet in page.sheets {
+        for frames in sheet.keyframes { for frame in frames.frames { for decl in frame.decls {
+            for url in urls_in(decl.value) { add_background(store, mut shelves, url, sheet.file, decl.line, mut report) }
+        } } }
+    }
+    shelves
+}
+
+pub fn scripts(document: web.dom.Document, mut report: Report) {
+    for node in document.in_order() {
+        if document.tag(node) != "script" { continue }
+        let kind = web.css.lower(document.attr(node, "type") ?? "")
+        if kind.contains("json") { continue }
+        report.add(.Error, "unsupported-script", "`<script>` does not run yet. JavaScript arrives in stage 3", report.file.clone(), document.nodes[node].line)
+    }
+}

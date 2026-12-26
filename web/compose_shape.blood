@@ -1,0 +1,136 @@
+namespace web.compose
+
+const BEND: f64 = 0.5522847498
+
+@derive(Copy)
+struct Radii { tl: canvas.Pt, tr: canvas.Pt, br: canvas.Pt, bl: canvas.Pt }
+
+fn sharp() -> Radii {
+    let none = canvas.pt(0.0, 0.0)
+    Radii { tl: none, tr: none, br: none, bl: none }
+}
+
+pub fn resolve(length: web.style.Length, whole: f64) -> f64 {
+    match length {
+        .Auto => 0.0
+        .Px(v) => v
+        .Percent(p) => whole * p / 100.0
+        .Calc { px, percent } => px + whole * percent / 100.0
+    }
+}
+
+fn inset(r: web.picture.Rect, by: web.box.Sides) -> web.picture.Rect {
+    web.picture.Rect {
+        x: r.x + by.left, y: r.y + by.top
+        w: std.f64.max(r.w - by.left - by.right, 0.0), h: std.f64.max(r.h - by.top - by.bottom, 0.0)
+    }
+}
+
+fn grown(r: web.picture.Rect, by: f64) -> web.picture.Rect {
+    inset(r, web.box.Sides { top: -by, right: -by, bottom: -by, left: -by })
+}
+
+fn moved(r: web.picture.Rect, x: f64, y: f64) -> web.picture.Rect { web.picture.Rect { x: r.x + x, y: r.y + y, w: r.w, h: r.h } }
+
+fn is_empty(r: web.picture.Rect) -> bool { !(r.w > 0.0 && r.h > 0.0) }
+
+fn fit_pair(room: f64, a: f64, b: f64) -> f64 { if a + b > room && a + b > 0.0 { room / (a + b) } else { 1.0 } }
+
+fn bend(l: web.style.Length, r: web.picture.Rect) -> canvas.Pt { canvas.pt(std.f64.max(resolve(l, r.w), 0.0), std.f64.max(resolve(l, r.h), 0.0)) }
+
+fn corner_radii(c: web.style.Corners, r: web.picture.Rect) -> Radii {
+    let raw = Radii { tl: bend(c.top_left, r), tr: bend(c.top_right, r), br: bend(c.bottom_right, r), bl: bend(c.bottom_left, r) }
+    let wide = std.f64.min(fit_pair(r.w, raw.tl.x, raw.tr.x), fit_pair(r.w, raw.bl.x, raw.br.x))
+    let tall = std.f64.min(fit_pair(r.h, raw.tl.y, raw.bl.y), fit_pair(r.h, raw.tr.y, raw.br.y))
+    raw.scaled(std.f64.min(wide, tall))
+}
+
+fn Radii.scaled(r: Radii, k: f64) -> Radii {
+    Radii { tl: canvas.pt(r.tl.x * k, r.tl.y * k), tr: canvas.pt(r.tr.x * k, r.tr.y * k), br: canvas.pt(r.br.x * k, r.br.y * k), bl: canvas.pt(r.bl.x * k, r.bl.y * k) }
+}
+
+fn shaved(p: canvas.Pt, x: f64, y: f64) -> canvas.Pt {
+    if p.x <= 0.0 || p.y <= 0.0 || p.x - x <= 0.0 || p.y - y <= 0.0 { canvas.pt(0.0, 0.0) } else { canvas.pt(p.x - x, p.y - y) }
+}
+
+fn Radii.inside(r: Radii, by: web.box.Sides) -> Radii {
+    Radii { tl: shaved(r.tl, by.left, by.top), tr: shaved(r.tr, by.right, by.top), br: shaved(r.br, by.right, by.bottom), bl: shaved(r.bl, by.left, by.bottom) }
+}
+
+fn Radii.is_sharp(r: Radii) -> bool { r.tl.x <= 0.0 && r.tr.x <= 0.0 && r.br.x <= 0.0 && r.bl.x <= 0.0 }
+
+pub fn rect_steps(r: web.picture.Rect) -> Vec<web.picture.Step> {
+    [.Move { x: r.x, y: r.y }, .Line { x: r.x + r.w, y: r.y }, .Line { x: r.x + r.w, y: r.y + r.h }, .Line { x: r.x, y: r.y + r.h }, .Close]
+}
+
+fn rounded(r: web.picture.Rect, c: Radii) -> Vec<web.picture.Step> {
+    if c.is_sharp() { return rect_steps(r) }
+    let k = 1.0 - BEND
+    let right = r.x + r.w
+    let low = r.y + r.h
+    [
+        .Move { x: r.x + c.tl.x, y: r.y }
+        .Line { x: right - c.tr.x, y: r.y }
+        .Cubic { ax: right - c.tr.x * k, ay: r.y, bx: right, by: r.y + c.tr.y * k, x: right, y: r.y + c.tr.y }
+        .Line { x: right, y: low - c.br.y }
+        .Cubic { ax: right, ay: low - c.br.y * k, bx: right - c.br.x * k, by: low, x: right - c.br.x, y: low }
+        .Line { x: r.x + c.bl.x, y: low }
+        .Cubic { ax: r.x + c.bl.x * k, ay: low, bx: r.x, by: low - c.bl.y * k, x: r.x, y: low - c.bl.y }
+        .Line { x: r.x, y: r.y + c.tl.y }
+        .Cubic { ax: r.x, ay: r.y + c.tl.y * k, bx: r.x + c.tl.x * k, by: r.y, x: r.x + c.tl.x, y: r.y }
+        .Close
+    ]
+}
+
+fn oval(x: f64, y: f64, rx: f64, ry: f64) -> Vec<web.picture.Step> {
+    let corner = canvas.pt(rx, ry)
+    rounded(web.picture.Rect { x: x - rx, y: y - ry, w: rx * 2.0, h: ry * 2.0 }, Radii { tl: corner, tr: corner, br: corner, bl: corner })
+}
+
+fn faded(c: web.style.Rgba, k: f64) -> web.style.Rgba { web.style.Rgba { r: c.r, g: c.g, b: c.b, a: c.a * k } }
+
+fn linear(degrees: f64, area: web.picture.Rect, stops: [web.style.Stop]) -> web.picture.Paint {
+    let turn = degrees * std.f64.PI / 180.0
+    let dx = std.f64.sin(turn)
+    let dy = -std.f64.cos(turn)
+    let half = (std.f64.abs(area.w * dx) + std.f64.abs(area.h * dy)) * 0.5
+    let cx = area.x + area.w * 0.5
+    let cy = area.y + area.h * 0.5
+    .Linear { x0: cx - dx * half, y0: cy - dy * half, x1: cx + dx * half, y1: cy + dy * half, stops: stops.to_vec() }
+}
+
+fn far_corner(area: web.picture.Rect, x: f64, y: f64) -> f64 {
+    let w = std.f64.max(x - area.x, area.x + area.w - x)
+    let h = std.f64.max(y - area.y, area.y + area.h - y)
+    std.f64.sqrt(w * w + h * h)
+}
+
+fn gradient(fill: web.style.Fill, area: web.picture.Rect) -> Option<web.picture.Paint> {
+    match fill {
+        .Color(color) => if color.a > 0.0 { .Some(.Color(color)) } else { .None }
+        .Linear { degrees, stops } => .Some(linear(degrees, area, stops))
+        .Radial { x, y, rx, ry, stops } => {
+            let cx = area.x + resolve(x, area.w)
+            let cy = area.y + resolve(y, area.h)
+            let far = far_corner(area, cx, cy)
+            let wide = if rx is .Auto { far } else { resolve(rx, area.w) }
+            let tall = if ry is .Auto { far } else { resolve(ry, area.h) }
+            .Some(.Radial { x: cx, y: cy, rx: std.f64.max(wide, 0.01), ry: std.f64.max(tall, 0.01), stops: stops.clone() })
+        }
+        .Image { .. } => .None
+    }
+}
+
+fn fitted(fit: web.style.ObjectFit, area: web.picture.Rect, natural: web.box.Natural, x: web.style.Length, y: web.style.Length) -> web.picture.Rect {
+    let kx = area.w / natural.width
+    let ky = area.h / natural.height
+    let k = match fit {
+        .Fill => return area
+        .Contain => std.f64.min(kx, ky)
+        .Cover => std.f64.max(kx, ky)
+        .None => 1.0
+    }
+    let w = natural.width * k
+    let h = natural.height * k
+    web.picture.Rect { x: area.x + resolve(x, area.w - w), y: area.y + resolve(y, area.h - h), w, h }
+}

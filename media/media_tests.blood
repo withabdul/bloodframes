@@ -145,13 +145,10 @@ fn loudness(path: str, from: str, seconds: str) -> f64 needs { std.sys.Process }
     fail Failure { source: path.clone(), reason: "no volume line" }
 }
 
-@derive(Copy)
-struct Plain { size: u64 }
-
-impl bloodframes.Stage for Plain {
-    fn frame(stage: Plain, batch: media.video.Batch, frame: u64) -> canvas.Image {
-        let c = canvas.Canvas.new(stage.size, stage.size)
-        c.fill_rect(canvas.Color { r: 0, g: 0, b: 0 }, 0.0, 0.0, stage.size.to_f64(), stage.size.to_f64())
+layer PlainPainter(size: u64): bloodframes.Painter {
+    fn paint(batch: media.video.Batch, frame: u64) -> canvas.Image {
+        let c = canvas.Canvas.new(size, size)
+        c.fill_rect(canvas.Color { r: 0, g: 0, b: 0 }, 0.0, 0.0, size.to_f64(), size.to_f64())
         if batch.image(0, frame) is .Some(img) { c.draw_image(img, 0.0, 0.0) }
         c.into_image()
     }
@@ -174,7 +171,7 @@ test "a film mixes sounds and shows video" {
         assert tracks.len() == 2
         let output = dir.join("out.mp4")?
         let film = bloodframes.Encode { width: 320, height: 320, fps: 30, frames: 90, output: output.clone(), tracks: move tracks }
-        bloodframes.render_stage(film, Plain { size: 320 }, [media.video.Clip { width: 320, height: 320, ..clip_of(silent, 0.5, 1.0, 0.0, 1.0)? }])?
+        provide { PlainPainter(320) } { bloodframes.render_stage(film, [media.video.Clip { width: 320, height: 320, ..clip_of(silent, 0.5, 1.0, 0.0, 1.0)? }])? }
         let info = media.video.probe(output)?
         assert info.has_sound && info.has_picture
         assert std.f64.abs(info.duration - 3.0) < 0.05
