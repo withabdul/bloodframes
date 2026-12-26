@@ -21,12 +21,14 @@ Flex, grid, absolute positions, nesting, variables, `calc()`, gradients, filters
 | `offset-path` | GSAP MotionPathPlugin |
 | `animation-timing-function: linear(...)`, `animation-play-state: paused` | `cubic-bezier()`, `steps()` or GSAP |
 | `::first-letter`, `::first-line`, `::marker` | A `<span>` |
-| SVG `<filter>`, `<pattern>`, `<textPath>`, `<marker>`, `<image>`, `<animate>` | CSS `filter`, repeated shapes, `<img>`, GSAP |
+| SVG `<pattern>`, `<textPath>`, `<marker>`, `<image>`, `<animate>` | Repeated shapes, `<img>`, GSAP |
+| `feImage`, `feTile`, `feConvolveMatrix`, `feDiffuseLighting`, `feSpecularLighting` | Other steps of an SVG `<filter>` |
 
 Things that surprise:
 
 - `body`, headings, `p` and lists have margins, as in a browser. Set them to 0.
 - `<div/>` does not close the element. Write `<div></div>`.
 - In `@keyframes`, use the same transform functions in the same order in each frame.
-- `backdrop-filter`, large `blur()` and many shadows work, but make the render slower.
+- SVG `<filter>` with `filter: url(#id)` works: grain, glow, goo and distortion. GSAP can animate its attributes with `attr: {}`. Use `color-interpolation-filters="sRGB"` for colours as in CSS.
+- `feTurbulence` that changes in each frame, `backdrop-filter`, large `blur()` and many shadows work, but make the render slower.
 - Attributes with a spelling mistake give no finding. Look at the snapshot.
