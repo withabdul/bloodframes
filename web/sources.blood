@@ -1,6 +1,8 @@
 namespace web.sources
 
-pub struct Media { node: u64, path: str, info: media.video.Info, offset: f64, rate: f64, loops: bool }
+pub struct Media { node: u64, path: str, info: media.video.Info, offset: f64, rate: f64, loops: bool, ramp: media.ramp.Ramp = media.ramp.Ramp {} }
+
+pub struct Take { skipped: f64, rate: f64, ramp: media.ramp.Ramp }
 
 pub struct Shelves { shelf: web.compose.Shelf, stills: Vec<web.paint.Source>, by_path: Map<str, u64>, failed: Set<str>, held: u64 }
 
@@ -201,7 +203,7 @@ pub fn volume(document: web.dom.Document, node: u64, mut report: Report) -> f64 
 }
 
 fn check_effects(document: web.dom.Document, node: u64, mut report: Report) {
-    for name in ["data-color-grading", "data-automation", "data-hf-audio-fx"] {
+    for name in ["data-color-grading", "data-hf-audio-fx"] {
         if document.has_attr(node, name) { report.add(.Error, "unsupported-attribute", "`$name` is not supported", report.file.clone(), document.nodes[node].line) }
     }
 }
@@ -224,6 +226,7 @@ pub fn media_files(store: media.assets.Store, document: web.dom.Document, mut re
     let out: Vec<Media> = []
     for node in document.in_order() {
         let tag = document.tag(node)
+        if tag != "video" && tag != "audio" { web.automation.check_unused(document, node, mut report) }
         if tag != "video" && tag != "audio" && tag != "img" { continue }
         check_effects(document, node, mut report)
         if tag == "img" { continue }
@@ -236,11 +239,16 @@ pub fn media_files(store: media.assets.Store, document: web.dom.Document, mut re
         if !document.has_attr(node, "data-start") { report.add(.Warning, "missing-start", "`<$tag>` has no `data-start`, so it starts with its parent clip", file, line) }
         let offset = number(document, node, if document.has_attr(node, "data-media-start") { "data-media-start" } else { "data-playback-start" }, 0.0, 0.0, 1000000.0, mut report)
         let rate = number(document, node, "data-playback-rate", 1.0, 0.1, 10.0, mut report)
+        let ramp = web.automation.read_ramp(document, node, mut report)
+        if ramp.steady() is .Some(speed) {
+            rate = speed
+            ramp = media.ramp.Ramp {}
+        }
         match try probe(store, url) {
             .Ok(found) => {
                 if tag == "video" && !found.1.has_picture { report.add(.Error, "asset", "`$url` has no video", file, line) }
                 if tag == "audio" && !found.1.has_sound { report.add(.Error, "asset", "`$url` has no sound", file, line) }
-                out.push(Media { node, path: found.0.clone(), info: found.1.clone(), offset, rate, loops: document.has_attr(node, "loop") && document.has_attr(node, "data-duration") })
+                out.push(Media { node, path: found.0.clone(), info: found.1.clone(), offset, rate, loops: document.has_attr(node, "loop") && document.has_attr(node, "data-duration"), ramp })
             }
             .Err(failure) => report.failed(failure, url, file, line)
         }
@@ -248,7 +256,24 @@ pub fn media_files(store: media.assets.Store, document: web.dom.Document, mut re
     out
 }
 
-pub fn Media.length(m: Media) -> f64 { std.f64.max((m.info.duration - m.offset) / m.rate, 0.0) }
+pub fn Media.source_seconds(m: Media) -> f64 { std.f64.max(m.info.duration - m.offset, 0.0) }
+
+pub fn Media.length(m: Media) -> f64 { if m.ramp.is_none() { m.source_seconds() / m.rate } else { m.ramp.time_to_play(m.source_seconds()) } }
+
+pub fn Media.take(m: Media, clock: web.clock.Clock, from: f64) -> Take {
+    let scale = clock.rate_around(m.node)
+    let since = from - clock.start_of(m.node)
+    if m.ramp.is_none() { return Take { skipped: since * m.rate * scale, rate: m.rate * scale, ramp: media.ramp.Ramp {} } }
+    let ramp = m.ramp.seen_from(since * scale, scale)
+    Take { skipped: ramp.skipped, rate: 1.0, ramp }
+}
+
+pub fn Take.travelled(t: Take, seconds: f64) -> f64 { if t.ramp.is_none() { seconds * t.rate } else { t.ramp.travelled(seconds) } }
+
+pub fn Media.clip(m: Media, clock: web.clock.Clock, start: f64, duration: f64, width: u64, height: u64) -> media.video.Clip {
+    let take = m.take(clock, start)
+    media.video.Clip { path: m.path.clone(), info: m.info.clone(), start, duration, media_start: m.offset + take.skipped, rate: take.rate, ramp: take.ramp.clone(), loop_from: m.offset, loops: m.loops, width, height }
+}
 
 pub fn lengths_of(found: [Media]) -> Map<u64, f64> {
     let out = Map.new<u64, f64>()

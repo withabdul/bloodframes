@@ -41,6 +41,7 @@ pub fn hint(code: str) -> str {
         "nested-limit" => "Use fewer nested compositions, or put some of them in one file"
         "invalid-variables" => "Write `data-composition-variables` as a JSON list of `{\"id\", \"type\", \"default\"}` and `data-variable-values` as a JSON object"
         "unknown-variable" => "Correct the name, or add it to `data-composition-variables` of the nested file"
+        "invalid-automation" => "Write for example `{\"version\":1,\"lanes\":[{\"target\":\"rate\",\"points\":[{\"t\":0,\"v\":1},{\"t\":2,\"v\":0.5}]}]}`, with `t` in seconds from the start of the clip and `v` from 0.1 to 10"
         "unknown-timing" => "Correct the name. If the attribute is your own, give it a different name"
         "unsupported-list-marker" => "Add `list-style: none` and draw the marker as text or with `::before`"
         "missing-composition" => "Add `data-composition-id`, `data-start=\"0\"`, `data-width`, `data-height` and `data-duration` to one root element"

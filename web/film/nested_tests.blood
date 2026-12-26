@@ -128,13 +128,13 @@ test "nested script and style problems name the nested file" {
     }
 }
 
-test "speed ramps and color grading give clear findings" {
+test "color grading and sound effects give clear findings" {
     provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
         let dir = std.r#test.TempDir.with_prefix("bfgrade")?
         defer dir.close_quiet()
         make(["-f", "lavfi", "-i", "sine=d=1", dir.join("a.wav")?])?
-        let film = Film.open(write_all(dir, [], "<audio id=\"a\" src=\"a.wav\" data-start=\"0\" data-end=\"0.5\" data-volume=\"9\" data-automation='{}'></audio>\n<p id=\"p\" data-start=\"1\">x</p>", "")?, Options { fps: 10 })?
-        assert has(film, "unsupported-attribute", 2) && has(film, "invalid-number", 2) && has(film, "missing-duration", 3)
+        let film = Film.open(write_all(dir, [], "<audio id=\"a\" src=\"a.wav\" data-start=\"0\" data-end=\"0.5\" data-volume=\"9\" data-color-grading='{}'></audio>\n<p id=\"p\" data-start=\"1\">x</p>\n<audio id=\"b\" src=\"a.wav\" data-start=\"0\" data-hf-audio-fx='{}'></audio>", "")?, Options { fps: 10 })?
+        assert has(film, "unsupported-attribute", 2) && has(film, "invalid-number", 2) && has(film, "missing-duration", 3) && has(film, "unsupported-attribute", 4)
         assert film.tracks[0].volume == 3.98 && std.f64.abs(film.tracks[0].duration - 0.5) < 0.001
         film.close()
     }

@@ -124,7 +124,7 @@
       const [width, height] = this._tag === "video" ? ask("video-size", this._id).split(" ").map(Number) : [0, 0];
       return { width, height };
     }
-    get currentTime() { return Math.max(0, bf.now() / 1000 - Number(ask("clip", this._id).split(" ")[0])); }
+    get currentTime() { return Number(ask("media-time", this._id, bf.now() / 1000)); }
     set currentTime(_) { bf.report("error", "media-control", "JavaScript cannot seek media. Use `data-start` and `data-media-start`"); }
     play() { bf.report("warning", "media-control", "`play()` has no effect. Media follows `data-start`"); return Promise.resolve(); }
     pause() {}
