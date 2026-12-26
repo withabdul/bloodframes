@@ -1,0 +1,321 @@
+namespace web.layout
+
+const BASE: str = "body { margin: 0; font: 10px/20px monospace } #root { width: 1000px; height: 500px; position: relative; overflow: hidden } "
+
+fn page_of(css: str, body: str) -> web.cascade.Page {
+    let html = "<style>$css</style><body><div id=root data-composition-id=main data-width=1000 data-height=500 data-duration=10>$body</div></body>"
+    let parsed = web.markup.parse(html, "film.html")
+    let sheets: Vec<web.css.Sheet> = []
+    for source in web.cascade.sheet_sources(parsed.document) {
+        if source is .Embedded { text: sheet, line } { sheets.push(web.css.Sheet.parse(sheet, "film.html", line)) }
+    }
+    web.cascade.Page.new(parsed.document, "film.html", sheets, Map.new<u64, f64>())
+}
+
+fn number(v: f64) -> str {
+    let hundredths = std.f64.round(v * 100.0).to_i64()
+    if hundredths % 100 == 0 { "${hundredths / 100}" } else { "${hundredths.to_f64() / 100.0}" }
+}
+
+fn show(page: web.cascade.Page, tree: web.box.Tree, ids: str) -> str {
+    let rows: Vec<str> = []
+    for id in web.css.split_top(ids, 32) {
+        for b in tree.boxes {
+            if page.document.attr(b.node, "id") != .Some(id.clone()) { continue }
+            let r = b.border_box
+            rows.push("$id ${number(r.x)} ${number(r.y)} ${number(r.w)} ${number(r.h)}")
+        }
+    }
+    std.text.join(rows, ", ")
+}
+
+fn sizes_for(page: web.cascade.Page) -> Map<u64, web.box.Natural> {
+    let out = Map.new<u64, web.box.Natural>()
+    for node in page.order { if page.document.tag(node) == "img" { out.insert(node, web.box.Natural { width: 200.0, height: 100.0 }) } }
+    out
+}
+
+fn placed(css: str, body: str, ids: str) -> str needs { text.Shaper } {
+    let page = page_of("$BASE$css", body)
+    let fonts = text.FontSet.bundled()
+    let tree = arrange(page, page.at(0.0), fonts, sizes_for(page))
+    fonts.close()
+    show(page, tree, ids)
+}
+
+fn runs(css: str, body: str) -> str needs { text.Shaper } {
+    let page = page_of("$BASE$css", body)
+    let fonts = text.FontSet.bundled()
+    let tree = arrange(page, page.at(0.0), fonts, sizes_for(page))
+    fonts.close()
+    let rows: Vec<str> = []
+    for b in tree.boxes { for r in b.runs { rows.push("${number(r.x + r.part.x)} ${number(r.baseline)} ${number(r.part.width)}") } }
+    std.text.join(rows, ", ")
+}
+
+fn expect(css: str, body: str, ids: str, want: str) needs { text.Shaper, std.test.Asserts } {
+    let got = placed(css, body, ids)
+    std.test.assert_eq("$css $body gives $got", got, want.clone())
+}
+
+test "block flow, box sizing and auto margins" {
+    provide { text.Shaper } {
+        expect("#a { height: 30px; margin: 10px; padding: 5px; border: 1px solid red }", "<div id=a></div><div id=b>x</div>", "a b", "a 10 10 980 42, b 0 62 1000 20")
+        expect("#a { width: 200px; height: 50px; padding: 10px; box-sizing: border-box; margin: 0 auto }", "<div id=a><p id=b style='margin:0;height:50%'></p></div>", "a b", "a 400 0 200 50, b 410 10 180 15")
+        expect("#a { width: 50%; min-width: 600px; height: 10px } #b { width: calc(50% - 20px); max-width: 300px; height: 10px; margin-left: auto }", "<div id=a></div><div id=b></div>", "a b", "a 0 0 600 10, b 700 10 300 10")
+        expect("#a { height: 20px; min-height: 40px } #b { height: 100px; max-height: 60px }", "<div id=a></div><div id=b></div>", "a b", "a 0 0 1000 40, b 0 40 1000 60")
+    }
+}
+
+test "margins collapse as CSS 2.1 section 8.3.1 says" {
+    provide { text.Shaper } {
+        expect("div div { height: 10px } #a { margin-bottom: 30px } #b { margin-top: 20px }", "<div id=a></div><div id=b></div>", "a b", "a 0 0 1000 10, b 0 40 1000 10")
+        expect("#a, #b { height: 10px } #a { margin-bottom: 30px } #b { margin-top: -10px }", "<div id=a></div><div id=b></div>", "b", "b 0 30 1000 10")
+        expect("#t { height: 10px } #p { margin-top: 10px } #c { margin-top: 30px; height: 10px; margin-bottom: 25px } #n { height: 5px; margin-top: 5px }", "<div id=t></div><div id=p><div id=c></div></div><div id=n></div>", "p c n", "p 0 40 1000 10, c 0 40 1000 10, n 0 75 1000 5")
+        expect("#t { height: 10px } #p { margin-top: 10px; padding-top: 1px } #c { margin-top: 30px; height: 10px; margin-bottom: 25px } #n { height: 5px }", "<div id=t></div><div id=p><div id=c></div></div><div id=n></div>", "p c n", "p 0 20 1000 41, c 0 51 1000 10, n 0 86 1000 5")
+        expect("#a, #b { height: 10px } #e { margin: 15px 0 25px }", "<div id=a></div><div id=e></div><div id=b></div>", "b", "b 0 35 1000 10")
+        expect("#t { height: 10px } #p { overflow: hidden } #c { margin: 20px 0; height: 10px }", "<div id=t></div><div id=p><div id=c></div></div>", "p c", "p 0 10 1000 50, c 0 30 1000 10")
+        expect("#p { height: 40px } #c { height: 10px; margin-bottom: 90px } #n { height: 5px }", "<div id=p><div id=c></div></div><div id=n></div>", "p n", "p 0 0 1000 40, n 0 40 1000 5")
+    }
+}
+
+test "lines wrap, align and hold inline boxes" {
+    provide { text.Shaper } {
+        expect("#a { width: 60px }", "<div id=a>aaaa bbbb cc</div>", "a", "a 0 0 60 40")
+        assert runs("#a { width: 60px }", "<div id=a>aaaa bbbb cc</div>") == "0 13 54, 0 33 12"
+        assert runs("#a { width: 100px; text-align: center }", "<div id=a>aaaa</div>") == "38 13 24"
+        assert runs("#a { width: 100px; text-align: right }", "<div id=a>aaaa <b></b></div>") == "76 13 24"
+        assert runs("#a { width: 20px; text-align: center }", "<div id=a>aaaaaa</div>") == "0 13 36"
+        assert runs("#a { width: 70px; text-align: justify }", "<div id=a>aaaa bbbb cccc</div>") == "0 13 70, 0 33 24"
+        assert runs("#a { white-space: pre }", "<div id=a>a\n  b</div>") == "0 13 6, 0 33 18"
+        assert runs("#a { width: 30px; white-space: nowrap }", "<div id=a>aaaa bbbb</div>") == "0 13 54"
+        assert runs("#a { width: 40px } i { white-space: nowrap }", "<div id=a>a <i>bbb ccc</i> d</div>") == "0 13 6, 0 53 6, 0 33 42"
+        assert runs("#a { text-transform: uppercase }", "<div id=a>a<br><br>b</div>") == "0 13 6, 0 53 6"
+        expect("#s { padding: 0 5px; border: 1px solid red; margin: 0 3px }", "<div id=a>aa<span id=s>bb</span>cc</div>", "a s", "a 0 0 1000 20, s 15 2 24 15")
+        expect("#a { width: 40px } #s { padding: 0 2px }", "<div id=a>aa <span id=s>bb cc</span></div>", "s", "s 18 3 14 13, s 0 23 14 13")
+        expect("#s { position: relative; left: 4px; top: 50% } #i { position: absolute; right: 0; bottom: 0; width: 3px; height: 3px }", "<div id=a>aa<span id=s>bb<i id=i></i></span></div>", "s i", "s 16 3 12 13, i 25 13 3 3")
+    }
+}
+
+test "inline blocks and pictures sit on the baseline" {
+    provide { text.Shaper } {
+        expect("#b { display: inline-block; width: 30px; height: 40px }", "<div id=a>aa<span id=b></span></div><div id=n>x</div>", "a b n", "a 0 0 1000 47, b 12 0 30 40, n 0 47 1000 20")
+        expect("#b { display: inline-block; padding: 10px }", "<div id=a>aa<span id=b>bb</span>c</div>", "a b", "a 0 0 1000 40, b 12 0 32 40")
+        expect("#b { display: inline-block; max-width: 50px }", "<div id=a><span id=b>aaaa bbbb cccc</span></div>", "b", "b 0 0 50 60")
+        expect("#a { line-height: 0 } #i { width: 50px }", "<div id=a><img id=i></div>", "i", "i 0 0 50 25")
+        expect("img { display: block } #i { height: 40px } #j { max-width: 100px } #k { width: 10px; height: 20px } #l { width: 100%; }", "<div style='width:400px'><img id=i><img id=j><img id=k><img id=l></div>", "i j k l", "i 0 0 80 40, j 0 40 100 50, k 0 90 10 20, l 0 110 400 200")
+    }
+}
+
+test "text metrics round and lead like Chrome" {
+    provide { text.Shaper } {
+        assert runs("#a { font: 16px/normal Inter }", "<div id=a>x</div>") .starts_with("0 16 ")
+        expect("#a { font: 16px/normal Inter }", "<div id=a>x</div>", "a", "a 0 0 1000 20")
+        expect("#a { font: 16px/21px Inter }", "<div id=a>x</div>", "a", "a 0 0 1000 21")
+        assert runs("#a { font: 16px/23px Inter }", "<div id=a>x</div>").starts_with("0 17 ")
+        expect("#b { font-size: 20px; line-height: 40px }", "<div id=a>a<span id=b>b</span></div>", "a", "a 0 0 1000 40")
+    }
+}
+
+const ROW: str = "#f { display: flex; width: 300px; height: 100px } "
+
+test "flex grows and shrinks" {
+    provide { text.Shaper } {
+        expect("$ROW#a { flex: 1 } #b { flex: 2 } #c { width: 60px }", "<div id=f><div id=a></div><div id=b></div><div id=c></div></div>", "a b c", "a 0 0 80 100, b 80 0 160 100, c 240 0 60 100")
+        expect("$ROW#a { width: 200px } #b { width: 200px; flex-shrink: 3 }", "<div id=f><div id=a></div><div id=b></div></div>", "a b", "a 0 0 175 100, b 175 0 125 100")
+        expect("$ROW#a { flex: 1; max-width: 50px } #b { flex: 1 } #c { flex: 1; min-width: 180px }", "<div id=f><div id=a></div><div id=b></div><div id=c></div></div>", "a b c", "a 0 0 50 100, b 50 0 70 100, c 120 0 180 100")
+        expect("$ROW#a { flex-grow: 0.25; width: 100px } #b { width: 100px }", "<div id=f><div id=a></div><div id=b></div></div>", "a b", "a 0 0 125 100, b 125 0 100 100")
+        expect("$ROW#a { flex: 1 } #b { width: 280px }", "<div id=f><div id=a>aaaaaaaa</div><div id=b></div></div>", "a b", "a 0 0 48 100, b 48 0 252 100")
+        expect("$ROW#a { flex: 1; min-width: 0 } #b { width: 280px; flex-shrink: 0 }", "<div id=f><div id=a>aaaaaaaa</div><div id=b></div></div>", "a b", "a 0 0 20 100, b 20 0 280 100")
+        expect("$ROW#a { flex: 0 0 50%; padding: 10px } #b { flex: 0 1 20px; box-sizing: border-box; padding: 0 15px }", "<div id=f><div id=a></div><div id=b></div></div>", "a b", "a 0 0 170 100, b 170 0 30 100")
+        expect("$ROW#f { gap: 10px 20px } #a, #b { flex: 1 }", "<div id=f><div id=a></div><div id=b></div></div>", "a b", "a 0 0 140 100, b 160 0 140 100")
+    }
+}
+
+test "flex justifies, aligns and orders" {
+    provide { text.Shaper } {
+        let two = "<div id=f><div id=a></div><div id=b></div></div>"
+        let size = "$ROW#a, #b { width: 50px; height: 20px } "
+        expect("$size#f { justify-content: center; align-items: center }", two, "a b", "a 100 40 50 20, b 150 40 50 20")
+        expect("$size#f { justify-content: space-between; align-items: flex-end }", two, "a b", "a 0 80 50 20, b 250 80 50 20")
+        expect("$size#f { justify-content: space-around }", two, "a b", "a 50 0 50 20, b 200 0 50 20")
+        expect("$size#f { justify-content: space-evenly }", two, "a b", "a 66.67 0 50 20, b 183.33 0 50 20")
+        expect("$size#f { flex-direction: row-reverse } #a { margin-right: 10px }", two, "a b", "a 240 0 50 20, b 190 0 50 20")
+        expect("$size#a { order: 2 } #b { align-self: center; order: 1 }", two, "a b", "a 50 0 50 20, b 0 40 50 20")
+        expect("$size#a { margin: auto } #b { margin-left: auto }", two, "a b", "a 66.67 40 50 20, b 250 0 50 20")
+        expect("$size#f { width: 60px; justify-content: center } #a, #b { flex-shrink: 0 }", two, "a b", "a -20 0 50 20, b 30 0 50 20")
+        expect("$ROW#f { align-items: baseline } #a { padding-top: 30px } #b { font-size: 10px }", "<div id=f><div id=a>a</div><div id=b>b</div></div>", "a b", "a 0 0 6 50, b 6 30 6 20")
+        expect("$size#f { flex-direction: column; justify-content: flex-end; align-items: center }", two, "a b", "a 125 60 50 20, b 125 80 50 20")
+        expect("$size#f { flex-direction: column-reverse }", two, "a b", "a 0 80 50 20, b 0 60 50 20")
+    }
+}
+
+test "flex wraps and spreads its lines" {
+    provide { text.Shaper } {
+        let three = "<div id=f><div id=a></div><div id=b></div><div id=c></div></div>"
+        let size = "$ROW#f { flex-wrap: wrap } #a, #b, #c { width: 140px; height: 20px } "
+        expect(size, three, "a b c", "a 0 0 140 20, b 140 0 140 20, c 0 50 140 20")
+        expect("$size#f { align-content: center; gap: 10px } #a { flex-grow: 1 }", three, "a b c", "a 0 25 150 20, b 160 25 140 20, c 0 55 140 20")
+        expect("$size#f { height: auto } #c { width: 100% }", three, "f c", "f 0 0 300 40, c 0 20 300 20")
+        expect("$size#a, #b, #c { height: auto }", three, "a c", "a 0 0 140 50, c 0 50 140 50")
+    }
+}
+
+test "flex columns, nesting and percentages" {
+    provide { text.Shaper } {
+        expect("#f { display: flex; flex-direction: column; width: 200px; height: 300px } #b { flex: 1 } #i { height: 50% }", "<div id=f><div id=a>aa</div><div id=b><div id=i></div></div></div>", "a b i", "a 0 0 200 20, b 0 20 200 280, i 0 20 200 140")
+        expect("#f { display: flex; flex-direction: column; gap: 5px; width: 200px }", "<div id=f><div id=a>aa</div>loose text<div id=b>bb</div></div>", "f a b", "f 0 0 200 70, a 0 0 200 20, b 0 50 200 20")
+        expect("#f { display: flex; min-height: 200px; align-items: center; justify-content: center } #a { width: 40px; height: 40px }", "<div id=f><div id=a></div></div>", "f a", "f 0 0 1000 200, a 480 80 40 40")
+        expect("#f { display: flex } #g { display: flex; flex-direction: column; justify-content: space-between } #t { height: 100px; width: 10px } #x, #y { height: 10px; width: 10px }", "<div id=f><div id=t></div><div id=g><div id=x></div><div id=y></div></div></div>", "f g x y", "f 0 0 1000 100, g 10 0 10 100, x 10 0 10 10, y 10 90 10 10")
+        expect("#f { display: flex; width: 300px } #g { display: flex; flex: 1; gap: 10px } #a { flex: 1 }", "<div id=f><div id=g><div id=a>a</div><div id=b>bb</div></div><img id=i></div>", "g a b i", "g 0 0 100 100, a 0 0 78 100, b 88 0 12 100, i 100 0 200 100")
+        expect("#f { display: flex; width: 100px }", "<div id=f><div id=a>aaaa bbbb cccc dddd</div></div>", "f a", "f 0 0 100 40, a 0 0 100 40")
+        expect("#f { display: flex; flex-direction: column; align-items: flex-start }", "<div id=f><div id=a>aaaa</div><img id=i style='width:50px'></div>", "f a i", "f 0 0 1000 45, a 0 0 24 20, i 0 20 50 25")
+    }
+}
+
+test "absolute boxes use every inset case" {
+    provide { text.Shaper } {
+        let one = "<div id=p><div id=a></div></div>"
+        let base = "#p { position: relative; margin: 20px; width: 200px; height: 100px; border: 5px solid red; padding: 10px } #a { position: absolute } "
+        expect("$base#a { inset: 0 }", one, "a", "a 25 25 220 120")
+        expect("$base#a { inset: 10px 20px; margin: 5px }", one, "a", "a 50 40 170 90")
+        expect("$base#a { right: 10px; bottom: 5px; width: 40px; height: 10% }", one, "a", "a 195 128 40 12")
+        expect("$base#a { left: 0; right: 0; top: 0; bottom: 0; margin: auto; width: 100px; height: 20px }", one, "a", "a 85 75 100 20")
+        expect("$base#a { left: 50%; top: 50% }", "<div id=p><div id=a>aa bb</div></div>", "a", "a 135 85 30 20")
+        expect("$base#a { width: 10px; height: 10px }", "<div id=p><div style='height:30px'></div><div id=a></div></div>", "a", "a 35 65 10 10")
+        expect("$base#a { left: 0; right: 0; max-width: 50px; height: 5px }", one, "a", "a 25 35 50 5")
+        expect("$base#p { position: static } #a { right: 0; top: 0; width: 10px; height: 10px }", one, "a", "a 990 0 10 10")
+        expect("$base#p { position: static; transform: rotate(3deg) } #a { right: 0; top: 0; width: 10px; height: 10px }", one, "a", "a 235 25 10 10")
+        expect("$base#a { left: 0; height: 50% }", "<div id=p><img id=a></div>", "a", "a 25 35 120 60")
+        expect("$base#p { display: flex; justify-content: center; align-items: center } #a { width: 20px; height: 20px }", one, "a", "a 125 75 20 20")
+        expect("#a { position: relative; left: 10px; top: -5px; height: 10px } #b { height: 10px }", "<div id=a></div><div id=b></div>", "a b", "a 10 -5 1000 10, b 0 10 1000 10")
+    }
+}
+
+test "single column grid centers and stretches" {
+    provide { text.Shaper } {
+        let one = "<div id=g><div id=a>aa</div></div>"
+        let base = "#g { display: grid; width: 200px; height: 100px } "
+        expect("$base#g { place-items: center }", one, "a", "a 94 40 12 20")
+        expect(base, one, "a", "a 0 0 200 100")
+        expect("$base#g { place-content: center }", one, "a", "a 94 40 12 20")
+        expect("$base#g { row-gap: 10px; align-items: end; justify-items: end }", "<div id=g><div id=a>aa</div><div id=b>b</div></div>", "a b", "a 188 25 12 20, b 194 80 6 20")
+        expect("#g { display: grid; gap: 10px; width: 200px }", "<div id=g><div id=a>aa</div><div id=b>b</div></div>", "g b", "g 0 0 200 50, b 0 30 200 20")
+        expect("$base#a { position: absolute } #g { place-items: center; position: relative }", one, "a", "a 94 40 12 20")
+    }
+}
+
+test "the composition root is the origin" {
+    provide { text.Shaper } {
+        expect("body { margin: 8px }", "<div id=a>x</div>", "root a", "root 0 0 1000 500, a 0 0 1000 20")
+    }
+}
+
+test "boxes keep document order and parents" {
+    provide { text.Shaper } {
+        let page = page_of("${BASE}#f { display: flex } #b { order: -1 } #c { position: absolute }", "<div id=f><div id=a><i id=i>x</i></div><div id=c></div><div id=b></div></div><svg id=s><path id=p></path></svg><div id=h hidden style='display:none'></div>")
+        let fonts = text.FontSet.bundled()
+        let tree = arrange(page, page.at(0.0), fonts, sizes_for(page))
+        let ids = [page.document.attr(b.node, "id") ?? page.document.tag(b.node) for b in tree.boxes]
+        assert ids == ["html", "body", "root", "f", "a", "i", "c", "b", "s"]
+        let above: Vec<i64> = [if b.parent is .Some(v) { v.to_i64() } else { -1 } for b in tree.boxes]
+        assert above == [-1, 0, 1, 2, 3, 4, 3, 3, 2]
+        assert tree.boxes[5].runs.len() == 1
+        fonts.close()
+    }
+}
+
+fn branch(mut rng: noise.Rng, depth: u64, mut out: str) {
+    let count = (rng.next() * 4.0).to_u64()
+    for _ in 0..count {
+        let display = ["block", "inline", "inline-block", "flex", "grid", "none"][(rng.next() * 6.0).to_u64()]
+        let position = ["static", "static", "relative", "absolute"][(rng.next() * 4.0).to_u64()]
+        let size = ["auto", "50%", "40px", "0", "calc(100% - 30px)"]
+        let a = size[(rng.next() * 5.0).to_u64()]
+        let b = size[(rng.next() * 5.0).to_u64()]
+        let direction = ["row", "column", "row-reverse", "column-reverse"][(rng.next() * 4.0).to_u64()]
+        let align = ["center", "stretch", "baseline", "flex-end"][(rng.next() * 4.0).to_u64()]
+        let wrap = if rng.next() < 0.3 { "wrap" } else { "nowrap" }
+        let margin = (rng.next() * 60.0).to_i64() - 20
+        let grow = (rng.next() * 3.0).to_u64()
+        out.push("<div style='display:$display;position:$position;width:$a;height:$b;flex-direction:$direction;align-items:$align;flex-wrap:$wrap;margin:${margin}px;flex-grow:$grow;padding:${grow}px'>")
+        if rng.next() < 0.5 { out.push("some text here") }
+        if rng.next() < 0.1 { out.push("<img>") }
+        if depth > 0 { branch(mut rng, depth - 1, mut out) }
+        out.push("</div>")
+        if rng.next() < 0.3 { out.push(" tail <b>bold</b>") }
+    }
+}
+
+test "random trees always give finite boxes" (seed: u64) {
+    provide { text.Shaper } {
+        let fonts = text.FontSet.bundled()
+        let rng = noise.Rng.new(seed.to_u32() + 1)
+        for _ in 0..12u64 {
+            let body = ""
+            branch(mut rng, 5, mut body)
+            let page = page_of(BASE, body)
+            let tree = arrange(page, page.at(0.0), fonts, sizes_for(page))
+            assert !tree.boxes.is_empty()
+            for i in 0..tree.boxes.len() {
+                let r = tree.boxes[i].border_box
+                assert std.f64.is_finite(r.x) && std.f64.is_finite(r.y) && r.w >= 0.0 && r.h >= 0.0 && std.f64.is_finite(r.w + r.h)
+                if tree.boxes[i].parent is .Some(up) { assert up < i }
+            }
+        }
+        fonts.close()
+    }
+}
+
+test "deep nesting stays fast" {
+    provide { text.Shaper } {
+        let body = ""
+        for i in 0..24u64 { body.push(if i % 2 == 0 { "<div style='display:flex;flex-direction:column'>x" } else { "<div style='display:flex'><p>y</p>" }) }
+        let page = page_of(BASE, body)
+        let fonts = text.FontSet.bundled()
+        let start = std.perf.now_ns()
+        let tree = arrange(page, page.at(0.0), fonts, sizes_for(page))
+        assert tree.boxes.len() == 3 + 24 + 12
+        assert std.perf.now_ns() - start < 1_000_000_000
+        fonts.close()
+    }
+}
+
+fn same(a: web.box.Tree, b: web.box.Tree) -> bool {
+    if a.boxes.len() != b.boxes.len() { return false }
+    for i in 0..a.boxes.len() {
+        let p = a.boxes[i].border_box
+        let q = b.boxes[i].border_box
+        if p.x != q.x || p.y != q.y || p.w != q.w || p.h != q.h || a.boxes[i].runs.len() != b.boxes[i].runs.len() { return false }
+        for j in 0..a.boxes[i].runs.len() {
+            if a.boxes[i].runs[j].x != b.boxes[i].runs[j].x || a.boxes[i].runs[j].baseline != b.boxes[i].runs[j].baseline || a.boxes[i].runs[j].part.width != b.boxes[i].runs[j].part.width { return false }
+        }
+    }
+    true
+}
+
+test "prepared text gives the same boxes on every worker and at every time" {
+    provide { text.Shaper, std.tasks.PoolTasks } {
+        let page = page_of("$BASE@keyframes grow { from { font-size: 10px; width: 80px } to { font-size: 30px; width: 300px } } #a { animation: grow 2s linear } #f { display: flex; gap: 4px }", "<div id=a>some words to wrap <b style='padding:0 3px'>and more</b></div><div id=f><p>one two</p><p>three <img width=20></p></div>")
+        let fonts = text.FontSet.bundled()
+        let naturals = sizes_for(page)
+        let shapes = Shapes.new(page, page.at(0.0), fonts, naturals)
+        let times = [1.5f64, 0.0, 0.7, 3.0, 0.7, 1.5, 0.2, 0.0]
+        let trees = std.tasks.par_map_dynamic(times, 1, { t => arrange_with(page, page.at(t), fonts, naturals, shapes) })
+        for i in 0..times.len() { assert same(trees[i], arrange(page, page.at(times[i]), fonts, naturals)) }
+        assert !same(trees[0], trees[1])
+        fonts.close()
+    }
+}
+
+test "loose text, blocks in inline elements and missing sizes" {
+    provide { text.Shaper } {
+        expect("#b { height: 10px }", "<div id=p>loose <span>text</span><div id=b></div>more</div>", "p b", "p 0 0 1000 50, b 0 20 1000 10")
+        let page = page_of(BASE, "<div>a<span id=s><div id=d>b</div></span></div><img id=i>")
+        let fonts = text.FontSet.bundled()
+        let tree = arrange(page, page.at(0.0), fonts, Map.new<u64, web.box.Natural>())
+        assert show(page, tree, "s d") == "s 0 20 1000 20, d 0 20 1000 20"
+        assert [f.code.clone() for f in tree.findings] == ["block-in-inline", "unknown-size"]
+        fonts.close()
+    }
+}
