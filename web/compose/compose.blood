@@ -301,7 +301,7 @@ pub fn compose(s: Scene, width: u64, height: u64, mut outlines: text.Outlines) -
             if s.tag(parent) != "svg" { w.children[parent].push(at) }
         } else { w.roots.push(at) }
     }
-    for at in 0..count { if s.style(at).display == .Flex { w.children[at].sort_by_key { child => s.style(child).order } } }
+    for at in 0..count { if s.style(at).display is .Flex | .Grid { w.children[at].sort_by_key { child => s.style(child).order } } }
     let film = web.picture.Rect { x: 0.0, y: 0.0, w: width.to_f64(), h: height.to_f64() }
     w.marks.push(.Fill { path: rect_steps(film), paint: .Color(web.style.Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }), even_odd: false })
     if w.backdrop is .Some(at) && s.style(at).visible { paint_fills(s, mut w, s.style(at).background, film, rect_steps(film)) }

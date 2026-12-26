@@ -222,3 +222,13 @@ test "a closed stroke joins its corner" {
     let line = show(20, 20, [.Stroke { path: [.Move { x: 5.0, y: 10.0 }, .Line { x: 15.0, y: 10.0 }], paint: .Color(RED), width: 4.0, round: false }])
     assert alpha(line, 4, 10) == 0 && alpha(line, 5, 10) == 255
 }
+
+test "a huge blur needs no huge memory" {
+    let path = box_steps(0.0, 0.0, 40.0, 40.0)
+    for blur in [2000.0f64, 1.0e7, 1.0e30] {
+        let img = show(40, 40, [.Shadow { path: path.clone(), edge: [], blur, color: RED, inset: false }])
+        assert alpha(img, 20, 20) < 3
+        let soft = show(40, 40, [.Open(web.picture.Layer { filter: [.Blur(blur), .Blur(blur)] }), block(0.0, 0.0, 40.0, 40.0, RED), .Close])
+        assert alpha(soft, 20, 20) < 3
+    }
+}

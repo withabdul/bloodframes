@@ -34,12 +34,17 @@ pub fn number_end(text: str, from: u64) -> u64 {
     i
 }
 
+const MOST_NUMBER: f64 = 1.0e15
+const MOST_LENGTH: f64 = 33554428.0
+
+fn held(v: f64, most: f64) -> f64 { std.f64.clamp(v, -most, most) }
+
 fn digits_value(text: str) -> Option<f64> {
     let negative = text.starts_with("-")
     let plain = if negative || text.starts_with("+") { text[1..text.len()].clone() } else { text.clone() }
     let padded = if plain.starts_with(".") { "0$plain" } else { move plain }
     let value = std.num.parse_f64(padded) catch { std.Malformed => return .None }
-    .Some(if negative { -value } else { value })
+    .Some(held(if negative { -value } else { value }, MOST_NUMBER))
 }
 
 pub fn number(text: str) -> Option<f64> {
@@ -189,9 +194,12 @@ fn expression(text: str, units: Units) -> Option<Term> {
 }
 
 fn single(text: str, units: Units) -> Option<Term> {
+    if is_too_deep(text) { return .None }
     let reader = Reader { text: text.clone(), units }
     let .Some(term) = reader.atom() else { return .None }
-    if reader.at == text.len() { .Some(term) } else { .None }
+    if reader.at != text.len() { return .None }
+    let most = if term.number { MOST_NUMBER } else { MOST_LENGTH }
+    .Some(Term { px: held(term.px, most), percent: held(term.percent, most), number: term.number })
 }
 
 fn length(text: str, units: Units) -> Option<web.style.Length> {

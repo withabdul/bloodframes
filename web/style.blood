@@ -69,6 +69,7 @@ pub enum Filter { Blur(f64), Brightness(f64), Contrast(f64), Saturate(f64), Gray
 
 pub struct Style {
     display: Display = .Inline
+    starts_inline: bool = false
     position: Position = .Static
     visible: bool = true
     z_index: Option<i64> = .None

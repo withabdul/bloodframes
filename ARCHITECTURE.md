@@ -88,6 +88,8 @@ SVG shapes have one source: `web.compose.shape_steps`. The painter uses it, and 
 - A render or a snapshot writes to a `.part-NUMBER` file in the output folder. It gets the final name only after success, so a failure keeps the old file.
 - If a video file is damaged or cut off, and the film needs the missing part, the render stops with an error. A video that is only shorter than its clip keeps its last picture.
 - Scripts cannot load a new file after the first frame. This keeps each render the same.
+- `web/nest.blood` puts each file from `data-composition-src` into the film's document before the other steps. Styles, ids, scripts and variables of a nested file apply only inside its host. A line number of a nested file is `file number * 1048576 + line`, and `web.nest.located` changes it back to a file and a line. Nested files can go 20 levels deep, and the document can have 200000 elements.
+- `script/js/nest.js` gives each nested script its own `document`, `gsap` and variables. `script/js/extras.js` has the observers, `Element.animate` and the other small browser APIs.
 - Scripts have limits: 512 MB of memory with the files that they load, 512 levels of nested elements, 20 seconds for setup and 10 seconds for each frame call. WebGL has a limit of 2 GB for each runtime. All 2D canvases and their pictures together have 512 MB, and one 2D canvas can have 16,777,216 pixels.
 - The program looks for the ANGLE files beside the executable. Without them, WebGL films give a finding.
 

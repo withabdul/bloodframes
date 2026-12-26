@@ -317,18 +317,28 @@ fn Page.collect(mut page: Page, node: u64) -> Vec<web.css.Decl> {
 
 const MAX_VAR_DEPTH: u64 = 12
 
-fn substitute(value: str, vars: Map<str, str>, depth: u64) -> Option<str> {
-    let at = value.find("var(") catch { NotFound => return .Some(value.clone()) }
-    if depth > MAX_VAR_DEPTH { return .None }
-    let close = web.css.closing_paren(value, at + 3)
-    if close >= value.len() { return .None }
-    let parts = web.css.split_top(value[at + 4..close], 44)
-    let found: Option<str> = .None
-    if vars.lookup(parts[0]) is .Some(own) { found = substitute(own, vars, depth + 1) }
-    if found.is_none() && parts.len() > 1 { found = substitute(std.text.join(parts[1..parts.len()].to_vec(), ","), vars, depth + 1) }
-    let .Some(text) = found else { return .None }
-    let .Some(tail) = substitute(value[close + 1..value.len()].clone(), vars, depth) else { return .None }
-    .Some("${value[0..at]}$text$tail")
+const MOST_VARS: u64 = 10_000
+
+fn substitute(value: str, vars: Map<str, str>, depth: u64, mut left: u64) -> Option<str> {
+    let out = ""
+    let from: u64 = 0
+    while from < value.len() {
+        let at = value.find_from("var(", from) catch { NotFound => break }
+        if depth > MAX_VAR_DEPTH || left == 0 { return .None }
+        left -= 1
+        let close = web.css.closing_paren(value, at + 3)
+        if close >= value.len() { return .None }
+        let parts = web.css.split_top(value[at + 4..close], 44)
+        let found: Option<str> = .None
+        if vars.lookup(parts[0]) is .Some(own) { found = substitute(own, vars, depth + 1, mut left) }
+        if found.is_none() && parts.len() > 1 { found = substitute(std.text.join(parts[1..parts.len()].to_vec(), ","), vars, depth + 1, mut left) }
+        let .Some(text) = found else { return .None }
+        out.push(value[from..at])
+        out.push(text)
+        from = close + 1
+    }
+    out.push(value[from..value.len()])
+    .Some(out)
 }
 
 fn Page.style_nodes(mut page: Page, nodes: [u64]) {
@@ -346,7 +356,7 @@ fn Page.style_nodes(mut page: Page, nodes: [u64]) {
         apply(mut draft, page.decls[node], above, page.units, false)
         apply(mut draft, page.decls[node], above, page.units, true)
         if node == page.document.root { page.units = web.css.Units { rem: draft.style.font_size, ..page.units } }
-        if page.check_motions(node, draft) { page.moving[node] = true }
+        if page.check_motions(node, draft, above) { page.moving[node] = true }
         if page.document.tag(node) == "li" && draft.list_markers {
             page.add_finding(finding(.Warning, "unsupported-list-marker", "List markers are not drawn. Set `list-style: none`", page.file, page.document.nodes[node].line))
         }
@@ -367,7 +377,8 @@ fn Page.resolve_decls(mut page: Page, node: u64, parent: Option<u64>) {
             out.push(decl.clone())
             continue
         }
-        let .Some(value) = substitute(decl.value, vars, 0) else {
+        let left = MOST_VARS
+        let .Some(value) = substitute(decl.value, vars, 0, mut left) else {
             page.add_finding(finding(.Error, "undefined-variable", "`${decl.name}: ${decl.value}` uses a custom property that is not defined", page.file, decl.line))
             continue
         }
@@ -420,7 +431,7 @@ fn Page.find_keyframes(page: Page, name: str) -> Option<(u64, u64)> {
     found
 }
 
-fn Page.check_motions(mut page: Page, node: u64, draft: web.css.Draft) -> bool {
+fn Page.check_motions(mut page: Page, node: u64, draft: web.css.Draft, above: web.css.Draft) -> bool {
     let moving = false
     let line = page.document.nodes[node].line
     let notes: Vec<web.dom.Finding> = []
@@ -432,7 +443,7 @@ fn Page.check_motions(mut page: Page, node: u64, draft: web.css.Draft) -> bool {
             continue
         }
         moving = true
-        let stages = stages_of(draft, page.sheets[spot.0].keyframes[spot.1], page.units)
+        let stages = stages_of(draft, above, page.sheets[spot.0].keyframes[spot.1], page.units)
         for s in 1..stages.len() {
             let a = stages[s - 1]
             let b = stages[s]
@@ -445,11 +456,11 @@ fn Page.check_motions(mut page: Page, node: u64, draft: web.css.Draft) -> bool {
     moving
 }
 
-fn stages_of(draft: web.css.Draft, keyframes: web.css.Keyframes, base: web.css.Units) -> Vec<web.css.Draft> {
+fn stages_of(draft: web.css.Draft, above: web.css.Draft, keyframes: web.css.Keyframes, base: web.css.Units) -> Vec<web.css.Draft> {
     let out: Vec<web.css.Draft> = []
     for frame in keyframes.frames {
         let stage = draft.clone()
-        apply(mut stage, frame.decls, draft, base, false)
+        apply(mut stage, frame.decls, above, base, false)
         out.push(move stage)
     }
     out
@@ -460,9 +471,9 @@ fn has_property(frame: web.css.Keyframe, name: str) -> bool {
     false
 }
 
-fn animate(mut d: web.css.Draft, keyframes: web.css.Keyframes, motion: web.css.Motion, progress: f64, base: web.css.Units) {
+fn animate(mut d: web.css.Draft, above: web.css.Draft, keyframes: web.css.Keyframes, motion: web.css.Motion, progress: f64, base: web.css.Units) {
     let under = d.clone()
-    let stages = stages_of(under, keyframes, base)
+    let stages = stages_of(under, above, keyframes, base)
     for name in keyframes.properties {
         let low: Option<u64> = .None
         let high: Option<u64> = .None
@@ -488,11 +499,11 @@ fn Page.draft_at(page: Page, node: u64, above: web.css.Draft, t: f64) -> web.css
     if !page.document.is_element(node) { return d }
     apply(mut d, page.decls[node], above, page.units, false)
     let settled = page.drafts[node].motions
-    let local = std.f64.max(t - page.clock.start_of(node), 0.0)
+    let local = std.f64.max(page.clock.local(node, t), 0.0)
     for i in 0..settled.names.len() {
         if page.find_keyframes(settled.names[i]) is .Some(spot) {
             let motion = settled.at(i)
-            if motion.progress(local) is .Some(progress) { animate(mut d, page.sheets[spot.0].keyframes[spot.1], motion, progress, page.units) }
+            if motion.progress(local) is .Some(progress) { animate(mut d, above, page.sheets[spot.0].keyframes[spot.1], motion, progress, page.units) }
         }
     }
     apply(mut d, page.decls[node], above, page.units, true)

@@ -319,3 +319,23 @@ test "loose text, blocks in inline elements and missing sizes" {
         fonts.close()
     }
 }
+
+test "absolute children stay when their parent was measured first" {
+    provide { text.Shaper } {
+        let mark = "<i id=i style='position:absolute;width:3px;height:3px'></i>"
+        expect("#a { display: inline-block }", "<div id=a>aa$mark</div>", "a i", "a 0 0 12 20, i 12 0 3 3")
+        expect("#f { display: flex }", "<div id=f><div id=a>aa$mark</div></div>", "a i", "a 0 0 12 20, i 12 0 3 3")
+        expect("#f { display: flex } #a { width: 50px }", "<div id=f><div id=a>aa$mark</div></div>", "a i", "a 0 0 50 20, i 12 0 3 3")
+        expect("#a { position: absolute }", "<div id=a>aa$mark</div>", "a i", "a 0 0 12 20, i 12 0 3 3")
+        expect("#a { display: inline-block }", "<div id=a>${mark}aa</div>", "a i", "a 0 0 12 20, i 0 0 3 3")
+        expect("#f { display: flex } #b { height: 10px }", "<div id=f><div id=a>aa${mark}<div id=b></div></div></div>", "a i", "a 0 0 12 30, i 12 0 3 3")
+        expect("#f { display: flex } #a { height: 30px }", "<div id=f><div id=a>$mark</div></div>", "a i", "a 0 0 0 30, i 0 0 3 3")
+    }
+}
+
+test "text with control characters keeps its own shape" {
+    let style = text.TextStyle {}
+    let joined = [text.Item.Text { value: "a\u{7}\u{6}", style: style.clone() }]
+    let split = [text.Item.Text { value: "a", style: style.clone() }, text.Item.Break]
+    assert key_for(joined) != key_for(split)
+}

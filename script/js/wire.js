@@ -13,7 +13,8 @@
     return text.includes("\x1e") || text.includes("\x1f") ? text.replace(/[\x1e\x1f]/g, "") : text;
   };
   const touch = () => { cache.clear(); };
-  const op = (...fields) => { ops.push(fields.join("\x1f")); touch(); };
+  const op = (...fields) => { ops.push(fields.join("\x1f")); touch(); bf.noticed?.(fields); };
+  bf.noticed = null;
   bf.mark = (t) => op("m", t);
   bf.flush = () => {
     for (const node of dirty) {

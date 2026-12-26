@@ -28,11 +28,11 @@
     importNode(node, deep) { return node.cloneNode(deep); }
     hasFocus() { return true; }
   }
-  for (const name of ["createRange", "createTreeWalker", "createNodeIterator", "elementFromPoint", "execCommand", "write", "getSelection"]) Document.prototype[name] = throwing(`document.${name}`);
+  for (const name of ["createRange", "elementFromPoint", "execCommand", "write", "getSelection"]) Document.prototype[name] = throwing(`document.${name}`);
   const document = (globalThis.document = new Document());
   document.readyState = "loading";
   document.currentScript = null;
-  const fonts = { status: "loaded", load: () => Promise.resolve([]), check: () => true, addEventListener() {}, removeEventListener() {}, forEach() {}, add: throwing("document.fonts.add") };
+  const fonts = { status: "loaded", load: () => Promise.resolve([]), check: () => true, addEventListener() {}, removeEventListener() {}, forEach() {} };
   fonts.ready = Promise.resolve(fonts);
   document.fonts = fonts;
 

@@ -281,6 +281,27 @@ test "snapshots in any order show the same picture, also when the canvas keeps i
     }
 }
 
+test "drawing after an await belongs to the same frame, also in a nested file" {
+    provide { std.sys.Host, text.Shaper, script.ScriptHost } {
+        let film = film_of("(async () => { await null; await null; c.reset(); c.fillStyle = 'red'; c.fillRect(t * 40, 0, 10, 10); })()")
+        defer film.close()
+        assert web.advice.as_text(film.findings) == "0 errors, 0 warnings"
+        for t in [1.0f64, 0.5, 1.5] {
+            let img = film.draw_at(t)?
+            let x = (t * 40.0).to_u64()
+            assert img.px[(x + 5) * 4 + 2] == 255 && img.px[(x - 5) * 4 + 2] == 0
+        }
+        let dir = std.r#test.TempDir.with_prefix("bfcanvas")?
+        defer dir.close_quiet()
+        std.sys.Fs.write(dir.join("part.html")?, std.bytes.of_str("<template><div data-composition-id=\"part\" data-width=\"80\" data-height=\"40\" data-duration=\"2\" data-no-timeline><canvas id=\"k\" width=\"80\" height=\"40\" style=\"display:block\"></canvas><script>const k = document.getElementById('k').getContext('2d'); k.fillStyle = 'lime'; k.fillRect(0, 0, 80, 40);</script></div></template>"))?
+        let store = media.assets.Store { folder: dir.path(), cache: "out/gl-cache", rules: media.assets.Rules { offline: true } }
+        let nested = web.film.Film.from_text("<html><body style=\"margin:0\"><div id=\"r\" data-composition-id=\"r\" data-no-timeline data-width=\"80\" data-height=\"40\" data-duration=\"2\"><div id=\"host\" data-composition-id=\"part\" data-composition-src=\"part.html\" data-start=\"0\" data-duration=\"2\"></div></div></body></html>", dir.join("film.html")?, store, 30)
+        defer nested.close()
+        assert web.advice.as_text(nested.findings) == "0 errors, 0 warnings"
+        assert nested.draw_at(1.0)?.px[20 * 80 * 4 + 40 * 4 + 1] == 255
+    }
+}
+
 test "a frame without new drawing shares the last canvas picture" {
     provide { std.sys.Host, text.Shaper, script.ScriptHost } {
         let film = film_of("if (t > 1) return; c.reset(); c.fillStyle = 'red'; c.fillRect(t * 20, 0, 9, 9);")

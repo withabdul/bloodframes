@@ -275,11 +275,88 @@ test "a background runs on across the lines of an inline element" {
     }
 }
 
-test "flex items paint in their order" {
+test "flex and grid items paint in their order" {
     provide { text.Shaper } {
-        let body = "<div id=a style=\"display:flex\"><div id=b style=\"order:2;background:#f00\"></div><div id=c style=\"background:#00f\"></div></div>"
-        let img = shown(body, [at("a", 0.0, 0.0, 60.0, 20.0), at("b", 0.0, 0.0, 30.0, 20.0), at("c", 20.0, 0.0, 30.0, 20.0)])
-        assert is_near(pixel(img, 25, 5), 255, 0, 0)
-        assert is_near(pixel(img, 45, 5), 0, 0, 255)
+        for display in ["flex", "grid"] {
+            let body = "<div id=a style=\"display:$display\"><div id=b style=\"order:2;background:#f00\"></div><div id=c style=\"background:#00f\"></div></div>"
+            let img = shown(body, [at("a", 0.0, 0.0, 60.0, 20.0), at("b", 0.0, 0.0, 30.0, 20.0), at("c", 20.0, 0.0, 30.0, 20.0)])
+            assert is_near(pixel(img, 25, 5), 255, 0, 0)
+            assert is_near(pixel(img, 45, 5), 0, 0, 255)
+        }
+    }
+}
+
+test "dashes run on through the start of a closed shape" {
+    let square: Vec<web.picture.Step> = [.Move { x: 0.0, y: 0.0 }, .Line { x: 10.0, y: 0.0 }, .Line { x: 10.0, y: 10.0 }, .Line { x: 0.0, y: 10.0 }, .Close]
+    let joined = dashed(square, [6.0, 4.0], 3.0, .None)
+    let starts = [step for step in joined if step is .Move { .. }]
+    assert starts.len() == 4
+    assert starts[0] is .Move { x, y } && x == 7.0 && y == 0.0
+    assert std.f64.abs(drawn_length(joined) - 24.0) < 0.001
+    let open = dashed(square[0..4], [6.0, 4.0], 3.0, .None)
+    assert open[0] is .Move { x, y } && x == 0.0 && y == 0.0
+}
+
+test "round caps draw dots for dashes without a length" {
+    provide { text.Shaper } {
+        for (cap, wide) in [("round", true), ("butt", false)] {
+            let img = shown("<svg id=a><path d=\"M10 20H50\" fill=none stroke=\"#f00\" stroke-width=8 stroke-linecap=$cap stroke-dasharray=\"0 20\"/></svg>", [at("a", 0.0, 0.0, 100.0, 60.0)])
+            for x in [10u64, 30] { assert (pixel(img, x, 20) == (255u8, 0u8, 0u8)) == wide }
+            assert is_near(pixel(img, 20, 20), 255, 255, 255)
+        }
+    }
+}
+
+test "very small tiles still cover the box" {
+    provide { text.Shaper } {
+        let img = canvas.Image.blank(2, 1)
+        for i in 0..2u64 {
+            img.px[i * 4 + 3] = 255
+            img.px[i * 4 + (if i == 0 { 2 } else { 0 })] = 255
+        }
+        let shelf = Shelf.new()
+        shelf.sizes.push(web.box.Natural { width: 2.0, height: 1.0 })
+        shelf.urls.insert("x.png", 0)
+        let out = shown_with("<div id=a style=\"transform:translate(-300px,0);background-image:url(x.png)\"></div>", [at("a", 0.0, 0.0, 400.0, 59.0)], shelf, [web.paint.Source.new(img)])
+        assert is_near(pixel(out, 40, 30), 255, 0, 0) && is_near(pixel(out, 41, 30), 0, 0, 255)
+        assert is_near(pixel(out, 99, 58), 0, 0, 255) && is_near(pixel(out, 99, 59), 255, 255, 255)
+    }
+}
+
+fn deepest(open: str, close: str) -> str {
+    let count = web.markup.MOST_LEVELS - 4
+    "${std.text.repeat(open, count)}x${std.text.repeat(close, count)}"
+}
+
+fn mixed(open: str, close: str) -> str {
+    let count = (web.markup.MOST_LEVELS - 4) / 2
+    "${std.text.repeat(open, count)}x${std.text.repeat(close, count)}"
+}
+
+fn drawn_bytes(body: str, fonts: text.FontSet) -> u64 needs { text.Shaper } {
+    let page = page_of(body)
+    let styles = page.at(0.0)
+    let tree = web.layout.arrange(page, styles, fonts, Map.new<u64, web.box.Natural>())
+    let outlines = text.Outlines.new()
+    let shelf = Shelf.new()
+    web.paint.paint(compose(Scene { document: page.document, styles, tree, fonts, shelf }, 100, 60, mut outlines), []).px.len()
+}
+
+test "the deepest allowed trees render on the main thread and on workers" {
+    provide { text.Shaper, std.tasks.PoolTasks } {
+        let fonts = text.FontSet.bundled()
+        let bodies = [
+            deepest("<div>", "</div>"), deepest("<b>", "</b>"), deepest("<b style=\"display:inline-block\">", "</b>")
+            deepest("<div style=\"display:flex\">", "</div>"), deepest("<div style=\"display:flex;flex-direction:column\">", "</div>")
+            deepest("<div style=\"display:grid;place-content:center\">", "</div>"), deepest("<div style=\"position:absolute;opacity:.99;overflow:hidden\">", "</div>")
+            deepest("<div style=\"position:relative;transform:translate(1px,0)\">", "</div>"), deepest("<b style=\"position:relative;filter:blur(0px)\">", "</b>")
+            "<svg width=9 height=9>${deepest("<g opacity=.99>", "</g>")}</svg>", deepest("<b>", "<div></div></b>")
+            mixed("<b style=\"display:inline-block\"><div style=\"display:grid;place-items:center\">", "</div></b>")
+            mixed("<b style=\"position:relative\"><i style=\"position:absolute;display:grid;left:1px\">", "</i></b>")
+            mixed("<div style=\"display:flex;flex-direction:column;align-items:center\"><p style=\"display:flex;flex-wrap:wrap\">", "</p></div>")
+        ]
+        for body in bodies { assert drawn_bytes(body, fonts) == 24000 }
+        assert std.tasks.par_map_dynamic(bodies, 1, { body => drawn_bytes(body, fonts) }) == [24000u64 for _ in bodies]
+        fonts.close()
     }
 }

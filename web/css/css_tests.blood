@@ -146,3 +146,71 @@ test "values blend between keyframes" {
     let turned = mix_transforms(transforms("rotate(0deg) translateX(10px)", units) ?? [], transforms("translateX(10px) rotate(90deg)", units) ?? [], 0.5)
     assert turned[0] is .Matrix(m) && near(m.a, 0.70710) && near(m.b, 0.70710) && near(m.e, 10.0)
 }
+
+fn list_of(value: str) -> Vec<web.style.Transform> { transforms(value, Units {}) ?? [] }
+
+test "transform lists keep their common start and blend the rest as one matrix" {
+    let from = list_of("translateX(50%) rotate(0deg) translateX(10px)")
+    let to = list_of("translateX(100%) rotate(720deg) scale(3)")
+    assert transforms_match(from, to)
+    let mid = mix_transforms(from, to, 0.5)
+    assert mid.len() == 3
+    assert mid[0] is .Translate { x: .Percent(v), .. } && v == 75.0
+    assert mid[1] is .Rotate { degrees: v } && v == 360.0
+    assert mid[2] is .Matrix(m) && near(m.a, 2.0) && near(m.d, 2.0) && near(m.e, 5.0)
+    let late = list_of("rotate(10deg) translateX(50%)")
+    let other = list_of("rotate(30deg) scale(2)")
+    assert !transforms_match(late, other)
+    assert mix_transforms(late, other, 0.25).len() == 2
+}
+
+test "line heights blend between a number and a length" {
+    let a = Draft.new()
+    a.style.font_size = 10.0
+    let b = a.clone()
+    assert a.set("line-height", "2", Units {}) == .Applied && b.set("line-height", "40px", Units {}) == .Applied
+    for (k, want) in [(0.25f64, 25.0f64), (0.5, 30.0), (0.75, 35.0)] {
+        let d = a.clone()
+        d.mix(a, b, "line-height", k)
+        assert d.finish().line_height == .Some(want)
+    }
+}
+
+test "sizes stay above zero when a curve passes its end" {
+    let names = ["padding-left", "width", "row-gap", "border-left-width"]
+    let a = Draft.new()
+    let b = Draft.new()
+    for name in names { assert a.set(name, "10px", Units {}) == .Applied && b.set(name, "0px", Units {}) == .Applied }
+    let d = Draft.new()
+    for name in names { d.mix(a, b, name, 1.5) }
+    for v in [d.style.padding.left, d.style.width, d.style.row_gap, d.style.border.left] { assert v is .Px(n) && n == 0.0 }
+}
+
+test "quotes hide brackets in attribute selectors" {
+    let d = web.markup.parse("<body><p data-k='a]b'>x</p></body>", "a.html").document
+    let list = selectors("p[data-k=\"a]b\"]") ?? []
+    assert [d.text(n) for n in d.in_order() if d.is_element(n) && matches_any(d, n, list)] == ["x"]
+}
+
+test "very deep values are refused" {
+    let many: u64 = 50000
+    assert length("calc${std.text.repeat("(", many)}1px${std.text.repeat(")", many)}", Units {}).is_none()
+    assert length("calc((((1px))))", Units {}) is .Some(.Px(v)) && v == 1.0
+    assert selectors("${std.text.repeat(":not(", many)}a${std.text.repeat(")", many)}").is_none()
+    assert selectors(":not(:not(:not(a)))").is_some()
+}
+
+test "very large values are held" {
+    for text in ["1e999px", "-1e999px", "1e300em", "calc(1e300px * 1e300)"] { assert length(text, Units {}) is .Some(.Px(v)) && std.f64.abs(v) < 1.0e9 }
+}
+
+test "long descendant selectors stay fast in deep trees" {
+    let d = web.markup.parse("<body>${std.text.repeat("<div>", 500)}<p>x</p>", "a.html").document
+    let last = d.in_order().find_index { n => d.tag(n) == "p" } ?? 0
+    let node = d.in_order()[last]
+    let start = std.perf.now_ns()
+    assert !matches_any(d, node, selectors("a${std.text.repeat(" div", 12)} p") ?? [])
+    assert !matches_any(d, node, selectors("a > div${std.text.repeat(" div", 12)} > p") ?? [])
+    assert matches_any(d, node, selectors("body > div${std.text.repeat(" div", 12)} > p") ?? [])
+    assert std.perf.now_ns() - start < 2_000_000_000
+}

@@ -195,3 +195,28 @@ test "broken input never traps" (seed: u64) {
         assert page.at(0.5).len() == page.document.nodes.len()
     }
 }
+
+test "font sizes and inherit inside keyframes use the parent" {
+    let page = page_of("#o { font-size: 20px; line-height: 30px; color: lime; width: 300px } @keyframes size { from, to { font-size: 2em; padding-left: 2em } } @keyframes part { from, to { font-size: 150%; line-height: 1em } } @keyframes same { from, to { color: inherit; width: inherit; line-height: inherit; font-size: inherit } } #n { font-size: 40px; animation: size 1s both } #p { font-size: 40px; animation: part 1s both } #q { font-size: 40px; line-height: 10px; color: red; width: 5px; animation: same 1s both } #outer { font-size: 10px; animation: grow 1s linear both } @keyframes grow { from { font-size: 10px } to { font-size: 30px } } #inner { animation: size 1s both }", "<div id=o><b id=n></b><b id=p></b><b id=q></b></div><div id=outer><b id=inner></b></div>")
+    assert page.findings.is_empty()
+    let styles = page.at(0.5)
+    let n = styles[node_of(page, "n")]
+    assert n.font_size == 40.0
+    assert n.padding.left is .Px(v) && v == 80.0
+    let p = styles[node_of(page, "p")]
+    assert p.font_size == 30.0 && p.line_height == .Some(30.0)
+    let q = styles[node_of(page, "q")]
+    assert q.font_size == 20.0 && q.color.g == 1.0 && q.color.r == 0.0 && q.line_height == .Some(30.0)
+    assert q.width is .Px(v) && v == 300.0
+    assert near(styles[node_of(page, "inner")].font_size, 40.0)
+}
+
+test "variables that grow without end are refused" {
+    let css = ":root { --a: "
+    for i in 0..11u64 { css.push("${std.text.repeat("var(--v$i) ", 10)}; --v$i: ") }
+    css.push("1px } #a { width: var(--a) }")
+    let page = page_of(css, "<div id=a></div>")
+    assert codes(page) == ["undefined-variable"]
+    let long = page_of("#a { font-family: ${std.text.repeat("var(--x, a),", 5000)}b }", "<div id=a></div>")
+    assert long.at(0.0)[node_of(long, "a")].font_family.len() == 5001
+}

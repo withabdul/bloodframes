@@ -72,7 +72,7 @@ fn Reader.number(mut r: Reader, d: [u8]) -> f64 fails { PathError } {
     if digits == 0 { fail .Syntax { at: from } }
     let power = r.exponent(d) - places
     let scaled = if power < 0.0 { value / std.f64.pow(10.0, -power) } else { value * std.f64.pow(10.0, power) }
-    sign * scaled
+    if std.f64.is_finite(scaled) { sign * std.f64.min(scaled, 1.0e15) } else { 0.0 }
 }
 
 fn Reader.flag(mut r: Reader, d: [u8]) -> bool fails { PathError } {

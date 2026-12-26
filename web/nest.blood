@@ -1,0 +1,657 @@
+namespace web.nest
+
+pub const FILE_LINES: u64 = 1048576
+const MOST_LEVELS: u64 = 20
+const MOST_NODES: u64 = 200000
+const ID: str = "data-composition-id"
+const SRC: str = "data-composition-src"
+const DECLARED: str = "data-composition-variables"
+
+pub struct Nested { document: web.dom.Document, files: Vec<str>, findings: Vec<web.dom.Finding> }
+
+struct Source { document: web.dom.Document, file: u64, base: str, tops: Vec<u64>, roots: Vec<u64>, assets: Vec<u64>, levels: u64 }
+
+struct Host { node: u64, above: Vec<str> }
+
+struct Mount { host: u64, scope: web.css.Scope, content: Vec<u64>, styles: Vec<u64>, extra: str }
+
+struct Nest {
+    store: media.assets.Store
+    d: web.dom.Document
+    files: Vec<str>
+    findings: Vec<web.dom.Finding>
+    sources: Map<str, Option<Source>>
+    counts: Map<str, u64>
+    used: Map<str, u64>
+    waiting: Vec<Host>
+    mounts: Vec<Mount>
+    links: Vec<u64>
+    scripts: Vec<u64>
+}
+
+pub fn place(files: [str], line: u64) -> (str, u64) {
+    let file = line / FILE_LINES
+    if file < files.len() { (files[file].clone(), line % FILE_LINES) } else { (files[0].clone(), line) }
+}
+
+pub fn located(files: [str], findings: [web.dom.Finding]) -> Vec<web.dom.Finding> {
+    let out: Vec<web.dom.Finding> = []
+    for f in findings {
+        if f.line < FILE_LINES || files.len() < 2 {
+            out.push(f.clone())
+            continue
+        }
+        let (file, line) = place(files, f.line)
+        out.push(web.dom.Finding { file, line, ..f.clone() })
+    }
+    out
+}
+
+fn names_nesting(name: str) -> bool { name == SRC || name == DECLARED || name == "data-var-text" || name == "data-var-src" }
+
+fn is_plain(d: web.dom.Document) -> bool {
+    let has_template = false
+    let has_root = false
+    for node in d.nodes {
+        if node.kind is .Element { tag, attrs } {
+            if tag == "template" { has_template = true }
+            for attr in attrs {
+                if names_nesting(attr.name) { return false }
+                if attr.name == ID { has_root = true }
+            }
+        }
+    }
+    !(has_template && has_root)
+}
+
+fn Nest.note(mut n: Nest, severity: web.dom.Severity, code: str, message: str, node: u64) {
+    let (file, line) = place(n.files, n.d.nodes[node].line)
+    n.findings.push(web.dom.Finding { severity, code: code.clone(), message: message.clone(), file, line })
+}
+
+fn has_ancestor(d: web.dom.Document, node: u64, tag: str) -> bool {
+    let at = d.nodes[node].parent
+    while at is .Some(above) {
+        if d.tag(above) == tag { return true }
+        at = d.nodes[above].parent
+    }
+    false
+}
+
+fn level_of(d: web.dom.Document, node: u64) -> u64 {
+    let level: u64 = 1
+    let at = d.nodes[node].parent
+    while at is .Some(above) {
+        level += 1
+        at = d.nodes[above].parent
+    }
+    level
+}
+
+fn runs(d: web.dom.Document, node: u64) -> bool {
+    if d.tag(node) != "script" || d.has_attr(node, "nomodule") { return false }
+    let kind = web.css.lower(d.attr(node, "type") ?? "").trim()
+    kind.is_empty() || kind == "module" || kind == "importmap" || kind.ends_with("javascript") || kind.ends_with("ecmascript")
+}
+
+fn is_link(d: web.dom.Document, node: u64) -> bool {
+    if d.tag(node) != "link" { return false }
+    let kind = web.css.lower(d.attr(node, "rel") ?? "").trim()
+    kind == "stylesheet" || kind == "preload" || kind == "modulepreload" || kind == "preconnect"
+}
+
+fn is_asset(d: web.dom.Document, node: u64) -> bool { d.tag(node) == "style" || is_link(d, node) || runs(d, node) }
+
+fn below(d: web.dom.Document, top: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let waiting: Vec<u64> = [top]
+    while (try waiting.pop()) is .Ok(node) {
+        out.push(node)
+        let children = d.nodes[node].children
+        for i in 0..children.len() { waiting.push(children[children.len() - 1 - i]) }
+    }
+    out
+}
+
+fn template_of(d: web.dom.Document, order: [u64]) -> Option<u64> {
+    let first: Option<u64> = .None
+    for node in order {
+        if d.tag(node) != "template" { continue }
+        for inner in below(d, node) { if d.has_attr(inner, ID) { return .Some(node) } }
+        if first.is_none() { first = .Some(node) }
+    }
+    first
+}
+
+fn child_with(d: web.dom.Document, tag: str) -> Option<u64> {
+    for child in d.nodes[d.root].children { if d.tag(child) == tag { return .Some(child) } }
+    .None
+}
+
+fn Source.new(document: web.dom.Document, file: u64, base: str, template: Option<u64>) -> Source {
+    let holder = template ?? child_with(document, "body") ?? document.root
+    let tops = [node for node in document.nodes[holder].children if document.tag(node) != "head"]
+    let roots: Vec<u64> = []
+    let assets: Vec<u64> = []
+    let levels: u64 = 0
+    if template.is_none() || file > 0 {
+        for node in document.in_order() {
+            if !is_asset(document, node) || has_ancestor(document, node, "template") { continue }
+            if template.is_none() || is_link(document, node) { assets.push(node) }
+        }
+    }
+    let own_level = level_of(document, holder)
+    for top in tops {
+        for node in below(document, top) {
+            levels = std.num.max(levels, level_of(document, node) - own_level)
+            if template.is_some() && is_asset(document, node) { assets.push(node) }
+            if document.has_attr(node, ID) { roots.push(node) }
+        }
+    }
+    Source { document: document.clone(), file, base: base.clone(), tops, roots, assets, levels }
+}
+
+fn Nest.load(mut n: Nest, src: str, node: u64) -> Option<Source> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } {
+    if n.sources.lookup(src) is .Some(known) { return known }
+    let found = match try n.read(src) {
+        .Ok(text) => .Some(n.parse(text, src))
+        .Err(failure) => {
+            n.note(.Error, "asset", "`$src` could not be loaded: ${failure.reason}", node)
+            Option.None
+        }
+    }
+    n.sources.insert(src.clone(), found.clone())
+    found
+}
+
+fn Nest.read(n: Nest, src: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } fails { media.Failure } {
+    let path = n.store.locate("", src)?
+    let size = std.sys.Fs.stat(path)?.len catch { _ => fail media.Failure { source: src.clone(), reason: "the file could not be read" } }
+    if size > 16777216 { fail media.Failure { source: src.clone(), reason: "a nested composition can be 16 MB at most" } }
+    std.sys.Fs.read_text(path) catch { _ => fail media.Failure { source: src.clone(), reason: "the composition is not readable UTF-8 text" } }
+}
+
+fn Nest.parse(mut n: Nest, text: str, src: str) -> Source needs { std.sys.Fs } {
+    let file = web.sources.from_sheet(n.files[0], src)
+    let page = web.markup.parse(text, file)
+    n.findings.append_move(page.findings.clone())
+    n.files.push(file)
+    let template = template_of(page.document, page.document.in_order())
+    Source.new(page.document, n.files.len() - 1, n.store.address(src), template)
+}
+
+fn folder_of(path: str) -> str {
+    let end: u64 = 0
+    for i in 0..path.len() {
+        if path.byte(i) == 63 || path.byte(i) == 35 { break }
+        if path.byte(i) == 47 || path.byte(i) == 92 { end = i + 1 }
+    }
+    path[0..end].clone()
+}
+
+fn from_root(path: str) -> str {
+    let kept: Vec<str> = []
+    for part in path.replace("\\", "/").split("/") {
+        if part == ".." { let _ = kept.pop() ?? "" } else if part != "." && !part.is_empty() { kept.push(part.clone()) }
+    }
+    std.text.join(kept, "/")
+}
+
+fn is_relative(url: str) -> bool {
+    if url.is_empty() || url.starts_with("/") || url.starts_with("\\") || url.starts_with("#") || url.starts_with("?") { return false }
+    let colon = url.find(":") catch { NotFound => return true }
+    colon > (url.find("/") ?? url.len())
+}
+
+fn Nest.moved(n: Nest, base: str, given: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } {
+    let url = given.trim()
+    if media.assets.is_remote(base) && !url.starts_with("#") { return media.assets.join_url(base, url) }
+    let folder = folder_of(base)
+    if folder.is_empty() || !is_relative(url) { return given.clone() }
+    let beside = from_root("$folder$url")
+    if url.starts_with("../") || (try n.store.locate("", beside)) is .Ok(_) { beside } else { given.clone() }
+}
+
+fn Nest.moved_css(n: Nest, base: str, css: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } {
+    if !css.contains("url(") { return css.clone() }
+    web.sources.with_urls(css, [n.moved(base, url) for url in web.sources.urls_in(css)])
+}
+
+fn with_child(children: [u64], place: u64, node: u64) -> Vec<u64> {
+    let out = children[0..place].to_vec()
+    out.push(node)
+    out.append_move(children[place..children.len()].to_vec())
+    out
+}
+
+fn Nest.add(mut n: Nest, move kind: web.dom.Kind, parent: Option<u64>, line: u64) -> u64 {
+    n.d.nodes.push(web.dom.Node { kind: move kind, parent, children: [], line })
+    n.d.nodes.len() - 1
+}
+
+fn Nest.transplant(mut n: Nest, source: Source, node: u64, parent: Option<u64>, with_assets: bool) -> u64 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } {
+    let from = source.document.nodes[node].clone()
+    let kind = match from.kind {
+        .Text { value } => web.dom.Kind.Text { value: value.clone() }
+        .Element { tag, attrs } => {
+            let moved = [web.dom.Attr { name: a.name.clone(), value: n.moved_value(source.base, a) } for a in attrs]
+            web.dom.Kind.Element { tag: tag.clone(), attrs: moved }
+        }
+    }
+    let own = n.add(move kind, parent, source.file * FILE_LINES + from.line % FILE_LINES)
+    for child in from.children {
+        if !with_assets && is_asset(source.document, child) { continue }
+        let made = n.transplant(source, child, .Some(own), with_assets)
+        n.d.nodes[own].children.push(made)
+    }
+    own
+}
+
+fn Nest.moved_value(n: Nest, base: str, attr: web.dom.Attr) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } {
+    match attr.name {
+        "src" | "href" | "xlink:href" | "poster" => n.moved(base, attr.value)
+        "style" => n.moved_css(base, attr.value)
+        _ => attr.value.clone()
+    }
+}
+
+fn Nest.unique_id(mut n: Nest, id: str) -> str {
+    let time = (n.used.lookup(id) ?? 0) + 1
+    n.used.insert(id.clone(), time)
+    if (n.counts.lookup(id) ?? 0) > 1 || time > 1 { "${id}__hf$time" } else { id.clone() }
+}
+
+fn Nest.count(mut n: Nest, node: u64) { if n.d.attr(node, ID) is .Some(id) { n.counts.insert(id.clone(), (n.counts.lookup(id) ?? 0) + 1) } }
+
+fn Nest.default_attr(mut n: Nest, node: u64, name: str, value: Option<str>) {
+    if value is .Some(given) && !n.d.has_attr(node, name) { n.d.set_attr(node, name, given) }
+}
+
+fn Nest.add_size(mut n: Nest, node: u64, width: Option<str>, height: Option<str>) {
+    let style = n.d.attr(node, "style") ?? ""
+    let parts: Vec<str> = if style.trim().is_empty() { [] } else { [without_end(style.trim())] }
+    if width is .Some(w) { parts.push("width:$w") }
+    if height is .Some(h) { parts.push("height:$h") }
+    if !parts.is_empty() { n.d.set_attr(node, "style", std.text.join(parts, ";")) }
+}
+
+fn without_end(style: str) -> str { if style.ends_with(";") { style[0..style.len() - 1].clone() } else { style.clone() } }
+
+fn pixels(value: Option<str>) -> Option<str> { if value is .Some(v) { .Some("${v.trim()}px") } else { .None } }
+
+fn Nest.dress_host(mut n: Nest, host: u64, inner: u64) {
+    for name in ["data-width", "data-height", "data-no-timeline"] { n.default_attr(host, name, n.d.attr(inner, name)) }
+    n.default_attr(host, "data-hf-authored-duration", n.d.attr(inner, "data-duration"))
+    let style = n.d.attr(host, "style") ?? ""
+    let width: Option<str> = if style.contains("width") { .None } else { pixels(n.d.attr(host, "data-width")) }
+    let height: Option<str> = if style.contains("height") { .None } else { pixels(n.d.attr(host, "data-height")) }
+    if n.d.has_attr(host, "data-width") && n.d.has_attr(host, "data-height") { n.add_size(host, width, height) }
+}
+
+fn Nest.flatten(mut n: Nest, inner: u64) {
+    let width = pixels(n.d.attr(inner, "data-width")) ?? "100%"
+    let height = pixels(n.d.attr(inner, "data-height")) ?? "100%"
+    n.add_size(inner, .Some(width), .Some(height))
+    for name in [ID, "data-start", "data-duration", "data-end", "data-track-index", "data-track", SRC, DECLARED] { n.d.remove_attr(inner, name) }
+    if n.d.attr(inner, "id") is .Some(id) {
+        n.d.remove_attr(inner, "id")
+        n.d.set_attr(inner, "data-hf-authored-id", id)
+    }
+    n.d.set_attr(inner, "data-hf-inner-root", "true")
+}
+
+fn Nest.source_for(mut n: Nest, host: u64) -> Option<(str, Source)> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } {
+    if n.d.attr(host, SRC) is .Some(given) {
+        let src = given.trim()
+        if src.is_empty() {
+            n.note(.Error, "asset", "`$SRC` needs the path of an HTML file", host)
+            return .None
+        }
+        let key = if media.assets.is_remote(src) { src } else { src.replace("\\", "/") }
+        let .Some(source) = n.load(key, host) else { return .None }
+        return .Some((key, source))
+    }
+    let key = "#${n.d.attr(host, ID) ?? ""}-template"
+    if n.sources.lookup(key) is .Some(.Some(source)) { .Some((key, source)) } else { .None }
+}
+
+fn Nest.mount(mut n: Nest, host: Host) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } {
+    let node = host.node
+    let found = n.source_for(node)
+    let shown = n.d.attr(node, SRC) ?? ""
+    n.d.remove_attr(node, SRC)
+    let .Some(pair) = found else { return }
+    let (key, source) = pair
+    for each in host.above {
+        if each == key {
+            n.note(.Error, "nested-cycle", "`$shown` contains itself: ${std.text.join(host.above, " > ")} > $key", node)
+            return
+        }
+    }
+    if host.above.len() >= MOST_LEVELS {
+        n.note(.Error, "nested-limit", "Compositions can be nested $MOST_LEVELS files deep at most", node)
+        return
+    }
+    if n.d.nodes.len() + source.document.nodes.len() > MOST_NODES {
+        n.note(.Error, "nested-limit", "The nested compositions have more than $MOST_NODES elements together", node)
+        return
+    }
+    if level_of(n.d, node) + source.levels > web.markup.MOST_LEVELS {
+        n.note(.Error, "too-deep", "`$shown` puts elements more than ${web.markup.MOST_LEVELS} levels deep", node)
+        return
+    }
+    let wanted = n.d.attr(node, ID) ?? ""
+    let .Some(root) = chosen_root(source, wanted) else {
+        n.note(.Error, "missing-composition", "`$shown` has no element with `$ID`", node)
+        return
+    }
+    n.fill(node, wanted, root, source, key, host.above)
+}
+
+fn chosen_root(source: Source, wanted: str) -> Option<u64> {
+    for root in source.roots { if (source.document.attr(root, ID) ?? "") == wanted { return .Some(root) } }
+    for root in source.roots { if !source.document.has_attr(root, SRC) { return .Some(root) } }
+    if source.roots.is_empty() { .None } else { .Some(source.roots[0]) }
+}
+
+fn Nest.fill(mut n: Nest, host: u64, wanted: str, root: u64, source: Source, key: str, above: [str]) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } {
+    let own_id = source.document.attr(root, ID) ?? ""
+    let id = n.unique_id(if wanted.is_empty() { own_id } else { wanted })
+    if id != wanted && !wanted.is_empty() { n.d.set_attr(host, "data-hf-original-composition-id", wanted) }
+    n.d.set_attr(host, ID, id)
+    n.d.set_attr(host, "data-composition-file", key)
+    let whole = own_id != wanted || is_host(source.document, root)
+    let content: Vec<u64> = []
+    let inner = host
+    let tops: Vec<u64> = if whole { source.tops.clone() } else { [root] }
+    for top in tops {
+        if is_asset(source.document, top) { continue }
+        content.push(n.transplant(source, top, .Some(host), false))
+    }
+    for top in content {
+        for node in below(n.d, top) { if inner == host && !is_host(n.d, node) && (n.d.attr(node, ID) ?? "") == own_id { inner = node } }
+    }
+    let values = web.variables.Values.new()
+    if n.declared(source.document, source.document.root, host) is .Some(more) { values.add(more) }
+    if n.declared(source.document, root, host) is .Some(more) { values.add(more) }
+    let given = n.given(host)
+    values.add(given)
+    n.d.nodes[host].children = content.clone()
+    let root_id = ""
+    if inner != host {
+        root_id = n.d.attr(inner, "id") ?? ""
+        n.dress_host(host, inner)
+        n.flatten(inner)
+    }
+    if !values.names.is_empty() {
+        n.d.set_attr(host, "data-hf-variables", values.json())
+        for top in content { n.bind(top, values) }
+    }
+    n.d.set_attr(host, "data-hf-inner-id", own_id)
+    if !root_id.is_empty() { n.d.set_attr(host, "data-hf-inner-root-id", root_id) }
+    let scope = web.css.Scope.new(id, own_id, root_id, [])
+    let extra = "${values.rule(scope.host)}${given.rule("${scope.host}, ${scope.inner}")}"
+    if inner == host { scope.inner = scope.host.clone() }
+    let styles = n.take_assets(source, id)
+    n.mounts.push(Mount { host, scope: move scope, content: content.clone(), styles, extra })
+    let chain = above.to_vec()
+    chain.push(key.clone())
+    for top in content { for node in below(n.d, top) { if n.is_empty_host(node) { n.waiting.push(Host { node, above: chain.clone() }) } } }
+}
+
+fn is_host(d: web.dom.Document, node: u64) -> bool { d.has_attr(node, SRC) }
+
+fn Nest.is_empty_host(n: Nest, node: u64) -> bool {
+    if is_host(n.d, node) { return true }
+    let .Some(id) = n.d.attr(node, ID) else { return false }
+    for child in n.d.nodes[node].children { if n.d.is_element(child) { return false } }
+    n.sources.contains("#$id-template")
+}
+
+fn Nest.take_assets(mut n: Nest, source: Source, id: str) -> Vec<u64> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } {
+    let styles: Vec<u64> = []
+    for asset in source.assets {
+        let node = n.transplant(source, asset, .None, true)
+        match n.d.tag(node) {
+            "style" => {
+                for text in n.d.nodes[node].children.clone() {
+                    let css = n.moved_css(source.base, n.d.text(text))
+                    n.d.nodes[text].kind = .Text { value: css }
+                }
+                styles.push(node)
+            }
+            "link" => n.links.push(node)
+            _ => {
+                if !n.d.has_attr(node, "src") { n.d.set_attr(node, "data-hf-mount", id) }
+                n.scripts.push(node)
+            }
+        }
+    }
+    styles
+}
+
+fn Nest.values_problem(mut n: Nest, name: str, node: u64) { n.note(.Warning, "invalid-variables", "`$name` is not valid JSON of the right kind, so it is not used", node) }
+
+fn Nest.declared(mut n: Nest, d: web.dom.Document, node: u64, near: u64) -> Option<web.variables.Values> {
+    let .Some(text) = d.attr(node, DECLARED) else { return .None }
+    let found = web.variables.defaults(text)
+    if found.is_none() { n.values_problem(DECLARED, near) }
+    found
+}
+
+fn Nest.given(mut n: Nest, host: u64) -> web.variables.Values {
+    let .Some(text) = n.d.attr(host, "data-variable-values") else { return web.variables.Values.new() }
+    let .Some(found) = web.variables.object(text) else {
+        n.values_problem("data-variable-values", host)
+        return web.variables.Values.new()
+    }
+    found
+}
+
+fn Nest.bind(mut n: Nest, top: u64, values: web.variables.Values) {
+    for node in below(n.d, top) {
+        if n.d.attr(node, "data-var-text") is .Some(name) && values.text(name.trim()) is .Some(text) { n.set_own_text(node, text) }
+        if n.d.attr(node, "data-var-src") is .Some(name) && values.address(name.trim()) is .Some(url) {
+            let tag = n.d.tag(node)
+            let fits = tag == "img" || tag == "video" || tag == "audio" || tag == "source"
+            let scheme = web.css.lower(url[0..(if is_relative(url) || url.starts_with("/") { 0 } else { url.find(":") ?? 0 })])
+            if fits && (scheme.is_empty() || scheme == "http" || scheme == "https" || scheme == "blob") { n.d.set_attr(node, "src", url) } else {
+                n.note(.Warning, "invalid-variables", "`data-var-src=\"$name\"` on `<$tag>` is not used. It needs a media element and a path, http or https address", node)
+            }
+        }
+    }
+}
+
+fn Nest.set_own_text(mut n: Nest, node: u64, text: str) {
+    let written = false
+    for child in n.d.nodes[node].children.clone() {
+        if n.d.is_element(child) { continue }
+        n.d.nodes[child].kind = .Text { value: if written { "" } else { text.clone() } }
+        written = true
+    }
+    if written { return }
+    let made = n.add(.Text { value: text.clone() }, .Some(node), n.d.nodes[node].line)
+    n.d.nodes[node].children = with_child(n.d.nodes[node].children, 0, made)
+}
+
+fn Nest.bind_film(mut n: Nest) {
+    let values = web.variables.Values.new()
+    for node in n.d.in_order() {
+        if has_ancestor(n.d, node, "template") { continue }
+        if n.declared(n.d, node, node) is .Some(more) { values.add(more) }
+    }
+    if values.names.is_empty() { return }
+    n.d.set_attr(n.d.root, "data-hf-variables", values.json())
+    n.bind(n.d.root, values)
+    let style = n.style_of(values.rule(":root"), 1)
+    let at = child_with(n.d, "head") ?? n.d.root
+    n.d.nodes[style].parent = .Some(at)
+    n.d.nodes[at].children = with_child(n.d.nodes[at].children, 0, style)
+}
+
+fn Nest.style_of(mut n: Nest, css: str, line: u64) -> u64 {
+    let style = n.add(.Element { tag: "style", attrs: [] }, .None, line)
+    let text = n.add(.Text { value: css.clone() }, .Some(style), line)
+    n.d.nodes[style].children.push(text)
+    style
+}
+
+fn Nest.to_head(mut n: Nest, node: u64) {
+    let at = child_with(n.d, "head") ?? n.d.root
+    n.d.nodes[node].parent = .Some(at)
+    let children = n.d.nodes[at].children.clone()
+    let place = children.len()
+    for i in 0..children.len() { if n.d.tag(children[i]) == "body" { place = std.num.min(place, i) } }
+    n.d.nodes[at].children = with_child(children, place, node)
+}
+
+fn Nest.add_unless_known(mut n: Nest, nodes: [u64], name: str, in_head: bool) {
+    let known = Set.new<str>()
+    let tag = if in_head { "link" } else { "script" }
+    for node in n.d.in_order() { if n.d.tag(node) == tag && n.d.attr(node, name) is .Some(url) { known.insert(url) } }
+    let body = child_with(n.d, "body") ?? n.d.root
+    for node in nodes {
+        if n.d.attr(node, name) is .Some(url) && !known.insert(url) { continue }
+        if in_head { n.to_head(node) } else {
+            n.d.nodes[node].parent = .Some(body)
+            n.d.nodes[body].children.push(node)
+        }
+    }
+}
+
+fn Nest.finish(mut n: Nest) {
+    n.separate_drawings()
+    let links = std.mem.take(mut n.links)
+    n.add_unless_known(links, "href", true)
+    let mounts = std.mem.take(mut n.mounts)
+    for m in mounts {
+        for style in m.styles {
+            for text in n.d.nodes[style].children.clone() {
+                let css = m.scope.sheet(n.d.text(text))
+                n.d.nodes[text].kind = .Text { value: css }
+            }
+            n.to_head(style)
+        }
+        if m.extra.is_empty() { continue }
+        let style = n.style_of(m.extra, n.d.nodes[m.host].line)
+        n.to_head(style)
+    }
+    let scripts = std.mem.take(mut n.scripts)
+    let remote = [node for node in scripts if media.assets.is_remote(n.d.attr(node, "src") ?? "")]
+    let own = [node for node in scripts if !media.assets.is_remote(n.d.attr(node, "src") ?? "")]
+    n.add_unless_known(remote, "src", false)
+    n.add_unless_known(own, "src", false)
+}
+
+fn Nest.own_nodes(n: Nest, content: [u64]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let waiting = content.to_vec()
+    while (try waiting.pop()) is .Ok(node) {
+        out.push(node)
+        if n.d.has_attr(node, "data-composition-file") { continue }
+        for child in n.d.nodes[node].children { waiting.push(child) }
+    }
+    out
+}
+
+fn Nest.separate_drawings(mut n: Nest) {
+    let times = Map.new<str, u64>()
+    for node in n.d.in_order() { if n.d.attr(node, "id") is .Some(id) { times.insert(id.clone(), (times.lookup(id) ?? 0) + 1) } }
+    for i in 0..n.mounts.len() {
+        let owned = n.own_nodes(n.mounts[i].content)
+        let id = n.d.attr(n.mounts[i].host, ID) ?? ""
+        let changed: Vec<str> = []
+        for node in owned {
+            let .Some(own) = n.d.attr(node, "id") else { continue }
+            if (times.lookup(own) ?? 0) < 2 || !has_ancestor(n.d, node, "svg") { continue }
+            n.d.set_attr(node, "data-hf-drawing-id", own)
+            n.d.set_attr(node, "id", "$own--$id")
+            changed.push(own)
+        }
+        if changed.is_empty() { continue }
+        for node in owned { n.point_to_drawings(node, id, changed) }
+        for style in n.mounts[i].styles.clone() {
+            for text in n.d.nodes[style].children.clone() {
+                let css = linked(n.d.text(text), id, changed)
+                n.d.nodes[text].kind = .Text { value: css }
+            }
+        }
+        n.d.set_attr(n.mounts[i].host, "data-hf-drawings", std.text.join(changed, " "))
+        n.mounts[i].scope.drawings = changed
+    }
+}
+
+fn own_link(url: str, id: str, changed: [str]) -> str {
+    for own in changed { if url == "#$own" { return "#$own--$id" } }
+    url.clone()
+}
+
+fn linked(text: str, id: str, changed: [str]) -> str {
+    if !text.contains("url(") { return text.clone() }
+    web.sources.with_urls(text, [own_link(url, id, changed) for url in web.sources.urls_in(text)])
+}
+
+fn Nest.point_to_drawings(mut n: Nest, node: u64, id: str, changed: [str]) {
+    let attrs: Vec<web.dom.Attr> = if n.d.nodes[node].kind is .Element { attrs, .. } { attrs.clone() } else { [] }
+    for attr in attrs {
+        let value = if attr.name == "href" || attr.name == "xlink:href" { own_link(attr.value.trim(), id, changed) } else { linked(attr.value, id, changed) }
+        if value != attr.value { n.d.set_attr(node, attr.name, value) }
+    }
+}
+
+fn Nest.open_template(mut n: Nest) {
+    let order = n.d.in_order()
+    for node in order { if n.d.has_attr(node, ID) && !has_ancestor(n.d, node, "template") { return } }
+    let .Some(template) = template_of(n.d, order) else { return }
+    let body = child_with(n.d, "body") ?? n.d.root
+    let children = std.mem.take(mut n.d.nodes[template].children)
+    for child in children {
+        n.d.nodes[child].parent = .Some(body)
+        n.d.nodes[body].children.push(child)
+    }
+}
+
+fn Nest.keep_templates(mut n: Nest) {
+    for node in n.d.in_order() {
+        if n.d.tag(node) != "template" || n.d.attr(node, "id").is_none() { continue }
+        let id = n.d.attr(node, "id") ?? ""
+        if id.ends_with("-template") { n.sources.insert("#$id", .Some(Source.new(n.d, 0, "", .Some(node)))) }
+    }
+}
+
+pub fn scope_at(d: web.dom.Document, host: u64) -> web.css.Scope {
+    let drawings = web.css.split_top(d.attr(host, "data-hf-drawings") ?? "", 32)
+    web.css.Scope.new(d.attr(host, ID) ?? "", d.attr(host, "data-hf-inner-id") ?? "", d.attr(host, "data-hf-inner-root-id") ?? "", drawings)
+}
+
+pub fn program_text(d: web.dom.Document, script: u64, module: bool) -> str {
+    let code = d.text(script)
+    let .Some(id) = d.attr(script, "data-hf-mount") else { return code }
+    let mount = "__bfMount(${std.json.encode(id)})"
+    if module { "const __hyperframes = $mount.hyperframes;$code" } else { "$mount.run(function (document, gsap, window, __hyperframes) {$code\n});" }
+}
+
+pub fn mounted(parsed: web.dom.Document, path: str, store: media.assets.Store) -> Nested needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } {
+    if is_plain(parsed) { return Nested { document: parsed.clone(), files: [path.clone()], findings: [] } }
+    let n = Nest {
+        store: store.clone(), d: parsed.clone(), files: [path.clone()], findings: [], sources: Map.new<str, Option<Source>>()
+        counts: Map.new<str, u64>(), used: Map.new<str, u64>(), waiting: [], mounts: [], links: [], scripts: []
+    }
+    n.open_template()
+    n.keep_templates()
+    n.bind_film()
+    let hosts: Vec<u64> = []
+    for node in n.d.in_order() {
+        if has_ancestor(n.d, node, "template") { continue }
+        n.count(node)
+        if n.is_empty_host(node) { hosts.push(node) }
+    }
+    for node in hosts { n.waiting.push(Host { node, above: [] }) }
+    let at: u64 = 0
+    while at < n.waiting.len() {
+        n.mount(n.waiting[at].clone())
+        at += 1
+    }
+    n.finish()
+    Nested { document: n.d.renumbered(), files: n.files.clone(), findings: n.findings.clone() }
+}

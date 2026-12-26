@@ -1,6 +1,6 @@
 (() => {
   const bf = globalThis.__bf;
-  const { Array, CustomEvent, Event, Math, Number, Object, Set, String, document } = globalThis;
+  const { Array, Event, Math, Number, Object, Set, String, document } = globalThis;
   let compositions = [];
   let baseline = null;
   let filmTime = -1;
@@ -10,15 +10,14 @@
 
   bf.begin = (text) => {
     const cut = text.indexOf("\x1d");
-    const [file, width, height, root, end] = text.slice(0, cut).split("\x1f");
+    const [file, address, width, height, root, end] = text.slice(0, cut).split("\x1f");
     bf.filmFile = file;
     rootId = root;
     filmEnd = Number(end);
     Object.assign(globalThis, { innerWidth: Number(width), innerHeight: Number(height), outerWidth: Number(width), outerHeight: Number(height) });
     globalThis.screen = { width: Number(width), height: Number(height) };
-    const place = file.replace(/\\/g, "/");
-    globalThis.location = { href: place, pathname: place, search: "", hash: "", protocol: "file:", host: "", hostname: "", origin: "null", toString() { return this.href; } };
-    document.URL = document.baseURI = place;
+    globalThis.location = { href: address, pathname: address.slice(7), search: "", hash: "", protocol: "file:", host: "", hostname: "", origin: "null", toString() { return this.href; } };
+    document.URL = document.baseURI = address;
     globalThis.__timelines ??= {};
     bf.load_document(text.slice(cut + 1));
   };
@@ -42,14 +41,16 @@
     given.forEach((tl, i) => { out[tl?.vars?.id ?? tl?.data ?? (i === 0 ? rootId : String(i))] = tl; });
     return out;
   };
-  const isTimeline = (tl) => tl && typeof tl.totalTime === "function" && typeof tl.pause === "function";
+  const isTimeline = (tl) => tl && (typeof tl.totalTime === "function" || typeof tl.seek === "function") && typeof tl.pause === "function";
   const missing = () => {
     const known = registry();
     return [...document.querySelectorAll("[data-composition-id]")].filter((node) => !node.hasAttribute("data-no-timeline") && !isTimeline(known[node.getAttribute("data-composition-id")]));
   };
   const mayRegister = () => Object.keys(registry()).length > 0 || document.getElementsByTagName("script").some((s) => s.hasAttribute("src") || /timeline|gsap/.test(s.textContent));
   bf.settled = () => {
-    if (missing().length === 0 || !mayRegister()) return "ready";
+    const script = bf.nextScript();
+    if (script !== undefined) return `run ${script}`;
+    if (!bf.isBuilding() && (missing().length === 0 || !mayRegister())) return "ready";
     if (bf.pendingFrames()) {
       bf.flushFrames(0);
       return "more";
@@ -58,8 +59,8 @@
   };
 
   const spanOf = (node) => {
-    const [start, length] = bf.askBlood("clip", node._id).split(" ");
-    return { start: Number(start), length: length === "" ? Infinity : Number(length) };
+    const [start, length, lead, rate] = bf.askBlood("clip", node._id).split(" ");
+    return { start: Number(start), length: length === "" ? Infinity : Number(length), lead: Number(lead), rate: Number(rate) };
   };
   const childrenOf = (tl) => typeof tl.getChildren === "function" ? tl.getChildren(true, true, true) : [];
 
@@ -89,13 +90,13 @@
     compositions = [];
     for (const [id, timeline] of Object.entries(known)) {
       if (!isTimeline(timeline)) continue;
-      const node = document.querySelectorAll("[data-composition-id]").find((n) => n.getAttribute("data-composition-id") === id) ?? null;
+      const node = bf.compositionNode(id);
       const root = id === rootId || (node === rootNode && node !== null);
       if (!node && !root) {
         bf.report("warning", "unknown-timeline", `\`window.__timelines["${id}"]\` has no element with \`data-composition-id="${id}"\``, "");
         continue;
       }
-      const span = root ? { start: 0, length: filmEnd } : spanOf(node);
+      const span = root ? { start: 0, length: filmEnd, lead: 0, rate: 1 } : spanOf(node);
       compositions.push({ timeline, root, span });
     }
     compositions.sort((a, b) => Number(a.root) - Number(b.root));
@@ -117,17 +118,19 @@
     }
     bf.setNow(0);
     bf.startTimers();
-    baseline = { nodes: bf.saveDocument(), clock: bf.saveClock() };
+    baseline = { nodes: bf.saveDocument(), clock: bf.saveClock(), extras: bf.saveExtras() };
+    bf.primed = true;
     filmTime = -1;
     bf.flushPens();
     return bf.flush();
   };
 
   const localTime = (c, t) => {
-    const local = Math.max(0, Math.min(t, c.span.start + c.span.length) - c.span.start);
+    const local = c.span.lead + Math.max(0, Math.min(t, c.span.start + c.span.length) - c.span.start) * c.span.rate;
     const total = Number(c.timeline.totalDuration?.() ?? c.timeline.duration());
     return Math.max(0, Math.min(local, total));
   };
+  const moveTo = (timeline, t, quiet) => { typeof timeline.totalTime === "function" ? timeline.totalTime(t, quiet) : timeline.seek(t, quiet); };
   const show = (t) => {
     bf.presentCanvases();
     bf.mark(t);
@@ -135,26 +138,29 @@
     for (const c of compositions) {
       try {
         c.timeline.pause();
-        c.timeline.totalTime(c.root ? t : localTime(c, t), false);
+        moveTo(c.timeline, c.root ? t : localTime(c, t), false);
       } catch (e) { bf.fault(e); }
     }
     globalThis.__hfThreeTime = t;
-    globalThis.dispatchEvent(new CustomEvent("hf-seek", { detail: { time: t } }));
+    bf.showExtras(t);
+    bf.announce(t);
     filmTime = t;
   };
   bf.seek = (text) => {
     const t = Number(text);
     if (t < filmTime || filmTime < 0) {
       if (filmTime >= 0) {
-        for (const c of compositions) { try { c.timeline.totalTime(0, true); } catch (e) { bf.fault(e); } }
+        for (const c of compositions) { try { moveTo(c.timeline, 0, true); } catch (e) { bf.fault(e); } }
         bf.loadDocument(baseline.nodes);
         bf.loadClock(baseline.clock);
+        bf.loadExtras(baseline.extras);
       }
       show(0);
     }
     if (t > filmTime) show(t);
     bf.flushPens();
-    return bf.flush();
+    const changes = bf.flush();
+    return bf.isDrawing() ? `${changes}${changes ? "\x1e" : ""}w\x1f` : changes;
   };
   bf.fingerprint = () => bf.printOf(document);
 })();

@@ -57,11 +57,11 @@
       for (const item of items) item._detach();
       const at = before ? this._kids.indexOf(before) : this._kids.length;
       this._kids.splice(at, 0, ...items);
-      for (const item of items) {
-        item._parent = this;
-        if (bf.ready && item._tag === "script" && this.isConnected) bf.report("error", "unsupported-script", "A script that is added by JavaScript does not run");
-      }
+      for (const item of items) item._parent = this;
       this._keep();
+      if (bf.ready && this.isConnected) {
+        for (const item of items) for (const node of item._tag === "script" ? [item] : item instanceof Element ? elementsOf(item, (n) => n._tag === "script") : []) bf.scriptAdded(node);
+      }
       return child;
     }
     removeChild(child) {
@@ -230,6 +230,7 @@
     let made = build(ask("html", safe(svg ? `<svg>${html}</svg>` : html)), true);
     if (svg) { made = made[0]._kids.slice(); for (const node of made) node._detach(); }
     for (const node of made) { node._parent = out; out._kids.push(node); }
+    for (const node of elementsOf(out, (n) => n._tag === "script")) node._inert = true;
     return out;
   };
 
@@ -377,7 +378,7 @@
     get hidden() { return this.hasAttribute("hidden"); }
     set hidden(v) { this.toggleAttribute("hidden", Boolean(v)); }
   }
-  for (const name of ["animate", "getAnimations", "attachShadow", "scrollIntoView", "scrollTo", "scrollBy", "requestFullscreen", "setPointerCapture", "checkVisibility"]) Element.prototype[name] = throwing(`Element.${name}`);
+  for (const name of ["attachShadow", "scrollIntoView", "scrollTo", "scrollBy", "requestFullscreen", "setPointerCapture"]) Element.prototype[name] = throwing(`Element.${name}`);
   class HTMLElement extends Element {}
   const CLASSES = {};
   const make = (tag, svg, line) => new (svg ? dom.SVGElement : CLASSES[tag] ?? HTMLElement)(tag, svg, line);

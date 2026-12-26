@@ -27,6 +27,11 @@ fn push_rows(mut out: str, document: web.dom.Document, order: [u64], top: Option
     }
 }
 
+fn page_address(folder: str, name: str) -> str {
+    let path = "$folder/$name".replace("\\", "/").replace("%", "%25").replace("#", "%23").replace("?", "%3F").replace(" ", "%20")
+    if path.starts_with("/") { "file://$path" } else { "file:///$path" }
+}
+
 fn Scripted.opening(s: Scripted) -> str {
     let width: u64 = 0
     let height: u64 = 0
@@ -38,7 +43,8 @@ fn Scripted.opening(s: Scripted) -> str {
         id = c.id.clone()
         end = c.duration ?? 0.0
     }
-    let out = "${s.page.file}\u{1f}$width\u{1f}$height\u{1f}$id\u{1f}$end\u{1d}"
+    let address = page_address(s.assets.store.folder, std.path.file_name_in(std.path.host_flavor(), s.page.file) ?? "")
+    let out = "${s.page.file}\u{1f}$address\u{1f}$width\u{1f}$height\u{1f}$id\u{1f}$end\u{1d}"
     push_rows(mut out, s.page.source, s.page.source.in_order(), .None)
     out
 }
