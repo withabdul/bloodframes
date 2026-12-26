@@ -66,10 +66,10 @@ pub fn hint(code: str) -> str {
         "unknown-size" => "Give the image a CSS `width` and `height`"
         "invalid-font-face" => "Write `font-family: \"Name\"; src: url(file.woff2)`"
         "unsupported-font-descriptor" => "Remove it. Use `font-family`, `src`, `font-weight` and `font-style`"
-        "color-glyph" => "Use an `<img>` or an `<svg>` for color emoji"
+        "color-glyph" => "Use a COLR version of the font (COLRv0 or COLRv1), or remove the font to use the bundled emoji"
         "kept-state" => "Calculate each frame only from the timeline time. Do not keep counters or change earlier values between frames"
-        "missing-font" => "Add an `@font-face`, or use `sans-serif`, `serif` or `monospace`"
         "missing-glyph" => "Add an `@font-face` with a font that has this character"
+        "missing-font" => "Add an `@font-face` for it, or name a bundled font: `sans-serif`, `serif`, `monospace` or `cursive`"
         _ => ""
     }
 }
@@ -77,6 +77,7 @@ pub fn hint(code: str) -> str {
 const SCRIPT_NETWORK: str = "Add `<link rel=\"preload\" href=\"...\">` with this address to the HTML, or use `--allow-script-network` to allow all downloads by scripts"
 
 fn hint_for(f: web.dom.Finding) -> str {
+    if f.code == "missing-glyph" { return text.missing_hint(f.message) }
     if f.code == "asset" && f.message.contains("--allow-script-network") { SCRIPT_NETWORK } else { hint(f.code) }
 }
 

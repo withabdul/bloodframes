@@ -383,6 +383,7 @@ fn filled(document: web.dom.Document, node: u64, name: str) -> Option<str> {
 fn hints(document: web.dom.Document, node: u64) -> Vec<web.css.Decl> {
     let out: Vec<web.css.Decl> = []
     let line = document.nodes[node].line
+    if document.attr(node, "dir") is .Some(way) && (web.css.lower(way) is "rtl" | "ltr") { out.push(web.css.Decl { name: "direction", value: web.css.lower(way), important: false, line }) }
     match document.tag(node) {
         "img" | "video" | "svg" => {
             for name in ["width", "height"] {

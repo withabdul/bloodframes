@@ -24,7 +24,7 @@ pub enum Direction { Row, RowReverse, Column, ColumnReverse }
 pub enum Align { Auto, Start, Center, End, Stretch, Baseline, SpaceBetween, SpaceAround, SpaceEvenly }
 
 @derive(Copy, Eq, Show)
-pub enum TextAlign { Left, Center, Right, Justify }
+pub enum TextAlign { Start, End, Left, Center, Right, Justify }
 
 @derive(Copy, Eq, Show)
 pub enum WhiteSpace { Normal, NoWrap, Pre, PreWrap }
@@ -246,7 +246,8 @@ pub struct Style {
     italic: bool = false
     line_height: Option<f64> = .None
     letter_spacing: f64 = 0.0
-    text_align: TextAlign = .Left
+    text_align: TextAlign = .Start
+    backward: bool = false
     white_space: WhiteSpace = .Normal
     underline: bool = false
     strike: bool = false

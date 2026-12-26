@@ -73,12 +73,18 @@ fn Draft.set_text(mut d: Draft, name: str, value: str, units: Units) -> Option<b
         }
         "text-align" => {
             d.style.text_align = match word {
-                "left" | "start" => .Left
+                "start" => .Start
+                "end" => .End
+                "left" => .Left
                 "center" => .Center
-                "right" | "end" => .Right
+                "right" => .Right
                 "justify" => .Justify
                 _ => return .Some(false)
             }
+        }
+        "direction" => {
+            if word != "ltr" && word != "rtl" { return .Some(false) }
+            d.style.backward = word == "rtl"
         }
         "white-space" => {
             d.style.white_space = match word {

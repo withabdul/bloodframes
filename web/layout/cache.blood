@@ -28,8 +28,8 @@ fn push_style(mut key: str, s: text.TextStyle) {
     key.push("$flags,${std.f64.to_bits(s.size)},${std.f64.to_bits(s.letter_spacing)}\u{2}")
 }
 
-fn key_for(items: [text.Item]) -> str {
-    let key = ""
+fn key_for(items: [text.Item], backward: bool) -> str {
+    let key = if backward { "\u{1}" } else { "" }
     for item in items {
         match item {
             .Text { value, style } => {
@@ -45,11 +45,11 @@ fn key_for(items: [text.Item]) -> str {
     key
 }
 
-fn Work.shape(mut w: Work, scene: Scene, items: [text.Item]) -> text.Paragraph needs { text.Shaper } {
-    if !w.records && scene.shapes.is_none() { return text.Paragraph.new(scene.fonts, items, .Normal) }
-    let key = key_for(items)
+fn Work.shape(mut w: Work, scene: Scene, items: [text.Item], backward: bool) -> text.Paragraph needs { text.Shaper } {
+    if !w.records && scene.shapes.is_none() { return text.Paragraph.directed(scene.fonts, items, .Normal, backward) }
+    let key = key_for(items, backward)
     if scene.shapes is .Some(shapes) && shapes.known.get_view(key) is .Some(found) { return found.to_owned() }
-    let made = text.Paragraph.new(scene.fonts, items, .Normal)
+    let made = text.Paragraph.directed(scene.fonts, items, .Normal, backward)
     if w.records { w.made.insert(move key, made.clone()) }
     made
 }

@@ -273,6 +273,13 @@ fn ink_letters(s: Scene, mut w: Work, run: web.box.TextRun, x: f64, y: f64, fram
     let style = s.styles[run.node]
     let opacity = if w.clipping { 1.0 } else { letters_opacity(s, run.node, holder) }
     if !style.visible || opacity <= 0.0 { return }
+    if s.fonts.is_colored(run.part) && !w.clipping {
+        let ink = if !style.svg_fill_from.is_empty() { web.style.Rgba { a: 1.0 } } else { style.svg_fill ?? web.style.Rgba {} }
+        if opacity < 1.0 { w.open(web.picture.Layer { opacity }) }
+        paint_colored(s, mut w, run, x, y, web.style.Rgba { a: ink.a * style.svg_fill_alpha, ..ink })
+        if opacity < 1.0 { w.close() }
+        return
+    }
     let path: Vec<web.picture.Step> = []
     text_path(s, mut w, run, x, y, mut path)
     if path.is_empty() { return }

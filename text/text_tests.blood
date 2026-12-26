@@ -151,11 +151,11 @@ test "missing families and glyphs are reported once" {
     provide { Shaper } {
         let set = FontSet.bundled()
         let style = look(["Nope", "serif"], 16.0)
-        let p = Paragraph.new(set, [Item.Text { value: "hi 😀😀 漢", style }], .Normal)
+        let p = Paragraph.new(set, [Item.Text { value: "hi 😀 漢漢 \u{e123}", style }], .Normal)
         assert p.notices.len() == 3
         assert p.notices[0] == Notice.MissingFamily { family: "Nope" }
-        assert p.notices[1] == Notice.MissingGlyph { codepoint: 0x1f600 }
-        assert p.notices[2] == Notice.MissingGlyph { codepoint: 0x6f22 }
+        assert p.notices[1] == Notice.MissingGlyph { codepoint: 0x6f22 }
+        assert p.notices[2] == Notice.MissingGlyph { codepoint: 0xe123 }
         set.close()
     }
 }
