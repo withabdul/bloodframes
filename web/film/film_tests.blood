@@ -151,3 +151,18 @@ test "imported sheets load once, in order, from their own folder" {
         }
     }
 }
+
+test "tight letters that overlap have no line inside" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bftight")?
+        defer dir.close_quiet()
+        let path = dir.join("film.html")?
+        std.sys.write_text(path, r#"<div data-composition-id="m" data-no-timeline data-width="160" data-height="40" data-duration="1" style="position:relative;overflow:hidden;background:#fff;width:160px;height:40px"><p style="position:absolute;left:-380px;top:-240px;margin:0;color:#000;font:850 720px/1 Inter;letter-spacing:-0.045em;white-space:nowrap">rf</p></div>"#)?
+        let film = Film.open(path, Options { fps: 10 })?
+        let shot = dir.join("shot.png")?
+        film.snapshot(0.0, shot)?
+        let img = media.images.decode(shot)?
+        for y in 5..16u64 { assert level(img, 20, y) == (0, 0, 0) }
+        film.close()
+    }
+}
