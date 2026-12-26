@@ -296,6 +296,6 @@ pub fn Film.draw_at(mut film: Film, t: f64) -> canvas.Image needs { std.sys.Proc
     img
 }
 
-pub fn Film.snapshot(mut film: Film, t: f64, output: str) needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, text.Shaper, script.ScriptHost } fails { std.sys.IoError, media.Failure } {
+pub fn Film.snapshot(mut film: Film, t: f64, output: str) needs { std.sys.Process, std.sys.Fs, text.Shaper, script.ScriptHost } fails { std.sys.IoError, media.Failure } {
     write_png(film.draw_at(t)?, output)?
 }
