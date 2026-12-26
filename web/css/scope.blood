@@ -1,0 +1,143 @@
+namespace web.css
+
+const ROOT_ID: str = "data-composition-id"
+
+pub struct Scope { host: str, inner: str, id: str, root_id: str, drawings: Vec<str> }
+
+pub fn exact_test(name: str, value: str) -> str { "[$name=\"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\"]" }
+
+pub fn Scope.new(host_id: str, id: str, root_id: str, move drawings: Vec<str>) -> Scope {
+    let host = exact_test(ROOT_ID, host_id)
+    Scope { host: host.clone(), inner: "$host > [data-hf-inner-root]", id: id.clone(), root_id: root_id.clone(), drawings: move drawings }
+}
+
+@derive(Copy, Eq)
+enum Bracket { Root, Timing, Other }
+
+fn bracket_end(text: str, open: u64) -> u64 {
+    let i = open
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == 34 || b == 39 {
+            i = quoted_end(text, i)
+            continue
+        }
+        if b == 93 { return i + 1 }
+        i += 1
+    }
+    text.len()
+}
+
+fn Scope.bracket(scope: Scope, text: str) -> Bracket {
+    if text.len() < 2 { return .Other }
+    let inside = text[1..text.len() - 1].clone()
+    let equals = inside.find("=") catch { NotFound => return .Other }
+    let name = lower(inside[0..equals].trim())
+    if name == "data-start" || name == "data-duration" { return .Timing }
+    if name.starts_with(ROOT_ID) && name.len() <= ROOT_ID.len() + 1 && !name.ends_with("~") && !name.ends_with("|") && !scope.id.is_empty() && unquote(inside[equals + 1..inside.len()].trim()) == scope.id { .Root } else { .Other }
+}
+
+fn Scope.id_test(scope: Scope, name: str) -> Option<str> {
+    let plain = unescape(name)
+    if !scope.root_id.is_empty() && plain == scope.root_id { return .Some(exact_test("data-hf-authored-id", plain)) }
+    for own in scope.drawings { if own == plain { return .Some(exact_test("data-hf-drawing-id", plain)) } }
+    .None
+}
+
+struct Renamed { text: str, has_root: bool }
+
+fn Scope.rename(scope: Scope, selector: str, root: str) -> Renamed {
+    let out = Renamed { text: "", has_root: false }
+    let waiting = ""
+    let after_root = false
+    let i: u64 = 0
+    while i < selector.len() {
+        let b = selector.byte(i)
+        if b == 91 {
+            let end = bracket_end(selector, i)
+            let piece = selector[i..end].clone()
+            i = end
+            match scope.bracket(piece) {
+                .Root => {
+                    if !after_root { out.text.push(root) }
+                    waiting = ""
+                    after_root = true
+                    out.has_root = true
+                }
+                .Timing => { if !after_root { waiting.push(piece) } }
+                .Other => {
+                    out.text.push(std.mem.take(mut waiting))
+                    out.text.push(piece)
+                    after_root = false
+                }
+            }
+            continue
+        }
+        out.text.push(std.mem.take(mut waiting))
+        after_root = false
+        let end = if b == 34 || b == 39 { quoted_end(selector, i) } else if b == 35 { name_end(selector, i + 1) } else { i + 1 }
+        while !selector.is_char_boundary(end) { end += 1 }
+        let piece = selector[i..end].clone()
+        out.text.push(if b == 35 { scope.id_test(piece[1..piece.len()].clone()) ?? piece } else { piece })
+        i = end
+    }
+    out.text.push(waiting)
+    out
+}
+
+pub fn Scope.renamed(scope: Scope, selector: str) -> str { scope.rename(selector, scope.host).text }
+
+fn Scope.selector(scope: Scope, text: str) -> str {
+    if text == "*" || text.is_empty() { return text.clone() }
+    let plain = lower(text)
+    if plain == "html" || plain == "body" || plain == ":root" { return scope.inner.clone() }
+    let own = scope.rename(text, scope.inner)
+    if own.has_root { own.text.clone() } else { "${scope.host} ${own.text}" }
+}
+
+fn holds_rules(prelude: str) -> bool {
+    let kind = lower(split_top(prelude, SPACE)[0])
+    kind == "@media" || kind == "@supports" || kind == "@layer" || kind == "@container"
+}
+
+fn Scope.add(scope: Scope, text: str, mut out: str) {
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        if b < 128 && (is_space(b) || b == 59 || b == 125) {
+            out.push_byte(b)
+            i += 1
+            continue
+        }
+        if text.matches_at(i, "<!--") || text.matches_at(i, "-->") {
+            i += if b == 60 { 4 } else { 3 }
+            continue
+        }
+        let stop = if b == 64 { next_of(text, i, [123, 59]) } else { next_of(text, i, [123]) }
+        let prelude = text[i..stop].clone()
+        if stop >= text.len() || text.byte(stop) == 59 {
+            out.push(prelude)
+            i = stop
+            continue
+        }
+        let end = block_end(text, stop)
+        if b == 64 {
+            out.push(prelude)
+            out.push("{")
+            let body = text[stop + 1..end].clone()
+            if holds_rules(prelude) { scope.add(body, mut out) } else { out.push(body) }
+        } else {
+            out.push(std.text.join([scope.selector(part) for part in split_top(prelude, COMMA)], ", "))
+            for _ in 0..newlines(prelude) { out.push("\n") }
+            out.push(text[stop..end])
+        }
+        if end < text.len() { out.push("}") }
+        i = end + 1
+    }
+}
+
+pub fn Scope.sheet(scope: Scope, text: str) -> str {
+    let out = ""
+    scope.add(without_comments(text), mut out)
+    out
+}

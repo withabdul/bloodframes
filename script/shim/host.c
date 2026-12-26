@@ -81,6 +81,12 @@ static const char gl_js[] = {
 static const char page_js[] = {
 #embed "../js/page.js"
     , 0};
+static const char nest_js[] = {
+#embed "../js/nest.js"
+    , 0};
+static const char extras_js[] = {
+#embed "../js/extras.js"
+    , 0};
 static const char film_js[] = {
 #embed "../js/film.js"
     , 0};
@@ -100,6 +106,8 @@ static const struct {
     {"bf:svg.js", svg_js, sizeof svg_js - 1},
     {"bf:gl.js", gl_js, sizeof gl_js - 1},
     {"bf:page.js", page_js, sizeof page_js - 1},
+    {"bf:nest.js", nest_js, sizeof nest_js - 1},
+    {"bf:extras.js", extras_js, sizeof extras_js - 1},
     {"bf:film.js", film_js, sizeof film_js - 1},
 };
 

@@ -1,0 +1,140 @@
+namespace web.film
+
+const CARD: str = "<!doctype html><html><head><meta charset=\"utf-8\"></head><body><template id=\"card-template\">\n<div id=\"card\" data-composition-id=\"card\" data-width=\"80\" data-height=\"80\" data-duration=\"1\" data-composition-variables='[{\"id\":\"tone\",\"type\":\"color\",\"default\":\"rgb(0, 255, 0)\"}]'>\n<div id=\"box\" class=\"box\"></div>\n<style>#card { background: rgb(40, 40, 40) }\n.box { position: absolute; left: 0; top: 0; width: 20px; height: 20px; background: var(--tone) }</style>\n<script src=\"../gsap.js\"></script>\n<script>const tl = gsap.timeline({ paused: true });\ntl.to(\"#box\", { x: 60, duration: 1, ease: \"none\" }, 0);\nif (window.__hyperframes.getVariables().low) document.getElementById(\"box\").style.top = \"60px\";\nwindow.__timelines = window.__timelines || {}; window.__timelines[\"card\"] = tl;</script></div></template></body></html>"
+
+fn write_all(dir: std.r#test.TempDir, files: [(str, str)], body: str, code: str) -> str needs { std.sys.Fs, script.ScriptHost } fails { std.sys.IoError } {
+    script.ScriptHost.prefer_gl(std.bytes.of_str(std.path.resolve("gl/vendor/win-x64") ?? "").view_of(), 0)
+    std.sys.write_text(dir.join("gsap.js")?, std.sys.Fs.read_text("script/vendor/gsap/gsap.min.js") ?? "")?
+    for each in files { std.sys.write_text(dir.join(each.0)?, each.1)? }
+    let path = dir.join("film.html")?
+    std.sys.write_text(path, "<html><head><style>body { margin: 0 } .box { background: rgb(255, 0, 255) }</style></head><body><div id=\"main\" data-composition-id=\"main\" data-start=\"0\" data-width=\"160\" data-height=\"80\" data-duration=\"3\" style=\"position:relative;width:160px;height:80px;background:#000\">\n$body\n</div><script src=\"gsap.js\"></script><script>const main = gsap.timeline({ paused: true });\n$code\nwindow.__timelines = window.__timelines || {}; window.__timelines[\"main\"] = main;</script></body></html>")?
+    path
+}
+
+fn paint_is(img: canvas.Image, x: u64, y: u64, want: (u64, u64, u64)) -> bool {
+    let (r, g, b) = level(img, x, y)
+    !off(r, want.0) && !off(g, want.1) && !off(b, want.2)
+}
+
+fn distance(a: canvas.Image, b: canvas.Image) -> f64 {
+    let sum: u64 = 0
+    let count = std.num.min(a.px.len(), b.px.len())
+    for i in 0..count { sum += std.num.max(a.px[i], b.px[i]).to_u64() - std.num.min(a.px[i], b.px[i]).to_u64() }
+    sum.to_f64() / count.to_f64()
+}
+
+fn wrong_shuffled(move film: Film, dir: std.r#test.TempDir) -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, std.sys.Stdio, std.tasks.Tasks, text.Shaper, script.ScriptHost } fails { std.sys.IoError, pipeline.RenderError, media.Failure } {
+    let wrong: Vec<str> = []
+    let straight: Vec<canvas.Image> = []
+    for i in 0..film.frames { straight.push(film.draw_at(i.to_f64() / 10.0)?) }
+    for i in 0..film.frames {
+        let frame = (i * 17 + 5) % film.frames
+        if film.draw_at(frame.to_f64() / 10.0)?.px != straight[frame].px { wrong.push("shuffled $frame") }
+    }
+    let output = dir.join("film.mp4")?
+    for f in film.render(output)? { wrong.push(f.message.clone()) }
+    make(["-i", dir.join("film.mp4")?, dir.join("shot%03d.png")?])?
+    for i in 0..straight.len() {
+        let number = "${i + 1}"
+        let name = "shot${"000"[0..3 - number.len()]}$number.png"
+        if distance(media.images.decode(dir.join(name)?)?, straight[i]) > 4.0 { wrong.push("render $i") }
+    }
+    wrong
+}
+
+test "nested files keep their own time, styles, ids and variables" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfnest")?
+        defer dir.close_quiet()
+        std.sys.Fs.make_dir_all(dir.join("parts")?)?
+        let body = "<div id=\"one\" data-composition-id=\"card\" data-composition-src=\"parts/card.html\" data-start=\"0.5\" data-duration=\"2\" data-variable-values='{\"tone\":\"rgb(255, 0, 0)\"}' style=\"position:absolute;left:0;top:0\"></div>\n<div id=\"two\" data-composition-id=\"card\" data-composition-src=\"parts/card.html\" data-start=\"1\" data-duration=\"1\" data-playback-rate=\"2\" data-variable-values='{\"low\":true}' style=\"position:absolute;left:80px;top:0\"></div>\n<div id=\"box\" class=\"box\" style=\"position:absolute;left:30px;top:30px;width:20px;height:20px\"></div>"
+        let film = Film.open(write_all(dir, [("parts/card.html", CARD)], body, "main.to('#box', { y: 20, duration: 1, ease: 'none' }, 2);")?, Options { fps: 10 })?
+        assert web.advice.as_text(film.findings) == "0 errors, 0 warnings"
+        let early = film.draw_at(0.2)?
+        assert paint_is(early, 10, 10, (0, 0, 0)) && paint_is(early, 40, 40, (255, 0, 255))
+        let running = film.draw_at(1.0)?
+        assert paint_is(running, 40, 10, (255, 0, 0)) && paint_is(running, 20, 10, (40, 40, 40)) && paint_is(running, 90, 70, (0, 255, 0))
+        let fast = film.draw_at(1.25)?
+        assert paint_is(fast, 120, 70, (0, 255, 0)) && paint_is(fast, 90, 70, (40, 40, 40))
+        let held = film.draw_at(2.2)?
+        assert paint_is(held, 70, 10, (255, 0, 0)) && paint_is(held, 150, 70, (0, 0, 0)) && paint_is(held, 40, 53, (255, 0, 255))
+        assert paint_is(film.draw_at(2.6)?, 70, 10, (0, 0, 0))
+        assert wrong_shuffled(move film, dir)? == []
+    }
+}
+
+test "nested levels add their offsets and in-points" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfdeep")?
+        defer dir.close_quiet()
+        std.sys.Fs.make_dir_all(dir.join("parts")?)?
+        let middle = "<template><div data-composition-id=\"middle\" data-width=\"80\" data-height=\"80\" data-duration=\"3\"><div id=\"inner\" data-composition-id=\"card\" data-composition-src=\"parts/card.html\" data-start=\"1\" data-duration=\"1\"></div><script>window.__timelines = window.__timelines || {}; window.__timelines.middle = gsap.timeline({ paused: true });</script></div></template>"
+        let body = "<div id=\"outer\" data-composition-id=\"middle\" data-composition-src=\"parts/middle.html\" data-start=\"1\" data-duration=\"2\" data-playback-start=\"0.5\"></div>"
+        let film = Film.open(write_all(dir, [("parts/card.html", CARD), ("parts/middle.html", middle)], body, "")?, Options { fps: 10 })?
+        assert web.advice.as_text(film.findings) == "0 errors, 0 warnings"
+        assert paint_is(film.draw_at(1.4)?, 10, 10, (0, 0, 0))
+        assert paint_is(film.draw_at(2.0)?, 40, 10, (0, 255, 0))
+        assert paint_is(film.draw_at(2.6)?, 70, 10, (0, 0, 0))
+        assert wrong_shuffled(move film, dir)? == []
+    }
+}
+
+test "nested media follows the host and a loop starts again" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfnestclip")?
+        defer dir.close_quiet()
+        make(["-f", "lavfi", "-i", "color=c=red:s=64x64:r=30:d=0.5", "-f", "lavfi", "-i", "color=c=blue:s=64x64:r=30:d=0.5", "-f", "lavfi", "-i", "sine=d=1", "-filter_complex", "[0][1]concat=n=2:v=1[v]", "-map", "[v]", "-map", "2:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", dir.join("clip.mp4")?])?
+        let part = "<template><div data-composition-id=\"part\" data-width=\"80\" data-height=\"80\" data-duration=\"3\" data-no-timeline><video id=\"v\" src=\"clip.mp4\" muted loop data-start=\"0.5\" data-duration=\"2\" style=\"width:80px;height:80px\"></video><audio id=\"s\" src=\"clip.mp4\" loop data-start=\"0.5\" data-duration=\"2\"></audio></div></template>"
+        let film = Film.open(write_all(dir, [("part.html", part)], "<div id=\"h\" data-composition-id=\"part\" data-composition-src=\"part.html\" data-start=\"0.5\" data-duration=\"2\"></div>", "")?, Options { fps: 10 })?
+        assert web.advice.as_text(film.findings) == "0 errors, 0 warnings"
+        assert film.tracks.len() == 1
+        for each in [(0.8f64, 0u64, 0u64), (1.2, 255, 0), (1.7, 0, 255), (2.2, 255, 0), (2.7, 0, 0)] {
+            let seen = level(film.draw_at(each.0)?, 40, 40)
+            assert std.num.max(seen.0.to_u64(), each.1) - std.num.min(seen.0.to_u64(), each.1) < 12
+            assert std.num.max(seen.2.to_u64(), each.2) - std.num.min(seen.2.to_u64(), each.2) < 12
+        }
+        assert wrong_shuffled(move film, dir)? == []
+        let info = media.video.probe(dir.join("film.mp4")?)?
+        assert info.has_sound && std.f64.abs(info.duration - 3.0) < 0.1
+    }
+}
+
+test "script animations, observers and late work are right at any frame" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfextras")?
+        defer dir.close_quiet()
+        let body = "<div id=\"a\" style=\"position:absolute;left:0;top:0;width:20px;height:20px;background:#f00\"></div><div id=\"b\" style=\"position:absolute;left:0;top:40px;width:20px;height:20px;background:#0f0\"></div><div id=\"c\" style=\"position:absolute;left:140px;top:60px;width:20px;height:20px\"></div>"
+        let code = "const [a, b, c] = ['a', 'b', 'c'].map((id) => document.getElementById(id));\na.animate([{ transform: 'translateX(0px)' }, { transform: 'translateX(100px)' }], { duration: 2000, fill: 'forwards' });\nnew ResizeObserver((e) => { c.style.background = e[0].contentRect.width > 30 ? 'rgb(0, 0, 255)' : 'rgb(255, 255, 255)'; }).observe(b);\naddEventListener('hf-seek', (e) => { const t = e.detail.time; e.detail.waitUntil(Promise.resolve().then(() => { b.style.width = 20 + t * 10 + 'px'; })); });"
+        let film = Film.open(write_all(dir, [], body, code)?, Options { fps: 10 })?
+        assert web.advice.as_text(film.findings) == "0 errors, 0 warnings"
+        let middle = film.draw_at(1.0)?
+        assert paint_is(middle, 60, 10, (255, 0, 0)) && paint_is(middle, 10, 10, (0, 0, 0)) && paint_is(middle, 25, 50, (0, 255, 0))
+        assert paint_is(film.draw_at(2.8)?, 110, 10, (255, 0, 0))
+        assert wrong_shuffled(move film, dir)? == []
+    }
+}
+
+test "nested script and style problems name the nested file" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfnestbad")?
+        defer dir.close_quiet()
+        let part = "<template><div data-composition-id=\"part\" data-width=\"80\" data-height=\"80\" data-duration=\"1\" data-no-timeline>\n<style>\n.x { float: left; nonsense: 1 }</style>\n<script>\n\nmissingThing();</script></div></template>"
+        let film = Film.open(write_all(dir, [("part.html", part)], "<div id=\"h\" data-composition-id=\"part\" data-composition-src=\"part.html\" data-start=\"0\" data-duration=\"2\"></div>", "")?, Options { fps: 10 })?
+        let seen: Vec<str> = []
+        for f in film.findings { if f.file.ends_with("part.html") { seen.push("${f.code}:${f.line}") } }
+        assert seen.contains("script-error:6") && seen.contains("unsupported-property:3")
+        film.close()
+    }
+}
+
+test "speed ramps and color grading give clear findings" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfgrade")?
+        defer dir.close_quiet()
+        make(["-f", "lavfi", "-i", "sine=d=1", dir.join("a.wav")?])?
+        let film = Film.open(write_all(dir, [], "<audio id=\"a\" src=\"a.wav\" data-start=\"0\" data-end=\"0.5\" data-volume=\"9\" data-automation='{}'></audio>\n<p id=\"p\" data-start=\"1\">x</p>", "")?, Options { fps: 10 })?
+        assert has(film, "unsupported-attribute", 2) && has(film, "invalid-number", 2) && has(film, "missing-duration", 3)
+        assert film.tracks[0].volume == 3.98 && std.f64.abs(film.tracks[0].duration - 0.5) < 0.001
+        film.close()
+    }
+}

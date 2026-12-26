@@ -25,6 +25,8 @@ pub struct Clip {
     duration: f64
     media_start: f64 = 0.0
     rate: f64 = 1.0
+    loop_from: f64 = 0.0
+    loops: bool = false
     width: u64
     height: u64
 }
@@ -115,8 +117,14 @@ fn Clip.covers(c: Clip, frame: u64, fps: u64) -> bool {
 }
 
 fn Clip.media_time(c: Clip, frame: u64, fps: u64) -> f64 {
-    c.media_start + (frame.to_f64() / fps.to_f64() - c.start) * c.rate
+    let at = c.media_start + (frame.to_f64() / fps.to_f64() - c.start) * c.rate
+    let round = c.info.duration - c.loop_from
+    if !c.loops || round <= 0.0 || at < c.info.duration - EARLY { return at }
+    let turns = std.f64.floor((at - c.loop_from + EARLY) / round)
+    std.f64.max(at - turns * round, c.loop_from)
 }
+
+fn Clip.turns_at(c: Clip, frame: u64, fps: u64) -> bool { c.loops && frame > 0 && c.media_time(frame, fps) < c.media_time(frame - 1, fps) }
 
 fn alpha_decoder(info: Info) -> Option<str> {
     if !info.alpha { return .None }
@@ -287,7 +295,7 @@ fn load_strip(mut r: Reader, c: Clip, fps: u64, first: u64, count: u64) -> Strip
             strip.first = frame + 1
             continue
         }
-        let changed = if r.held.is_none() || r.next != frame {
+        let changed = if r.held.is_none() || r.next != frame || c.turns_at(frame, fps) {
             r.open(c, frame, fps)?
             true
         } else { r.step(c, fps)? }

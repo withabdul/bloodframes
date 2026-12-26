@@ -5,7 +5,7 @@
   Error.stackTraceLimit = 200;
   const reports = [];
   bf.filmFile = "";
-  const PAGE = "film-page";
+  const PAGE = /^film-page(?:~(\d+))?$/;
   const FRAME = /\(?((?:https?:\/\/)?[^\s()]+?):(\d+)(?::\d+)?\)?$/;
   bf.where = (stack) => {
     let first = null;
@@ -13,7 +13,8 @@
       const m = FRAME.exec(row.trim());
       if (!m || m[1].startsWith("bf:") || m[1] === "native") continue;
       const spot = { file: m[1], line: Number(m[2]) };
-      if (spot.file === PAGE) return { file: bf.filmFile, line: spot.line };
+      const page = PAGE.exec(spot.file);
+      if (page) return { file: bf.filmFile, line: spot.line + Number(page[1] ?? 0) };
       if (!first || (/^https?:/.test(first.file) && !/^https?:/.test(spot.file))) first = spot;
     }
     return first ?? { file: bf.filmFile, line: bf.scriptLine ?? 1 };
@@ -129,7 +130,7 @@
     }
     if (best) return bf.join("", best[1] + name.slice(best[0].length));
     if (!/^(\.{0,2}\/|[a-z][a-z0-9+.-]*:)/i.test(name)) throw new TypeError(`module "${name}" is not in the import map`);
-    return bf.join(base === PAGE ? "" : moved(base), name);
+    return bf.join(PAGE.test(base) ? "" : moved(base), name);
   };
 
   const bytesOf = (part) => part instanceof ArrayBuffer ? new Uint8Array(part) : ArrayBuffer.isView(part) ? new Uint8Array(part.buffer, part.byteOffset, part.byteLength) : part instanceof Blob ? part.bytes : new TextEncoder().encode(String(part));

@@ -3,7 +3,7 @@ namespace web.clock
 pub struct Composition { node: u64, id: str, width: u64, height: u64, duration: Option<f64> }
 
 @derive(Copy)
-pub struct Span { start: f64, length: Option<f64> }
+pub struct Span { start: f64, length: Option<f64>, lead: f64 = 0.0, rate: f64 = 1.0 }
 
 pub struct Clock {
     composition: Option<Composition>
@@ -11,6 +11,11 @@ pub struct Clock {
     hosts: Vec<Option<u64>>
     above: Vec<Option<u64>>
 }
+
+@derive(Copy)
+struct Frame { zero: f64, rate: f64 }
+
+const FILM: Frame = Frame { zero: 0.0, rate: 1.0 }
 
 const STILL_SECONDS: f64 = 3.0
 const COMPOSITION: str = "data-composition-id"
@@ -21,6 +26,7 @@ struct Reader {
     root: Option<u64>
     lengths: Map<u64, f64>
     spans: Vec<Option<Span>>
+    frames: Vec<Option<Frame>>
     visiting: Vec<bool>
     findings: Vec<web.dom.Finding>
 }
@@ -69,19 +75,41 @@ fn Reader.enclosing(r: Reader, node: u64) -> Option<u64> {
     .None
 }
 
-fn Reader.host_start(mut r: Reader, node: u64) -> f64 {
+fn Reader.timed_host(r: Reader, node: u64) -> Option<u64> {
     let at = Option.Some(node)
     while at is .Some(here) {
-        if r.root is .Some(root) && here == root { return 0.0 }
-        if r.document.has_attr(here, "data-start") { return if r.resolve(here) is .Some(span) { span.start } else { 0.0 } }
+        if r.root is .Some(root) && here == root { return .None }
+        if r.document.has_attr(here, "data-start") { return at }
         at = r.document.nodes[here].parent
     }
-    0.0
+    .None
 }
 
-fn Reader.origin(mut r: Reader, node: u64) -> f64 {
-    let .Some(owner) = r.enclosing(node) else { return 0.0 }
-    r.host_start(owner)
+fn Reader.in_point(mut r: Reader, node: u64) -> f64 {
+    let name = if r.document.has_attr(node, "data-playback-start") { "data-playback-start" } else { "data-media-start" }
+    r.number(node, name) ?? 0.0
+}
+
+fn Reader.own_rate(mut r: Reader, node: u64) -> f64 {
+    let given = r.number(node, "data-playback-rate") ?? 1.0
+    if given > 0.0 { std.f64.clamp(given, 0.1, 10.0) } else { 1.0 }
+}
+
+fn Reader.frame_of(mut r: Reader, owner: u64) -> Frame {
+    if r.root is .Some(root) && owner == root { return FILM }
+    if r.frames[owner] is .Some(known) { return known }
+    let .Some(host) = r.timed_host(owner) else { return FILM }
+    let .Some(span) = r.resolve(host) else { return FILM }
+    let rate = r.frame_around(host).rate * r.own_rate(host)
+    let frame = Frame { zero: span.start - r.in_point(host) / rate, rate }
+    if !r.visiting[host] { r.frames[owner] = .Some(frame) }
+    frame
+}
+
+fn Reader.frame_around(mut r: Reader, node: u64) -> Frame {
+    let .Some(owner) = r.enclosing(node) else { return FILM }
+    if (r.document.attr(node, "data-hf-media-start-basis") ?? "") == "global" { return FILM }
+    r.frame_of(owner)
 }
 
 struct Reference { id: str, offset: f64 }
@@ -102,10 +130,16 @@ fn Reader.find_id(r: Reader, id: str, near: u64) -> Option<u64> {
     .None
 }
 
-fn Reader.length_of(mut r: Reader, node: u64) -> Option<f64> {
+fn Reader.own_length(mut r: Reader, node: u64) -> Option<f64> {
     if r.document.has_attr(node, "data-duration") { return r.number(node, "data-duration") }
-    if r.lengths.lookup(node) is .Some(v) { return .Some(v) }
+    if r.lengths.lookup(node) is .Some(v) { return .Some(if r.document.has_attr(node, COMPOSITION) { std.f64.max(v - r.in_point(node), 0.0) / r.own_rate(node) } else { v }) }
+    if r.document.attr(node, "data-hf-authored-duration") is .Some(text) && web.css.number(text.trim()) is .Some(v) { return .Some(std.f64.max(v - r.in_point(node), 0.0) / r.own_rate(node)) }
     if r.document.tag(node) == "img" { .Some(STILL_SECONDS) } else { .None }
+}
+
+fn Reader.length_of(mut r: Reader, node: u64) -> Option<f64> {
+    let .Some(own) = r.own_length(node) else { return .None }
+    .Some(own / r.frame_around(node).rate)
 }
 
 fn Reader.resolve(mut r: Reader, node: u64) -> Option<Span> {
@@ -118,34 +152,41 @@ fn Reader.resolve(mut r: Reader, node: u64) -> Option<Span> {
     r.visiting[node] = true
     let start = r.start_of(node, text.trim())
     r.visiting[node] = false
-    let span = Span { start, length: r.length_of(node) }
+    let length = r.length_of(node)
+    if !r.document.has_attr(node, "data-duration") && r.document.has_attr(node, "data-end") {
+        let end = r.number(node, "data-end") ?? 0.0
+        let frame = if is_media(r.document.tag(node)) { r.frame_around(node) } else { FILM }
+        length = .Some(std.f64.max(frame.zero + end / frame.rate - start, 0.0))
+    }
+    let span = Span { start, length }
     r.spans[node] = .Some(span)
     .Some(span)
 }
 
 fn Reader.start_of(mut r: Reader, node: u64, text: str) -> f64 {
-    let origin = r.origin(node)
+    let frame = r.frame_around(node)
+    let floor = std.f64.min(frame.zero, 0.0)
     if web.css.number(text) is .Some(v) {
         if v < 0.0 { r.note(.Warning, "invalid-number", "`data-start=\"$text\"` is negative and becomes 0", node) }
-        return origin + std.f64.max(v, 0.0)
+        return frame.zero + std.f64.max(v, 0.0) / frame.rate
     }
     let .Some(link) = reference(text) else {
         r.note(.Error, "timing-reference", "`data-start=\"$text\"` must be seconds, `clip-id`, `clip-id + seconds` or `clip-id - seconds` with spaces", node)
-        return origin
+        return frame.zero
     }
     let .Some(target) = r.find_id(link.id, node) else {
         r.note(.Error, "timing-reference", "`data-start=\"$text\"` needs a clip with id `${link.id}` in the same composition", node)
-        return origin
+        return frame.zero
     }
     let .Some(span) = r.resolve(target) else {
         r.note(.Error, "timing-reference", "Clip `${link.id}` has no usable `data-start`", node)
-        return origin
+        return frame.zero
     }
     let .Some(length) = span.length else {
         r.note(.Error, "timing-reference", "Clip `${link.id}` has no known duration", node)
-        return std.f64.max(origin, span.start + link.offset)
+        return std.f64.max(floor, span.start + link.offset / frame.rate)
     }
-    std.f64.max(origin, span.start + length + link.offset)
+    std.f64.max(floor, span.start + length + link.offset / frame.rate)
 }
 
 fn is_media(tag: str) -> bool { tag == "video" || tag == "audio" || tag == "img" }
@@ -153,21 +194,18 @@ fn is_media(tag: str) -> bool { tag == "video" || tag == "audio" || tag == "img"
 fn Reader.check_clip(mut r: Reader, node: u64) {
     let tag = r.document.tag(node)
     if r.document.has_attr(node, "data-composition-src") {
-        r.note(.Error, "unsupported-nested-file", "`data-composition-src` is not supported. Put the nested composition in this file", node)
-    }
-    if r.document.has_attr(node, COMPOSITION) && r.document.has_attr(node, "data-playback-start") {
-        r.note(.Error, "unsupported-in-point", "`data-playback-start` on a nested composition is not supported", node)
+        r.note(.Error, "unsupported-nested-file", "`data-composition-src` works only in the HTML. A script cannot add it", node)
     }
     if !r.document.has_attr(node, "data-start") { return }
     if !r.document.has_attr(node, "id") { r.note(.Warning, "missing-id", "A timed `<$tag>` needs an `id`", node) }
-    if !is_media(tag) && !r.document.has_attr(node, "data-duration") && !r.lengths.contains(node) { r.note(.Error, "missing-duration", "A timed `<$tag>` needs `data-duration`", node) }
+    if !is_media(tag) && !r.document.has_attr(node, "data-duration") && !r.document.has_attr(node, "data-end") && !r.lengths.contains(node) && !r.document.has_attr(node, "data-hf-authored-duration") { r.note(.Warning, "missing-duration", "A timed `<$tag>` without `data-duration` stays until the end", node) }
 }
 
 pub fn read(document: web.dom.Document, file: str, media_lengths: Map<u64, f64>) -> Reading {
     let count = document.nodes.len()
     let r = Reader {
         document: document.clone(), file: file.clone(), root: find_root(document), lengths: media_lengths.clone()
-        spans: Vec.filled<Option<Span>>(count, .None), visiting: Vec.filled<bool>(count, false), findings: []
+        spans: Vec.filled<Option<Span>>(count, .None), frames: Vec.filled<Option<Frame>>(count, .None), visiting: Vec.filled<bool>(count, false), findings: []
     }
     let composition = r.composition()
     let hosts = Vec.filled<Option<u64>>(count, .None)
@@ -179,7 +217,13 @@ pub fn read(document: web.dom.Document, file: str, media_lengths: Map<u64, f64>)
         hosts[node] = outer
         if node == root || !document.is_element(node) { continue }
         r.check_clip(node)
-        if r.resolve(node).is_some() { hosts[node] = .Some(node) }
+        if r.resolve(node) is .Some(span) {
+            hosts[node] = .Some(node)
+            if !is_media(r.document.tag(node)) {
+                let frame = r.frame_of(node)
+                r.spans[node] = .Some(Span { lead: (span.start - frame.zero) * frame.rate, rate: frame.rate, ..span })
+            }
+        }
     }
     Reading { clock: Clock { composition, spans: r.spans.clone(), hosts, above }, findings: r.findings.clone() }
 }
@@ -187,6 +231,32 @@ pub fn read(document: web.dom.Document, file: str, media_lengths: Map<u64, f64>)
 pub fn Clock.start_of(c: Clock, node: u64) -> f64 {
     let .Some(host) = c.hosts[node] else { return 0.0 }
     if c.spans[host] is .Some(span) { span.start } else { 0.0 }
+}
+
+pub fn Clock.rate_around(c: Clock, node: u64) -> f64 {
+    let host = if c.hosts[node] == .Some(node) { c.above[node] } else { c.hosts[node] }
+    let .Some(at) = host else { return 1.0 }
+    if c.spans[at] is .Some(span) { span.rate } else { 1.0 }
+}
+
+pub fn Clock.local(c: Clock, node: u64, t: f64) -> f64 {
+    let .Some(host) = c.hosts[node] else { return t }
+    let .Some(span) = c.spans[host] else { return t }
+    (t - span.start) * span.rate + span.lead
+}
+
+pub fn Clock.window(c: Clock, node: u64, film_end: f64) -> Span {
+    let start = c.start_of(node)
+    let end = film_end
+    let at = c.hosts[node]
+    while at is .Some(host) {
+        if c.spans[host] is .Some(span) {
+            start = std.f64.max(start, span.start)
+            if span.length is .Some(length) { end = std.f64.min(end, span.start + length) }
+        }
+        at = c.above[host]
+    }
+    Span { start: std.f64.max(start, 0.0), length: .Some(std.f64.max(end - start, 0.0)) }
 }
 
 pub fn Clock.shows(c: Clock, node: u64, t: f64) -> bool {
