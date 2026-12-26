@@ -1,7 +1,8 @@
 namespace web.film
 
 const STAGE_BATCH: u64 = 12
-const CANVAS_MEMORY: u64 = 402653184
+const CANVAS_MEMORY: u64 = 268435456
+const COPIES_PER_FRAME: u64 = 4
 
 pub shareable service Painter {
     fn paint(batch: media.video.Batch, shots: [script.Shot], first: u64, frame: u64) -> canvas.Image;
@@ -36,7 +37,7 @@ fn stage_count(film: pipeline.Encode, first: u64, size: u64) -> u64 {
 fn stage_size(scripted: Vec<script.Scripted>) -> u64 needs { script.ScriptHost } {
     let bytes: u64 = 0
     for s in scripted { bytes += script.ScriptHost.canvas_bytes(s.engine.handle) }
-    if bytes == 0 { STAGE_BATCH } else { std.num.clamp(CANVAS_MEMORY / (bytes * 2), 1, STAGE_BATCH) }
+    if bytes == 0 { STAGE_BATCH } else { std.num.clamp(CANVAS_MEMORY / (bytes * COPIES_PER_FRAME), 1, STAGE_BATCH) }
 }
 
 fn send_stage(mut encoder: std.sys.PipeChild, film: pipeline.Encode, mut reel: media.video.Reel, mut scripted: Vec<script.Scripted>) needs { std.sys.Process, std.tasks.Tasks, Painter, text.Shaper, script.ScriptHost } fails { std.sys.IoError, media.Failure } {

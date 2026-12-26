@@ -241,7 +241,7 @@ test "render bounds its canvas batches and matches single frames" {
         defer dir.close_quiet()
         let body = "<canvas id=\"a\" width=\"4096\" height=\"2048\" style=\"width:160px;height:80px\"></canvas>"
         let film = drawn(body, "$GL const gl = make('a'); addEventListener('hf-seek', (e) => fill(gl, e.detail.time < 1 ? 1 : 0, 0, 0, 1));")
-        assert web.film.stage_size(film.scripted) == 6
+        assert web.film.stage_size(film.scripted) == 2
         let output = dir.join("film.mp4")?
         assert film.render(output)?.is_empty()
         assert media.video.probe(output)?.width == 160
