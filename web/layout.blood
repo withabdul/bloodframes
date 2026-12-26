@@ -1,0 +1,379 @@
+namespace web.layout
+
+struct Scene {
+    page: view web.cascade.Page
+    styles: view [web.style.Style]
+    fonts: view text.FontSet
+    naturals: view Map<u64, web.box.Natural>
+    shapes: Option<view Shapes>
+}
+
+@derive(Copy)
+struct Space {
+    cb_w: f64
+    cb_h: Option<f64> = .None
+    room: Option<f64> = .None
+    w: Option<f64> = .None
+    h: Option<f64> = .None
+    fit: bool = false
+    alone: bool = true
+    auto_h: bool = false
+}
+
+@derive(Copy)
+struct Strut { plus: f64 = 0.0, minus: f64 = 0.0 }
+
+fn Strut.of(v: f64) -> Strut { if v >= 0.0 { Strut { plus: v } } else { Strut { minus: v } } }
+fn Strut.with(a: Strut, b: Strut) -> Strut { Strut { plus: more(a.plus, b.plus), minus: less(a.minus, b.minus) } }
+fn Strut.sum(s: Strut) -> f64 { s.plus + s.minus }
+
+@derive(Copy)
+struct Waiting { ax: f64 = 0.0, ay: f64 = 0.0 }
+
+struct Frag {
+    node: u64
+    x: f64 = 0.0
+    y: f64 = 0.0
+    w: f64 = 0.0
+    h: f64 = 0.0
+    border: web.box.Sides = web.box.Sides {}
+    padding: web.box.Sides = web.box.Sides {}
+    margin: web.box.Sides = web.box.Sides {}
+    runs: Vec<web.box.TextRun> = []
+    children: Vec<Frag> = []
+    first: Option<f64> = .None
+    last: Option<f64> = .None
+    top: Strut = Strut {}
+    bottom: Strut = Strut {}
+    through: bool = false
+    unboxed: bool = false
+    waiting: Option<Waiting> = .None
+    has_waiting: bool = false
+}
+
+struct Flow {
+    children: Vec<Frag> = []
+    runs: Vec<web.box.TextRun> = []
+    height: f64 = 0.0
+    first: Option<f64> = .None
+    last: Option<f64> = .None
+    top: Strut = Strut {}
+    bottom: Strut = Strut {}
+    empty: bool = true
+}
+
+@derive(Copy, Eq, Hash)
+struct SizeKey { node: u64, width: i64, height: i64, base: i64, bare: bool }
+
+@derive(Copy)
+struct Sized { h: f64, first: Option<f64> }
+
+struct Work {
+    findings: Vec<web.dom.Finding>
+    runs: Map<u64, InlineRun>
+    known_widths: Map<u64, Widths>
+    heights: Map<SizeKey, Sized>
+    inks: Vec<Ink>
+    records: bool
+    made: Map<str, text.Paragraph>
+}
+
+@derive(Copy, Eq)
+enum Sort { Skip, Out, Inline, Block }
+
+fn Scene.sort_of(scene: Scene, node: u64) -> Sort {
+    if scene.is_text(node) { return .Inline }
+    let s = scene.styles[node]
+    if s.display == .None { return .Skip }
+    if s.position == .Absolute { return .Out }
+    match s.display {
+        .InlineBlock => .Inline
+        .Inline => if !scene.is_picture(node) && scene.holds_block(node) { .Block } else { .Inline }
+        _ => .Block
+    }
+}
+
+fn Scene.holds_block(scene: Scene, node: u64) -> bool {
+    for child in scene.page.document.nodes[node].children { if scene.sort_of(child) == .Block { return true } }
+    false
+}
+
+fn Scene.is_flex_item(scene: Scene, node: u64) -> bool {
+    if scene.is_text(node) { return !scene.is_blank_text(node) }
+    let s = scene.styles[node]
+    s.display != .None && s.position != .Absolute
+}
+
+fn Work.note(mut w: Work, scene: Scene, node: u64, severity: web.dom.Severity, code: str, message: str) {
+    let line = scene.page.document.nodes[node].line
+    for f in w.findings { if f.line == line && f.code == code && f.message == message { return } }
+    w.findings.push(web.dom.Finding { severity, code: code.clone(), message: message.clone(), file: scene.page.file.clone(), line })
+}
+
+fn wait_for(node: u64, x: f64, y: f64, ax: f64, ay: f64) -> Frag {
+    Frag { node, x, y, waiting: .Some(Waiting { ax, ay }), has_waiting: true }
+}
+
+fn Scene.nudge(scene: Scene, node: u64, cb_w: f64, cb_h: Option<f64>) -> (f64, f64) {
+    if scene.is_text(node) { return (0.0, 0.0) }
+    let s = scene.styles[node]
+    if s.position != .Relative { return (0.0, 0.0) }
+    let at = Option.Some(cb_w)
+    let dx = if px(s.inset.left, at) is .Some(v) { v } else if px(s.inset.right, at) is .Some(v) { -v } else { 0.0 }
+    let dy = if px(s.inset.top, cb_h) is .Some(v) { v } else if px(s.inset.bottom, cb_h) is .Some(v) { -v } else { 0.0 }
+    (dx, dy)
+}
+
+fn Work.lay(mut w: Work, scene: Scene, node: u64, sp: Space) -> Frag needs { text.Shaper } {
+    if scene.is_text(node) { return w.lay_text(scene, node, sp) }
+    let s = scene.styles[node]
+    let border = sides(s.border, sp.cb_w)
+    let padding = sides(s.padding, sp.cb_w)
+    let margin = sides(s.margin, sp.cb_w)
+    let ew = across(border) + across(padding)
+    let eh = along(border) + along(padding)
+    let f = Frag { node, border, padding, margin, top: Strut.of(margin.top), bottom: Strut.of(margin.bottom) }
+    if scene.is_picture(node) {
+        let (a, b) = w.picture_box(scene, node, sp)
+        f.w = a
+        f.h = b
+        return f
+    }
+    let wide = limits(s, s.min_width, s.max_width, .Some(sp.cb_w), ew)
+    let room = more((sp.room ?? sp.cb_w) - across(margin), 0.0)
+    f.w = if sp.w is .Some(v) { v } else if px(s.width, .Some(sp.cb_w)) is .Some(v) { wide.fit(outer(s, v, ew)) } else if sp.fit {
+        let own = w.widths(scene, node)
+        wide.fit(more(own.min, less(own.max, room)))
+    } else { wide.fit(room) }
+    let tall = limits(s, s.min_height, s.max_height, sp.cb_h, eh)
+    let fixed: Option<f64> = if sp.h is .Some(v) { .Some(v) } else if sp.auto_h { .None } else if px(s.height, sp.cb_h) is .Some(v) { .Some(tall.fit(outer(s, v, eh))) } else { .None }
+    let cw = more(f.w - ew, 0.0)
+    let ch: Option<f64> = if fixed is .Some(v) { .Some(more(v - eh, 0.0)) } else { .None }
+    let inner = content_limits(tall, eh)
+    let closed = sp.alone || s.clip || s.display == .InlineBlock
+    let open_top = !closed && border.top + padding.top == 0.0
+    let open_bottom = !closed && border.bottom + padding.bottom == 0.0 && fixed.is_none()
+    let flow = if s.display == .Flex { w.flex(scene, node, cw, ch, inner) } else if s.display == .Grid { w.grid(scene, node, cw, ch, inner) } else {
+        if s.display == .Inline { w.note(scene, node, .Warning, "block-in-inline", "An inline element holds a block element, so it is laid out as a block") }
+        w.flow(scene, node, cw, ch, open_top, open_bottom)
+    }
+    f.h = fixed ?? tall.fit(flow.height + eh)
+    let ox = border.left + padding.left
+    let oy = border.top + padding.top
+    f.first = if flow.first is .Some(v) { .Some(v + oy) } else { .None }
+    f.last = if flow.last is .Some(v) { .Some(v + oy) } else { .None }
+    f.children = std.mem.take(mut flow.children)
+    f.runs = std.mem.take(mut flow.runs)
+    for i in 0..f.children.len() {
+        f.children[i].x += ox
+        f.children[i].y += oy
+        if f.children[i].has_waiting { f.has_waiting = true }
+    }
+    for i in 0..f.runs.len() {
+        f.runs[i].x += ox
+        f.runs[i].baseline += oy
+    }
+    if flow.empty && open_top && open_bottom && f.h == 0.0 {
+        f.through = true
+        f.top = f.top.with(flow.top).with(f.bottom)
+        f.bottom = f.top
+    } else {
+        if open_top { f.top = f.top.with(flow.top) }
+        if open_bottom && !flow.empty && f.h == flow.height + eh { f.bottom = f.bottom.with(flow.bottom) }
+    }
+    if f.has_waiting && scene.holds_absolute(node) {
+        let cb = (f.w - across(border), f.h - along(border))
+        w.settle(scene, mut f, -border.left, -border.top, cb.0, cb.1)
+        f.has_waiting = false
+    }
+    f
+}
+
+fn Work.lay_text(mut w: Work, scene: Scene, node: u64, sp: Space) -> Frag needs { text.Shaper } {
+    let width = if sp.w is .Some(v) { v } else if sp.fit {
+        let own = w.widths(scene, node)
+        more(own.min, less(own.max, sp.room ?? sp.cb_w))
+    } else { sp.room ?? sp.cb_w }
+    let flow = w.run(scene, node, [node], width, .None)
+    Frag {
+        node, w: width, h: sp.h ?? flow.height, first: flow.first, last: flow.last, unboxed: true
+        children: std.mem.take(mut flow.children), runs: std.mem.take(mut flow.runs)
+    }
+}
+
+fn Work.flow(mut w: Work, scene: Scene, owner: u64, cw: f64, ch: Option<f64>, open_top: bool, open_bottom: bool) -> Flow needs { text.Shaper } {
+    let out = Flow {}
+    let pending = Strut {}
+    let line: Vec<u64> = []
+    for child in scene.page.document.nodes[owner].children {
+        let sort = scene.sort_of(child)
+        if sort == .Skip { continue }
+        if sort != .Block {
+            line.push(child)
+            continue
+        }
+        w.add_line(scene, owner, line, cw, ch, open_top, mut out, mut pending)
+        line.clear()
+        let f = w.lay(scene, child, Space { cb_w: cw, cb_h: ch, alone: false })
+        pending = pending.with(f.top)
+        let hidden = out.empty && open_top
+        let y = out.height + (if hidden { 0.0 } else { pending.sum() })
+        let s = scene.styles[child]
+        let free = more(cw - f.w - across(f.margin), 0.0)
+        let shift = if is_auto(s.margin.left) { if is_auto(s.margin.right) { free * 0.5 } else { free } } else { 0.0 }
+        let (dx, dy) = scene.nudge(child, cw, ch)
+        if !f.through {
+            if hidden { out.top = pending }
+            if out.first.is_none() && f.first is .Some(v) { out.first = .Some(y + v) }
+            if f.last is .Some(v) { out.last = .Some(y + v) }
+            out.height = y + f.h
+            out.empty = false
+            pending = f.bottom
+        }
+        f.x = f.margin.left + shift + dx
+        f.y = y + dy
+        out.children.push(move f)
+    }
+    w.add_line(scene, owner, line, cw, ch, open_top, mut out, mut pending)
+    if out.empty {
+        if open_top { out.top = pending } else { out.height = pending.sum() }
+    } else if open_bottom { out.bottom = pending } else { out.height += pending.sum() }
+    out.height = more(out.height, 0.0)
+    out
+}
+
+fn Work.add_line(mut w: Work, scene: Scene, owner: u64, nodes: [u64], cw: f64, ch: Option<f64>, open_top: bool, mut out: Flow, mut pending: Strut) needs { text.Shaper } {
+    if nodes.is_empty() { return }
+    let y = out.height + (if out.empty && open_top { 0.0 } else { pending.sum() })
+    let part = w.run(scene, owner, nodes, cw, ch)
+    for i in 0..part.children.len() { part.children[i].y += y }
+    for i in 0..part.runs.len() { part.runs[i].baseline += y }
+    out.children.append_move(std.mem.take(mut part.children))
+    if part.empty { return }
+    if out.empty && open_top { out.top = pending }
+    out.runs.append_move(std.mem.take(mut part.runs))
+    if out.first.is_none() && part.first is .Some(v) { out.first = .Some(y + v) }
+    if part.last is .Some(v) { out.last = .Some(y + v) }
+    out.height = y + part.height
+    out.empty = false
+    pending = Strut {}
+}
+
+fn Work.settle(mut w: Work, scene: Scene, mut f: Frag, ox: f64, oy: f64, cbw: f64, cbh: f64) needs { text.Shaper } {
+    for i in 0..f.children.len() {
+        if !f.children[i].has_waiting { continue }
+        if f.children[i].waiting is .Some(at) {
+            let done = w.place_absolute(scene, f.children[i].node, f.children[i].x + ox, f.children[i].y + oy, at, cbw, cbh)
+            done.x -= ox
+            done.y -= oy
+            f.children[i] = move done
+            continue
+        }
+        let x = ox + f.children[i].x
+        let y = oy + f.children[i].y
+        w.settle(scene, mut f.children[i], x, y, cbw, cbh)
+        f.children[i].has_waiting = false
+    }
+}
+
+@derive(Copy)
+struct Span { at: f64, size: Option<f64> }
+
+fn free_margins(space: f64, low: bool, high: bool, only_start: bool) -> f64 {
+    if low && high { if space < 0.0 && only_start { 0.0 } else { space * 0.5 } } else if low { space } else { 0.0 }
+}
+
+fn Work.place_absolute(mut w: Work, scene: Scene, node: u64, sx: f64, sy: f64, at: Waiting, cbw: f64, cbh: f64) -> Frag needs { text.Shaper } {
+    let s = scene.styles[node]
+    let bw = Option.Some(cbw)
+    let bh = Option.Some(cbh)
+    let margin = sides(s.margin, cbw)
+    let l = px(s.inset.left, bw)
+    let r = px(s.inset.right, bw)
+    let t = px(s.inset.top, bh)
+    let b = px(s.inset.bottom, bh)
+    let picture = scene.is_picture(node)
+    let ew = across(sides(s.border, cbw)) + across(sides(s.padding, cbw))
+    let eh = along(sides(s.border, cbw)) + along(sides(s.padding, cbw))
+    let sp = Space { cb_w: cbw, cb_h: bh, fit: true }
+    if !picture && is_auto(s.width) && l is .Some(a) && r is .Some(z) {
+        sp.w = .Some(limits(s, s.min_width, s.max_width, bw, ew).fit(more(cbw - a - z - across(margin), ew)))
+    }
+    if !picture && is_auto(s.height) && t is .Some(a) && b is .Some(z) {
+        sp.h = .Some(limits(s, s.min_height, s.max_height, bh, eh).fit(more(cbh - a - z - along(margin), eh)))
+    }
+    sp.room = .Some(if l.is_none() && r.is_none() && at.ax == 0.0 { cbw - sx } else { cbw - (l ?? 0.0) - (r ?? 0.0) })
+    let f = w.lay(scene, node, sp)
+    f.x = if l is .Some(a) {
+        let extra = if r is .Some(z) { free_margins(cbw - a - z - across(margin) - f.w, is_auto(s.margin.left), is_auto(s.margin.right), true) } else { 0.0 }
+        a + margin.left + extra
+    } else if r is .Some(z) { cbw - z - margin.right - f.w } else { sx + margin.left - at.ax * (f.w + across(margin)) }
+    f.y = if t is .Some(a) {
+        let extra = if b is .Some(z) { free_margins(cbh - a - z - along(margin) - f.h, is_auto(s.margin.top), is_auto(s.margin.bottom), false) } else { 0.0 }
+        a + margin.top + extra
+    } else if b is .Some(z) { cbh - z - margin.bottom - f.h } else { sy + margin.top - at.ay * (f.h + along(margin)) }
+    f
+}
+
+fn emit(move f: Frag, ox: f64, oy: f64, parent: Option<u64>, mut boxes: Vec<web.box.Box>) {
+    let x = ox + f.x
+    let y = oy + f.y
+    let own = parent
+    let runs: Vec<web.box.TextRun> = []
+    for run in move f.runs { runs.push(web.box.TextRun { node: run.node, x: run.x + x, baseline: run.baseline + y, part: run.part }) }
+    if f.unboxed && parent is .Some(at) { boxes[at].runs.append_move(move runs) } else {
+        own = .Some(boxes.len())
+        boxes.push(web.box.Box { node: f.node, parent, border_box: web.picture.Rect { x, y, w: f.w, h: f.h }, border: f.border, padding: f.padding, runs: move runs })
+    }
+    for child in move f.children { emit(move child, x, y, own, mut boxes) }
+}
+
+fn Work.new(records: bool) -> Work {
+    Work {
+        findings: [], runs: Map.new<u64, InlineRun>(), known_widths: Map.new<u64, Widths>(), heights: Map.new<SizeKey, Sized>(), inks: []
+        records, made: Map.new<str, text.Paragraph>()
+    }
+}
+
+fn Work.arrange(mut w: Work, scene: Scene) -> web.box.Tree needs { text.Shaper } {
+    let page = scene.page
+    let (width, height) = if page.clock.composition is .Some(c) { (c.width.to_f64(), c.height.to_f64()) } else { (0.0f64, 0.0f64) }
+    let root = page.document.root
+    let boxes: Vec<web.box.Box> = []
+    if scene.styles[root].display != .None {
+        let f = w.lay(scene, root, Space { cb_w: width, cb_h: .Some(height) })
+        f.x = f.margin.left
+        f.y = f.margin.top
+        let x = f.x
+        let y = f.y
+        if f.has_waiting { w.settle(scene, mut f, x, y, width, height) }
+        emit(move f, 0.0, 0.0, .None, mut boxes)
+    }
+    if page.clock.composition is .Some(c) { move_origin(mut boxes, c.node) }
+    web.box.Tree { boxes, findings: std.mem.take(mut w.findings) }
+}
+
+fn move_origin(mut boxes: Vec<web.box.Box>, node: u64) {
+    let at = boxes.find_index({ b => b.node == node }) ?? return
+    let x = boxes[at].border_box.x
+    let y = boxes[at].border_box.y
+    if x == 0.0 && y == 0.0 { return }
+    for i in 0..boxes.len() {
+        boxes[i].border_box.x -= x
+        boxes[i].border_box.y -= y
+        for j in 0..boxes[i].runs.len() {
+            boxes[i].runs[j].x -= x
+            boxes[i].runs[j].baseline -= y
+        }
+    }
+}
+
+pub fn arrange(page: web.cascade.Page, styles: [web.style.Style], fonts: text.FontSet, naturals: Map<u64, web.box.Natural>) -> web.box.Tree needs { text.Shaper } {
+    let w = Work.new(false)
+    w.arrange(Scene { page, styles, fonts, naturals, shapes: .None })
+}
+
+pub fn arrange_with(page: web.cascade.Page, styles: [web.style.Style], fonts: text.FontSet, naturals: Map<u64, web.box.Natural>, shapes: Shapes) -> web.box.Tree needs { text.Shaper } {
+    let w = Work.new(false)
+    w.arrange(Scene { page, styles, fonts, naturals, shapes: .Some(shapes) })
+}

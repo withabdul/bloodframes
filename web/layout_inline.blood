@@ -1,0 +1,357 @@
+namespace web.layout
+
+@derive(Copy, Eq)
+enum PieceKind { Text, Break, Open, Close, Atom, Out }
+
+@derive(Copy)
+struct Piece { node: u64, kind: PieceKind }
+
+struct InlineRun { pieces: Vec<Piece>, paragraph: text.Paragraph }
+
+struct Ink { style: text.TextStyle, face: u32, ascent: f64, descent: f64, gap: f64 }
+
+@derive(Copy)
+struct Rise { up: f64, down: f64 }
+
+fn Rise.with(a: Rise, b: Rise) -> Rise { Rise { up: more(a.up, b.up), down: more(a.down, b.down) } }
+
+fn text_style(s: web.style.Style) -> text.TextStyle {
+    text.TextStyle { families: s.font_family.clone(), size: s.font_size, weight: s.font_weight, italic: s.italic, letter_spacing: s.letter_spacing, white_space: .Some(s.white_space) }
+}
+
+fn cased(value: str, mode: web.style.TextCase) -> str {
+    match mode {
+        .AsWritten => value.clone()
+        .Upper => std.text.upper(value)
+        .Lower => std.text.lower(value)
+        .Capitalize => capitalized(value)
+    }
+}
+
+fn capitalized(value: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    let inside = false
+    while at < value.len() {
+        let d = std.text.decode_char(value, at)
+        let c: u32 = d.c
+        let one = value[at..at + d.len].clone()
+        let blank = c == 32 || (c >= 9 && c <= 13) || c == 0xa0 || c == 45 || c == 47
+        let mark = c < 48 || (c >= 58 && c <= 64)
+        out.push(if inside || blank || mark { one } else { std.text.upper(one) })
+        if blank { inside = false } else if !mark { inside = true }
+        at += d.len
+    }
+    out
+}
+
+fn Work.ink(mut w: Work, scene: Scene, s: web.style.Style) -> u64 needs { text.Shaper } {
+    for i in 0..w.inks.len() {
+        let own = w.inks[i].style
+        if own.size == s.font_size && own.weight == s.font_weight && own.italic == s.italic && own.families == s.font_family { return i }
+    }
+    let style = text_style(s)
+    let choice = scene.fonts.resolve(style)
+    let m = scene.fonts.metrics(style)
+    let face = if choice.looks.is_empty() { 0u32 } else { choice.looks[0].face }
+    w.inks.push(Ink { style, face, ascent: std.f64.round(m.ascent), descent: std.f64.round(m.descent), gap: std.f64.round(m.line_gap) })
+    w.inks.len() - 1
+}
+
+fn leaded(up: f64, down: f64, height: f64) -> Rise {
+    let above = std.f64.floor((height - up - down) * 0.5)
+    Rise { up: up + above, down: height - up - above }
+}
+
+fn Work.rise(mut w: Work, scene: Scene, node: u64) -> Rise needs { text.Shaper } {
+    let s = scene.styles[node]
+    let i = w.ink(scene, s)
+    let k = w.inks[i]
+    leaded(k.ascent, k.descent, s.line_height ?? (k.ascent + k.descent + k.gap))
+}
+
+fn Work.part_rise(mut w: Work, scene: Scene, node: u64, part: text.Part) -> Rise needs { text.Shaper } {
+    let own = w.rise(scene, node)
+    let s = scene.styles[node]
+    if s.line_height.is_some() { return own }
+    let i = w.ink(scene, s)
+    if w.inks[i].face == part.look.face { return own }
+    let m = scene.fonts.metrics_of(part.look, part.size)
+    let up = std.f64.round(m.ascent)
+    let down = std.f64.round(m.descent)
+    own.with(leaded(up, down, up + down + std.f64.round(m.line_gap)))
+}
+
+fn edge_width(s: web.style.Style, base: f64, opens: bool) -> f64 {
+    let margin = sides(s.margin, base)
+    let border = sides(s.border, base)
+    let padding = sides(s.padding, base)
+    if opens { margin.left + border.left + padding.left } else { margin.right + border.right + padding.right }
+}
+
+fn Scene.gather(scene: Scene, node: u64, mut pieces: Vec<Piece>, mut items: Vec<text.Item>) {
+    if scene.page.document.nodes[node].kind is .Text { value } {
+        pieces.push(Piece { node, kind: .Text })
+        let s = scene.styles[node]
+        items.push(.Text { value: cased(value, s.text_case), style: text_style(s) })
+        return
+    }
+    let s = scene.styles[node]
+    if s.display == .None { return }
+    if s.position == .Absolute {
+        pieces.push(Piece { node, kind: .Out })
+        items.push(.Gap { width: 0.0, opens: true })
+        return
+    }
+    if s.display != .Inline || scene.is_picture(node) {
+        pieces.push(Piece { node, kind: .Atom })
+        items.push(.Box { width: 0.0 })
+        return
+    }
+    let tag = scene.page.document.tag(node)
+    if tag == "br" {
+        pieces.push(Piece { node, kind: .Break })
+        items.push(.Break)
+        return
+    }
+    pieces.push(Piece { node, kind: .Open })
+    items.push(.Gap { width: edge_width(s, 0.0, true), opens: true })
+    if tag == "wbr" {
+        pieces.push(Piece { node, kind: .Text })
+        items.push(.Text { value: "\u{200b}", style: text_style(s) })
+    }
+    for child in scene.page.document.nodes[node].children { scene.gather(child, mut pieces, mut items) }
+    pieces.push(Piece { node, kind: .Close })
+    items.push(.Gap { width: edge_width(s, 0.0, false), opens: false })
+}
+
+fn Work.take_run(mut w: Work, scene: Scene, nodes: [u64]) -> InlineRun needs { text.Shaper } {
+    if w.runs.remove(nodes[0]) is .Some(found) { return move found }
+    let pieces: Vec<Piece> = []
+    let items: Vec<text.Item> = []
+    for node in nodes { scene.gather(node, mut pieces, mut items) }
+    let paragraph = w.shape(scene, items)
+    for notice in paragraph.notices {
+        match notice {
+            .MissingFamily { family } => w.note(scene, nodes[0], .Warning, "missing-font", "The font `$family` is not loaded, so the next font in the list is used")
+            .MissingGlyph { codepoint } => w.note(scene, nodes[0], .Warning, "missing-glyph", "No loaded font has the character U+${std.text.fmt_hex_u64_upper(codepoint.to_u64(), 4)}")
+            .ColorGlyph { codepoint } => w.note(scene, nodes[0], .Warning, "color-glyph", "The color character U+${std.text.fmt_hex_u64_upper(codepoint.to_u64(), 4)} is not drawn in color")
+        }
+    }
+    InlineRun { pieces, paragraph }
+}
+
+fn Work.run_widths(mut w: Work, scene: Scene, nodes: [u64]) -> Widths needs { text.Shaper } {
+    if nodes.is_empty() { return Widths { min: 0.0, max: 0.0 } }
+    let run = w.take_run(scene, nodes)
+    let out = Widths { min: 0.0, max: 0.0 }
+    let atoms: Vec<(u64, Widths)> = []
+    for i in 0..run.pieces.len() {
+        let node = run.pieces[i].node
+        match run.pieces[i].kind {
+            .Atom => {
+                let margin = across(sides(scene.styles[node].margin, 0.0))
+                let one = w.widths(scene, node)
+                atoms.push((i, Widths { min: one.min + margin, max: one.max + margin }))
+            }
+            .Open | .Close => run.paragraph.set_width(i, edge_width(scene.styles[node], 0.0, run.pieces[i].kind == .Open))
+            _ => {}
+        }
+    }
+    for atom in atoms { run.paragraph.set_width(atom.0, atom.1.min) }
+    out.min = run.paragraph.min_content()
+    for atom in atoms { run.paragraph.set_width(atom.0, atom.1.max) }
+    out.max = run.paragraph.max_content()
+    w.runs.insert(nodes[0], move run)
+    out
+}
+
+struct Open { frag: Frag }
+
+fn attach(mut stack: Vec<Open>, mut out: Flow, move f: Frag) {
+    if stack.is_empty() {
+        out.children.push(move f)
+        return
+    }
+    let top = stack.len() - 1
+    f.x -= stack[top].frag.x
+    f.y -= stack[top].frag.y
+    if f.has_waiting { stack[top].frag.has_waiting = true }
+    stack[top].frag.children.push(move f)
+}
+
+fn Work.open_inline(mut w: Work, scene: Scene, node: u64, x: f64, baseline: f64, cw: f64, starts: bool) -> Open needs { text.Shaper } {
+    let s = scene.styles[node]
+    let border = sides(s.border, cw)
+    let padding = sides(s.padding, cw)
+    let margin = sides(s.margin, cw)
+    let left = if starts { margin.left } else { 0.0 }
+    if !starts {
+        border.left = 0.0
+        padding.left = 0.0
+    }
+    let i = w.ink(scene, s)
+    let up = w.inks[i].ascent + border.top + padding.top
+    Open { frag: Frag {
+        node, x: x + left, y: baseline - up, h: up + w.inks[i].descent + border.bottom + padding.bottom, border, padding, margin
+        first: .Some(up), last: .Some(up)
+    } }
+}
+
+fn Work.close_inline(mut w: Work, scene: Scene, mut stack: Vec<Open>, mut out: Flow, x: f64, cw: f64, ch: Option<f64>, ends: bool) needs { text.Shaper } {
+    let top = stack.pop() catch { NotFound => return }
+    let Open { frag: f } = move top
+    if !ends {
+        f.border.right = 0.0
+        f.padding.right = 0.0
+    }
+    f.w = more(x - (if ends { f.margin.right } else { 0.0 }) - f.x, across(f.border) + across(f.padding))
+    if f.has_waiting && scene.styles[f.node].position != .Static {
+        let left = f.border.left
+        let above = f.border.top
+        let cbw = f.w - across(f.border)
+        let cbh = f.h - along(f.border)
+        w.settle(scene, mut f, -left, -above, cbw, cbh)
+        f.has_waiting = false
+    }
+    let (dx, dy) = scene.nudge(f.node, cw, ch)
+    f.x += dx
+    f.y += dy
+    attach(mut stack, mut out, move f)
+}
+
+fn spread(mut line: text.Line, room: f64) {
+    let gaps: u64 = 0
+    for part in line.parts { for g in part.glyphs { if g.space { gaps += 1 } } }
+    if gaps == 0 || room <= 0.0 { return }
+    let each = room / gaps.to_f64()
+    let moved = 0.0
+    for i in 0..line.parts.len() {
+        line.parts[i].x += moved
+        let inside = 0.0
+        for j in 0..line.parts[i].glyphs.len() {
+            line.parts[i].glyphs[j].x += inside
+            if line.parts[i].glyphs[j].space {
+                line.parts[i].glyphs[j].advance += each
+                inside += each
+            }
+        }
+        line.parts[i].width += inside
+        moved += inside
+    }
+    line.width += moved
+}
+
+fn align_share(align: web.style.TextAlign) -> f64 {
+    match align {
+        .Center => 0.5
+        .Right => 1.0
+        _ => 0.0
+    }
+}
+
+fn Work.run(mut w: Work, scene: Scene, owner: u64, nodes: [u64], cw: f64, ch: Option<f64>) -> Flow needs { text.Shaper } {
+    let out = Flow {}
+    let run = w.take_run(scene, nodes)
+    let atoms = Map.new<u64, Frag>()
+    for i in 0..run.pieces.len() {
+        let node = run.pieces[i].node
+        match run.pieces[i].kind {
+            .Atom => {
+                let f = w.lay(scene, node, Space { cb_w: cw, cb_h: ch, fit: true })
+                run.paragraph.set_width(i, f.w + across(f.margin))
+                atoms.insert(i, move f)
+            }
+            .Open | .Close => run.paragraph.set_width(i, edge_width(scene.styles[node], cw, run.pieces[i].kind == .Open))
+            _ => {}
+        }
+    }
+    let base = scene.styles[owner]
+    let share = align_share(base.text_align)
+    if run.paragraph.is_blank() {
+        for piece in run.pieces {
+            if piece.kind != .Out { continue }
+            let x = if scene.styles[piece.node].display is .Inline | .InlineBlock { cw * share } else { 0.0 }
+            out.children.push(wait_for(piece.node, x, 0.0, 0.0, 0.0))
+        }
+        w.runs.insert(nodes[0], move run)
+        return out
+    }
+    let strut = w.rise(scene, owner)
+    let y = 0.0
+    let opened: Vec<u64> = []
+    for line in move run.paragraph.lines(scene.fonts, cw) {
+        let rise = strut
+        for node in opened { rise = rise.with(w.rise(scene, node)) }
+        for part in line.parts {
+            let piece = run.pieces[part.item]
+            match piece.kind {
+                .Text => { rise = rise.with(w.part_rise(scene, piece.node, part)) }
+                .Open => { rise = rise.with(w.rise(scene, piece.node)) }
+                .Atom => {
+                    if atoms.get_view(part.item) is .Some(f) {
+                        let up = scene.atom_baseline(f) + f.margin.top
+                        rise = rise.with(Rise { up, down: f.h + along(f.margin) - up })
+                    }
+                }
+                _ => {}
+            }
+        }
+        let baseline = y + rise.up
+        let bottom = baseline + rise.down
+        if base.text_align == .Justify && !line.forced { spread(mut line, cw - line.width) }
+        let x0 = more(cw - line.width, 0.0) * share
+        let stack: Vec<Open> = []
+        for node in opened { stack.push(w.open_inline(scene, node, x0, baseline, cw, false)) }
+        let end = x0 + line.width
+        for part in move line.parts {
+            let piece = run.pieces[part.item]
+            let x = x0 + part.x
+            match piece.kind {
+                .Text => {
+                    let done = web.box.TextRun { node: piece.node, x: x0, baseline, part: move part }
+                    if stack.is_empty() { out.runs.push(move done) } else {
+                        let top = stack.len() - 1
+                        done.x -= stack[top].frag.x
+                        done.baseline -= stack[top].frag.y
+                        stack[top].frag.runs.push(move done)
+                    }
+                }
+                .Open => {
+                    stack.push(w.open_inline(scene, piece.node, x, baseline, cw, true))
+                    opened.push(piece.node)
+                }
+                .Close => {
+                    w.close_inline(scene, mut stack, mut out, x + part.width, cw, ch, true)
+                    let _ = opened.pop() catch { NotFound => 0 }
+                }
+                .Out => {
+                    let inline = scene.styles[piece.node].display is .Inline | .InlineBlock
+                    attach(mut stack, mut out, wait_for(piece.node, if inline { x } else { 0.0 }, if inline { y } else { bottom }, 0.0, 0.0))
+                }
+                .Atom => {
+                    if atoms.remove(part.item) is .Some(f) {
+                        let (dx, dy) = scene.nudge(piece.node, cw, ch)
+                        f.x = x + f.margin.left + dx
+                        f.y = baseline - scene.atom_baseline(f) + dy
+                        attach(mut stack, mut out, move f)
+                    }
+                }
+                .Break => {}
+            }
+        }
+        while !stack.is_empty() { w.close_inline(scene, mut stack, mut out, end, cw, ch, false) }
+        if out.first.is_none() { out.first = .Some(baseline) }
+        out.last = .Some(baseline)
+        y = bottom
+    }
+    out.height = y
+    out.empty = false
+    w.runs.insert(nodes[0], move run)
+    out
+}
+
+fn Scene.atom_baseline(scene: Scene, f: Frag) -> f64 {
+    let floor = f.h + f.margin.bottom
+    if scene.styles[f.node].clip { floor } else { f.last ?? floor }
+}

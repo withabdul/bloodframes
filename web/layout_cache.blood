@@ -1,0 +1,51 @@
+namespace web.layout
+
+pub struct Shapes { priv known: Map<str, text.Paragraph> }
+
+fn push_style(mut key: str, s: text.TextStyle) {
+    for family in s.families {
+        key.push(family)
+        key.push("\u{1}")
+    }
+    let mode: u64 = match s.white_space ?? .Normal {
+        .Normal => 0
+        .NoWrap => 1
+        .Pre => 2
+        .PreWrap => 3
+    }
+    let flags = s.weight * 8 + mode * 2 + (if s.italic { 1 } else { 0 })
+    key.push("$flags,${std.f64.to_bits(s.size)},${std.f64.to_bits(s.letter_spacing)}\u{2}")
+}
+
+fn key_for(items: [text.Item]) -> str {
+    let key = ""
+    for item in items {
+        match item {
+            .Text { value, style } => {
+                push_style(mut key, style)
+                key.push(value)
+            }
+            .Box { .. } => key.push("\u{3}")
+            .Gap { opens, .. } => key.push(if opens { "\u{4}" } else { "\u{5}" })
+            .Break => key.push("\u{6}")
+        }
+        key.push("\u{7}")
+    }
+    key
+}
+
+fn Work.shape(mut w: Work, scene: Scene, items: [text.Item]) -> text.Paragraph needs { text.Shaper } {
+    if !w.records && scene.shapes.is_none() { return text.Paragraph.new(scene.fonts, items, .Normal) }
+    let key = key_for(items)
+    if scene.shapes is .Some(shapes) && shapes.known.get_view(key) is .Some(found) { return found.to_owned() }
+    let made = text.Paragraph.new(scene.fonts, items, .Normal)
+    if w.records { w.made.insert(move key, made.clone()) }
+    made
+}
+
+pub fn Shapes.new(page: web.cascade.Page, styles: [web.style.Style], fonts: text.FontSet, naturals: Map<u64, web.box.Natural>) -> Shapes needs { text.Shaper } {
+    let scene = Scene { page, styles, fonts, naturals, shapes: .None }
+    let w = Work.new(true)
+    let _ = w.arrange(scene)
+    Shapes { known: std.mem.take(mut w.made) }
+}

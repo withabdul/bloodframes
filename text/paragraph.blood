@@ -7,6 +7,7 @@ const SLACK: f64 = 0.01
 pub enum Item {
     Text { value: str, style: TextStyle }
     Box { width: f64 }
+    Gap { width: f64, opens: bool }
     Break
 }
 
@@ -30,20 +31,20 @@ struct Shaped { id: u32, at: u64, advance: f64, dx: f64, dy: f64, joined: bool }
 struct Run { item: u64, look: Look, size: f64, spacing: f64, start: u64, glyphs: Vec<Shaped> }
 
 @derive(Copy, Eq)
-enum Shape { Word, Space, Tab, Newline, Box }
+enum Shape { Word, Space, Tab, Newline, Box, Opening, Closing }
 
 @derive(Copy)
 struct Cluster { shape: Shape, item: u64, at: u64, end: u64, width: f64, run: u64, first: u64, last: u64, break_after: bool }
 
 @derive(Copy)
-struct Cut { from: u64, to: u64, width: f64, forced: bool }
+struct Cut { from: u64, to: u64, trim: u64, width: f64, forced: bool }
 
 pub struct Paragraph {
     texts: Vec<str>
     notices: Vec<Notice>
     priv runs: Vec<Run>
     priv clusters: Vec<Cluster>
-    priv keeps_spaces: bool
+    priv modes: Vec<web.style.WhiteSpace>
 }
 
 @derive(Copy)
@@ -203,38 +204,57 @@ fn Paragraph.last_char(p: Paragraph, c: Cluster) -> u32 {
     last
 }
 
+fn is_gap(shape: Shape) -> bool { shape == .Opening || shape == .Closing }
+
 fn Paragraph.find_breaks(mut p: Paragraph) {
     let earlier: u32 = 0
-    for i in 1..p.clusters.len() {
-        let before = p.clusters[i - 1]
+    let previous: Option<u64> = .None
+    for i in 0..p.clusters.len() {
         let after = p.clusters[i]
+        if is_gap(after.shape) { continue }
+        let held = previous
+        previous = .Some(i)
+        let .Some(at) = held else { continue }
+        let before = p.clusters[at]
         if before.shape == .Newline || after.shape == .Newline {
             earlier = 0
             continue
         }
         let last = p.last_char(before)
-        p.clusters[i - 1].break_after = can_break(earlier, last, p.first_char(after))
+        let allowed = (wraps(p.modes[before.item]) || wraps(p.modes[after.item])) && can_break(earlier, last, p.first_char(after))
         earlier = last
+        if !allowed { continue }
+        let end = at
+        while end + 1 < i && p.clusters[end + 1].shape == .Closing { end += 1 }
+        p.clusters[end].break_after = true
     }
 }
 
 pub fn Paragraph.new(set: FontSet, items: [Item], mode: web.style.WhiteSpace) -> Paragraph needs { Shaper } {
-    let p = Paragraph { texts: [], notices: [], runs: [], clusters: [], keeps_spaces: !collapses(mode) }
+    let p = Paragraph { texts: [], notices: [], runs: [], clusters: [], modes: [] }
     let notices: Vec<Notice> = []
     let after_space = true
     let index: u64 = 0
     for item in items {
         match item {
             .Text { value, style } => {
-                p.texts.push(tidy(value, mode, mut after_space))
+                p.modes.push(style.white_space ?? mode)
+                p.texts.push(tidy(value, style.white_space ?? mode, mut after_space))
                 p.add_text(set, index, style, mut notices)
             }
             .Box { width } => {
+                p.modes.push(mode)
                 p.texts.push("")
                 p.clusters.push(mark(.Box, index, 0, 0, width))
                 after_space = false
             }
+            .Gap { width, opens } => {
+                p.modes.push(mode)
+                p.texts.push("")
+                p.clusters.push(mark(if opens { .Opening } else { .Closing }, index, 0, 0, width))
+            }
             .Break => {
+                p.modes.push(mode)
                 p.texts.push("")
                 p.clusters.push(mark(.Newline, index, 0, 0, 0.0))
                 after_space = true
@@ -243,18 +263,22 @@ pub fn Paragraph.new(set: FontSet, items: [Item], mode: web.style.WhiteSpace) ->
         index += 1
     }
     p.notices = move notices
-    if wraps(mode) { p.find_breaks() }
+    p.find_breaks()
     p
 }
 
 fn hangs(shape: Shape) -> bool { shape == .Space || shape == .Tab }
 
 fn Paragraph.cut(p: Paragraph, from: u64, to: u64, forced: bool) -> Cut {
-    let end = to
-    if !(p.keeps_spaces && forced) { while end > from && hangs(p.clusters[end - 1].shape) { end -= 1 } }
+    let trim = to
+    while trim > from {
+        let c = p.clusters[trim - 1]
+        if !is_gap(c.shape) && (!hangs(c.shape) || (forced && !collapses(p.modes[c.item]))) { break }
+        trim -= 1
+    }
     let width: f64 = 0.0
-    for i in from..end { width += p.clusters[i].width }
-    Cut { from, to: end, width, forced }
+    for i in from..to { if i < trim || !hangs(p.clusters[i].shape) { width += p.clusters[i].width } }
+    Cut { from, to, trim, width, forced }
 }
 
 fn Paragraph.wrap(p: Paragraph, limit: f64) -> Vec<Cut> {
@@ -273,7 +297,8 @@ fn Paragraph.wrap(p: Paragraph, limit: f64) -> Vec<Cut> {
             i += 1
             continue
         }
-        if !hangs(c.shape) && width + c.width > limit + SLACK && can_cut is .Some(at) {
+        let presses = !hangs(c.shape) && !(is_gap(c.shape) && c.width <= 0.0)
+        if presses && width + c.width > limit + SLACK && can_cut is .Some(at) {
             cuts.push(p.cut(from, at, false))
             from = at
             can_cut = .None
@@ -287,6 +312,15 @@ fn Paragraph.wrap(p: Paragraph, limit: f64) -> Vec<Cut> {
     }
     if from < p.clusters.len() { cuts.push(p.cut(from, p.clusters.len(), true)) }
     cuts
+}
+
+pub fn Paragraph.is_blank(p: Paragraph) -> bool {
+    for c in p.clusters { if !is_gap(c.shape) || c.width != 0.0 { return false } }
+    true
+}
+
+pub fn Paragraph.set_width(mut p: Paragraph, item: u64, width: f64) {
+    for i in 0..p.clusters.len() { if p.clusters[i].item == item { p.clusters[i].width = width } }
 }
 
 fn widest(cuts: [Cut]) -> f64 {
@@ -325,16 +359,20 @@ fn Paragraph.line(p: Paragraph, set: FontSet, cut: Cut) -> Line needs { Shaper }
     let i = cut.from
     while i < cut.to {
         let c = p.clusters[i]
-        if c.shape == .Box {
+        if hangs(c.shape) && i >= cut.trim {
+            i += 1
+            continue
+        }
+        if c.shape == .Box || is_gap(c.shape) {
             parts.push(Part { item: c.item, look: Look { face: 0, weight: 0, optical: 0, flags: 0 }, size: 0.0, x: pen, width: c.width, start: 0, end: 0, is_box: true, glyphs: [] })
         }
-        if c.shape == .Box || c.shape == .Tab {
+        if c.shape == .Box || c.shape == .Tab || is_gap(c.shape) {
             pen += c.width
             i += 1
             continue
         }
         let end = i + 1
-        while end < cut.to && p.clusters[end].run == c.run && (p.clusters[end].shape is .Word | .Space) { end += 1 }
+        while end < cut.to && !(end >= cut.trim && hangs(p.clusters[end].shape)) && p.clusters[end].run == c.run && (p.clusters[end].shape is .Word | .Space) { end += 1 }
         let part = p.part(set, i, end, pen)
         pen += part.width
         parts.push(move part)
