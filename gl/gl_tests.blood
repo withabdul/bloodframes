@@ -264,3 +264,33 @@ test "a video in a film with scripts is painted" {
         assert img.px[(20 * 160 + 20) * 4 + 1] > 240 && img.px[(20 * 160 + 20) * 4 + 2] < 20
     }
 }
+
+test "film code cannot attach pictures to the canvas itself" {
+    provide { std.sys.Host, text.Shaper, script.ScriptHost } {
+        let film = drawn("<canvas id=\"a\" width=\"40\" height=\"40\"></canvas>", "$GL
+const gl = make('a'); const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, 4, 4); const r = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, r); const codes = [];
+gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); codes.push(gl.getError());
+gl.framebufferTextureLayer(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, t, 0, 0); codes.push(gl.getError());
+gl.framebufferRenderbuffer(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, r); codes.push(gl.getError());
+fill(gl, 1, 0, 0, 1); if (codes.join() !== '1282,1282,1282') throw new Error(codes.join());")
+        defer film.close()
+        assert !film.has_errors() && film.findings.len() == 3 && film.findings[0].code == "webgl-error"
+        assert is_near(film.draw_at(0.5)?, 30, 30, 255, 0, 0)
+    }
+}
+
+test "code that runs while WebGL reads a list or a name cannot change the canvas or the source" {
+    provide { std.sys.Host, text.Shaper, script.ScriptHost } {
+        let film = drawn("<canvas id=\"a\" width=\"40\" height=\"40\"></canvas><canvas id=\"b\" width=\"8\" height=\"8\" style=\"display:none\"></canvas>", "$GL
+const gl = make('a'), other = make('b'); const away = (v) => { other.clear(0); return v; };
+gl.drawBuffers({ length: 1, get 0() { return away(gl.BACK); } }); fill(gl, 1, 0, 0, 1);
+const p = gl.createProgram(); gl.bindAttribLocation(p, 0, { toString: () => away('spot') });
+const big = { length: 100, get 0() { return away(0); } }; for (const run of [() => gl.vertexAttrib4fv(0, []), () => gl.clearBufferfv(gl.COLOR, 0, [1]), () => gl.drawBuffers({ length: -1 })]) { let threw = false; try { run(); } catch { threw = true; } if (!threw) throw new Error('missed ' + run); }
+gl.vertexAttrib4fv(0, big); gl.bindTexture(gl.TEXTURE_2D, gl.createTexture()); const store = gl.createBuffer(); let refused = false;
+try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, { width: 1, height: 1, get data() { gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, store); return new Uint8Array(4); } }); } catch { refused = true; }
+if (!refused) throw new Error('a buffer was bound');")
+        defer film.close()
+        assert listing(film) == "0 errors, 0 warnings"
+        assert is_near(film.draw_at(0.5)?, 30, 30, 255, 0, 0)
+    }
+}

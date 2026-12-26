@@ -180,11 +180,23 @@ static int64_t offset_of(Call *c, int i) {
     return v >= 0 && v < 9007199254740992.0 ? (int64_t)v : -1;
 }
 static GLfloat F(Call *c, int i) { return (GLfloat)D(c, i); }
+static const char *text_of(Call *c, int i, size_t *length) {
+    const char *text = JS_ToCStringLen(c->ctx, length, arg(c, i));
+    make_current(c->g);
+    return text;
+}
 static int B(Call *c, int i) { return i < c->argc && JS_ToBool(c->ctx, c->argv[i]) > 0; }
 static int absent(JSValueConst v) { return JS_IsNull(v) || JS_IsUndefined(v); }
 
 static GLuint id_of(Call *c, int i, enum Kind kind) {
     return (GLuint)(uintptr_t)JS_GetOpaque(arg(c, i), c->g->host->kind_class[kind]);
+}
+
+static void refuse(Call *c, const char *method, const char *reason) {
+    char text[300];
+    if (!c->g->error) c->g->error = GL_INVALID_OPERATION;
+    snprintf(text, sizeof text, "WebGL2 %s: INVALID_OPERATION. %s", method, reason);
+    note(c->g->host, "warning", "webgl-error", text);
 }
 
 static JSValue wrap(Call *c, enum Kind kind, GLuint id) {
@@ -497,9 +509,14 @@ FN(deleteFramebuffer) {
     DONE;
 }
 FN(checkFramebufferStatus) { return JS_NewInt32(c->ctx, p_CheckFramebufferStatus(I(c, 0))); }
-FN(framebufferTexture2D) { p_FramebufferTexture2D(I(c, 0), I(c, 1), I(c, 2), id_of(c, 3, TEXTURE), I(c, 4)); DONE; }
-FN(framebufferTextureLayer) { p_FramebufferTextureLayer(I(c, 0), I(c, 1), id_of(c, 2, TEXTURE), I(c, 3), I(c, 4)); DONE; }
-FN(framebufferRenderbuffer) { p_FramebufferRenderbuffer(I(c, 0), I(c, 1), I(c, 2), id_of(c, 3, RENDERBUFFER)); DONE; }
+static int owns_target(Call *c, const char *method) {
+    if (I(c, 0) == GL_READ_FRAMEBUFFER ? c->g->read_binding : c->g->draw_binding) return 1;
+    refuse(c, method, "No framebuffer is bound, and the canvas itself cannot get attachments");
+    return 0;
+}
+FN(framebufferTexture2D) { if (owns_target(c, "framebufferTexture2D")) p_FramebufferTexture2D(I(c, 0), I(c, 1), I(c, 2), id_of(c, 3, TEXTURE), I(c, 4)); DONE; }
+FN(framebufferTextureLayer) { if (owns_target(c, "framebufferTextureLayer")) p_FramebufferTextureLayer(I(c, 0), I(c, 1), id_of(c, 2, TEXTURE), I(c, 3), I(c, 4)); DONE; }
+FN(framebufferRenderbuffer) { if (owns_target(c, "framebufferRenderbuffer")) p_FramebufferRenderbuffer(I(c, 0), I(c, 1), I(c, 2), id_of(c, 3, RENDERBUFFER)); DONE; }
 FN(blitFramebuffer) {
     touch(c->g);
     int swapped = begin_default_read(c->g);
@@ -530,12 +547,14 @@ static int enum_list(Call *c, int i, GLenum *out, int capacity) {
         JS_FreeValue(c->ctx, item);
         out[k] = (GLenum)v;
     }
+    make_current(c->g);
     return count;
 }
 
 FN(drawBuffers) {
     GLenum list[16];
     int n = enum_list(c, 0, list, 16);
+    if (n < 0) return JS_ThrowTypeError(c->ctx, "WebGL2 drawBuffers needs a list");
     if (!c->g->draw_binding) for (int i = 0; i < n; i++) if (list[i] == WEBGL_BACK) list[i] = GL_COLOR_ATTACHMENT0;
     p_DrawBuffers(n, list);
     DONE;
@@ -548,6 +567,7 @@ FN(readBuffer) {
 FN(invalidateFramebuffer) {
     GLenum target = I(c, 0), list[16];
     int n = enum_list(c, 1, list, 16);
+    if (n < 0) return JS_ThrowTypeError(c->ctx, "WebGL2 invalidateFramebuffer needs a list");
     GLuint bound = target == GL_READ_FRAMEBUFFER ? c->g->read_binding : c->g->draw_binding;
     if (!bound) for (int i = 0; i < n; i++)
         list[i] = list[i] == GL_COLOR ? GL_COLOR_ATTACHMENT0 : list[i] == GL_DEPTH ? GL_DEPTH_ATTACHMENT : GL_STENCIL_ATTACHMENT;
@@ -642,7 +662,7 @@ FN(useProgram) { p_UseProgram(id_of(c, 0, PROGRAM)); DONE; }
 FN(validateProgram) { p_ValidateProgram(id_of(c, 0, PROGRAM)); DONE; }
 FN(shaderSource) {
     size_t n;
-    const char *s = JS_ToCStringLen(c->ctx, &n, arg(c, 1));
+    const char *s = text_of(c, 1, &n);
     if (!s) return JS_EXCEPTION;
     GLint length = (GLint)n;
     p_ShaderSource(id_of(c, 0, SHADER), 1, &s, &length);
@@ -650,21 +670,21 @@ FN(shaderSource) {
     DONE;
 }
 FN(bindAttribLocation) {
-    const char *s = JS_ToCString(c->ctx, arg(c, 2));
+    const char *s = text_of(c, 2, NULL);
     if (!s) return JS_EXCEPTION;
     p_BindAttribLocation(id_of(c, 0, PROGRAM), I(c, 1), s);
     JS_FreeCString(c->ctx, s);
     DONE;
 }
 FN(getAttribLocation) {
-    const char *s = JS_ToCString(c->ctx, arg(c, 1));
+    const char *s = text_of(c, 1, NULL);
     if (!s) return JS_EXCEPTION;
     GLint at = p_GetAttribLocation(id_of(c, 0, PROGRAM), s);
     JS_FreeCString(c->ctx, s);
     return JS_NewInt32(c->ctx, at);
 }
 FN(getUniformLocation) {
-    const char *s = JS_ToCString(c->ctx, arg(c, 1));
+    const char *s = text_of(c, 1, NULL);
     if (!s) return JS_EXCEPTION;
     GLint at = p_GetUniformLocation(id_of(c, 0, PROGRAM), s);
     JS_FreeCString(c->ctx, s);
@@ -674,7 +694,7 @@ FN(getUniformLocation) {
     return v;
 }
 FN(getUniformBlockIndex) {
-    const char *s = JS_ToCString(c->ctx, arg(c, 1));
+    const char *s = text_of(c, 1, NULL);
     if (!s) return JS_EXCEPTION;
     GLuint at = p_GetUniformBlockIndex(id_of(c, 0, PROGRAM), s);
     JS_FreeCString(c->ctx, s);
@@ -794,9 +814,15 @@ UV(uniform3uiv, Uniform3uiv, 3, JS_TYPED_ARRAY_UINT32) UV(uniform4uiv, Uniform4u
     DONE; }
 UM(uniformMatrix2fv, UniformMatrix2fv, 4) UM(uniformMatrix3fv, UniformMatrix3fv, 9) UM(uniformMatrix4fv, UniformMatrix4fv, 16)
 
+static JSValue too_short(Call *c, Numbers *n, const char *name) {
+    free(n->owned);
+    return out_of_range(c, name);
+}
+
 #define AV(js, name, width) FN(js) { \
     Numbers n; \
-    if (!numbers(c, 1, JS_TYPED_ARRAY_FLOAT32, 99, &n) || n.count < width) return out_of_range(c, #js); \
+    if (!numbers(c, 1, JS_TYPED_ARRAY_FLOAT32, 99, &n)) return out_of_range(c, #js); \
+    if (n.count < width) return too_short(c, &n, #js); \
     p_##name(I(c, 0), n.data); \
     free(n.owned); \
     DONE; }
@@ -806,8 +832,9 @@ AV(vertexAttrib3fv, VertexAttrib3fv, 3) AV(vertexAttrib4fv, VertexAttrib4fv, 4)
 #define CLEAR_BUFFER(js, name, wanted) FN(js) { \
     Numbers n; \
     size_t need = I(c, 0) == GL_COLOR ? 4 : 1; \
+    if (!numbers(c, 2, wanted, 3, &n)) return out_of_range(c, #js); \
+    if (n.count < need) return too_short(c, &n, #js); \
     touch(c->g); \
-    if (!numbers(c, 2, wanted, 3, &n) || n.count < need) return out_of_range(c, #js); \
     p_##name(I(c, 0), I(c, 1), n.data); \
     free(n.owned); \
     DONE; }
@@ -898,7 +925,6 @@ static JSValue prepare_source(Call *c, int i, GLenum format, GLenum type, Upload
     memset(up, 0, sizeof *up);
     up->keep = JS_UNDEFINED;
     if (!JS_IsObject(arg(c, i))) return JS_ThrowTypeError(ctx, "WebGL2 texture upload: missing image");
-    if (bound(GL_PIXEL_UNPACK_BUFFER_BINDING)) return JS_ThrowTypeError(ctx, "WebGL2 texture upload: a PIXEL_UNPACK_BUFFER is bound");
     JSValueConst source = arg(c, i);
     JSValue f = JS_GetPropertyStr(ctx, g->host->bf, "pixelsOf");
     JSValue image = JS_Call(ctx, f, g->host->bf, 1, &source);
@@ -910,6 +936,10 @@ static JSValue prepare_source(Call *c, int i, GLenum format, GLenum type, Upload
     up->keep = JS_GetPropertyStr(ctx, image, "data");
     JS_FreeValue(ctx, image);
     make_current(g);
+    if (bound(GL_PIXEL_UNPACK_BUFFER_BINDING)) {
+        JS_FreeValue(ctx, up->keep);
+        return JS_ThrowTypeError(ctx, "WebGL2 texture upload: a PIXEL_UNPACK_BUFFER is bound");
+    }
     int ok = view_of(ctx, up->keep, &v) && up->width > 0 && up->height > 0 && up->width <= LARGEST_UPLOAD_SIDE && up->height <= LARGEST_UPLOAD_SIDE;
     size_t pixels = ok ? (size_t)up->width * (size_t)up->height : 0;
     if (!ok || v.bytes < pixels * 4) {
@@ -1205,7 +1235,7 @@ static int extension_ready(const Extension *e, int request) {
     return 1;
 }
 FN(getExtension) {
-    const char *name = JS_ToCString(c->ctx, arg(c, 0));
+    const char *name = text_of(c, 0, NULL);
     JSValue out = JS_NULL;
     if (!name) return JS_EXCEPTION;
     for (int i = 0; i < EXTENSION_COUNT; i++) {
@@ -1439,9 +1469,9 @@ static JSValue create_context(JSContext *ctx, JSValueConst self, int argc, JSVal
     w = w > 0 ? w : 1;
     h = h > 0 ? h : 1;
     if (!size_is_good(w, h)) return size_fault(ctx, w, h);
-    if (host->count >= MOST_CONTEXTS) return JS_ThrowRangeError(ctx, "a film can have %d WebGL canvases at most", MOST_CONTEXTS);
     int alpha = wants(ctx, options, "alpha", 1), depth = wants(ctx, options, "depth", 1), stencil = wants(ctx, options, "stencil", 0);
     int premultiplied = wants(ctx, options, "premultipliedAlpha", 1), antialias = wants(ctx, options, "antialias", 1), preserve = wants(ctx, options, "preserveDrawingBuffer", 0);
+    if (host->count >= MOST_CONTEXTS) return JS_ThrowRangeError(ctx, "a film can have %d WebGL canvases at most", MOST_CONTEXTS);
     hold(host);
     if (!load_angle(message, sizeof message)) return JS_ThrowPlainError(ctx, "%s", message);
     if (slow_gpu && !host->count) note(host, "warning", "webgl-slow", "No GPU is available for WebGL, so the processor draws it. This is slower");
