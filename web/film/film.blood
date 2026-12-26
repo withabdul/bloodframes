@@ -1,9 +1,16 @@
 namespace web.film
 
 const MOST_SAMPLES: u64 = 40
+const PROBES: u64 = 4
 const LARGEST_SIDE: u64 = 8192
 
 pub struct Options { fps: u64 = 30, rules: media.assets.Rules = media.assets.Rules {} }
+
+pub struct Mark { frame: u64, print: str }
+
+pub struct Pace { steps: bool = false, spent: bool = false, next: u64 = 0, marks: Vec<Mark> = [] }
+
+struct Look { report: web.sources.Report, scales: Map<u64, f64> }
 
 pub struct Film {
     page: web.cascade.Page
@@ -15,6 +22,7 @@ pub struct Film {
     clips: Vec<media.video.Clip>
     tracks: Vec<media.sound.Track>
     scripted: Vec<script.Scripted>
+    pace: Pace
     width: u64
     height: u64
     fps: u64
@@ -49,14 +57,25 @@ fn sound_track(page: web.cascade.Page, m: web.sources.Media, end: f64, mut repor
 
 fn even(v: f64) -> u64 { std.num.max((std.f64.round(v * 0.5) * 2.0).to_u64(), 2) }
 
-fn decode_size(natural: web.box.Natural, shown: Option<web.picture.Rect>) -> (u64, u64) {
-    let k = 1.0
-    if shown is .Some(r) && r.w >= 1.0 && r.h >= 1.0 { k = std.f64.min(1.0, std.f64.max(r.w / natural.width, r.h / natural.height) * 1.5) }
+fn decode_size(natural: web.box.Natural, shown: Option<f64>) -> (u64, u64) {
+    let k = if shown is .Some(scale) { std.f64.min(1.0, scale * 1.5) } else { 1.0 }
     (even(natural.width * k), even(natural.height * k))
 }
 
-fn box_of(tree: web.box.Tree, node: u64) -> Option<web.picture.Rect> {
-    for b in tree.boxes { if b.node == node { return .Some(b.border_box) } }
+fn shown_scale(tree: web.box.Tree, styles: [web.style.Style], node: u64, natural: web.box.Natural) -> Option<f64> {
+    for b in tree.boxes {
+        if b.node != node { continue }
+        let r = b.border_box
+        if r.w < 1.0 || r.h < 1.0 { return .None }
+        let m = web.compose.matrix(styles[node], r, r)
+        let above = b.parent
+        while above is .Some(i) {
+            let box = tree.boxes[i]
+            m = web.compose.matrix(styles[box.node], box.border_box, box.border_box).then(m)
+            above = box.parent
+        }
+        return .Some(std.f64.max(std.f64.hypot(m.a, m.b) * r.w / natural.width, std.f64.hypot(m.c, m.d) * r.h / natural.height))
+    }
     .None
 }
 
@@ -80,27 +99,27 @@ pub fn Film.from_text(html: str, path: str, store: media.assets.Store, fps: u64)
     let shelves = web.sources.images(store, page, mut report)
     shelves.add_video_sizes(page, found)
     let shapes = web.layout.Shapes.new(page, page.at(0.0), fonts, shelves.shelf.naturals)
-    let film = Film { page: move page, findings: [], fonts: move fonts, shapes: move shapes, shelf: shelves.shelf.clone(), stills: shelves.stills.clone(), clips: [], tracks: [], scripted: [], width: 0, height: 0, fps, frames: 0 }
+    let film = Film { page: move page, findings: [], fonts: move fonts, shapes: move shapes, shelf: shelves.shelf.clone(), stills: shelves.stills.clone(), clips: [], tracks: [], scripted: [], pace: Pace {}, width: 0, height: 0, fps, frames: 0 }
     film.finish(found, mut report)
     film
 }
 
-fn Film.with_scripts(move s: script.Scripted, fps: u64, mut report: web.sources.Report) -> Film needs { text.Shaper, script.ScriptHost } {
+fn Film.with_scripts(move s: script.Scripted, fps: u64, mut report: web.sources.Report) -> Film needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } {
     let page = s.page.clone()
     let fonts = s.assets.fonts.clone()
     let found = s.assets.media.clone()
     let shelf = s.assets.shelves.shelf.clone()
     let stills = std.mem.take(mut s.assets.shelves.stills)
     let shapes = web.layout.Shapes.new(page, page.at(0.0), fonts, shelf.naturals)
-    let film = Film { page: move page, findings: [], fonts: move fonts, shapes: move shapes, shelf: move shelf, stills: move stills, clips: [], tracks: [], scripted: [move s], width: 0, height: 0, fps, frames: 0 }
+    let film = Film { page: move page, findings: [], fonts: move fonts, shapes: move shapes, shelf: move shelf, stills: move stills, clips: [], tracks: [], scripted: [move s], pace: Pace {}, width: 0, height: 0, fps, frames: 0 }
     film.finish(found, mut report)
     film
 }
 
-fn Film.finish(mut film: Film, found: [web.sources.Media], mut report: web.sources.Report) needs { text.Shaper, script.ScriptHost } {
+fn Film.finish(mut film: Film, found: [web.sources.Media], mut report: web.sources.Report) needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } {
     film.measure(mut report)
-    film.place_media(found, mut report)
-    film.sample(mut report)
+    let scales = film.sample(found, mut report)
+    film.place_media(found, scales, mut report)
     for s in film.scripted { report.add_all(s.report.findings) }
     film.findings = report.findings.clone()
     film.findings.sort_by_key { f => (f.file.clone(), f.line) }
@@ -129,7 +148,7 @@ fn Film.is_ready(film: Film) -> bool { film.width > 0 && film.height > 0 && film
 
 fn Film.seconds(film: Film) -> f64 { film.frames.to_f64() / film.fps.to_f64() }
 
-fn Film.place_media(mut film: Film, found: [web.sources.Media], mut report: web.sources.Report) needs { text.Shaper, script.ScriptHost } {
+fn Film.place_media(mut film: Film, found: [web.sources.Media], scales: Map<u64, f64>, mut report: web.sources.Report) {
     if !film.is_ready() { return }
     for m in found {
         let end = last_moment(film.page, m.node, film.seconds())
@@ -138,8 +157,7 @@ fn Film.place_media(mut film: Film, found: [web.sources.Media], mut report: web.
         let .Some(natural) = film.shelf.naturals.lookup(m.node) else { continue }
         let start = film.page.clock.start_of(m.node)
         if end <= start { continue }
-        let tree = film.tree_at(start)
-        let (width, height) = decode_size(natural, box_of(tree, m.node))
+        let (width, height) = decode_size(natural, scales.lookup(m.node))
         film.shelf.nodes.insert(m.node, film.stills.len() + film.clips.len())
         film.shelf.sizes.push(web.box.Natural { width: width.to_f64(), height: height.to_f64() })
         for s in mut film.scripted { s.show_clip(m.node, film.shelf.sizes) }
@@ -147,35 +165,124 @@ fn Film.place_media(mut film: Film, found: [web.sources.Media], mut report: web.
     }
 }
 
-fn Film.tree_at(mut film: Film, t: f64) -> web.box.Tree needs { text.Shaper, script.ScriptHost } {
-    let shots = film.shots(t, 1)
-    if shots.is_empty() { return film.arrange(film.page.at(t)) }
-    web.layout.arrange_with(shots[0].page, shots[0].styles, film.fonts, shots[0].shelf.naturals, film.shapes)
-}
-
-fn Film.shots(mut film: Film, t: f64, count: u64) -> Vec<script.Shot> needs { text.Shaper, script.ScriptHost } {
-    let out: Vec<script.Shot> = []
-    for s in mut film.scripted { for i in 0..count { out.push(s.at(t + i.to_f64() / film.fps.to_f64())) } }
-    out
-}
-
 fn Film.arrange(film: Film, styles: [web.style.Style]) -> web.box.Tree needs { text.Shaper } {
     web.layout.arrange_with(film.page, styles, film.fonts, film.shelf.naturals, film.shapes)
 }
 
-fn Film.sample(mut film: Film, mut report: web.sources.Report) needs { text.Shaper, script.ScriptHost } {
-    if !film.is_ready() { return }
+fn Film.frame_near(film: Film, t: f64) -> u64 { std.num.min(std.f64.floor(t * film.fps.to_f64() + 0.000001).to_u64(), film.frames - 1) }
+
+fn Film.sample_frames(film: Film, found: [web.sources.Media]) -> Vec<u64> {
     let end = film.seconds()
-    let times: Vec<f64> = [0.0, end * 0.5, end - 0.000002]
+    let times: Vec<f64> = [0.0, end * 0.5, end]
     for span in film.page.clock.spans {
         if span is .Some(s) && s.start < end && times.len() < MOST_SAMPLES {
-            times.push(if s.length is .Some(length) { std.f64.min(s.start + length * 0.5, end) } else { s.start })
+            times.push(if s.length is .Some(length) { s.start + length * 0.5 } else { s.start })
         }
     }
-    if !film.scripted.is_empty() { for i in 1..12u64 { times.push(end * i.to_f64() / 12.0) } }
-    times.sort_by_key { t => (t * 1000000.0).to_i64() }
-    report.add_all(web.layout.arrange(film.page, film.page.at(0.0), film.fonts, film.shelf.naturals).findings)
-    for t in times { report.add_all(film.tree_at(t).findings) }
+    if !film.scripted.is_empty() || !found.is_empty() { for i in 1..12u64 { times.push(end * i.to_f64() / 12.0) } }
+    for m in found {
+        if film.page.document.tag(m.node) != "video" { continue }
+        times.push(film.page.clock.start_of(m.node))
+        times.push(last_moment(film.page, m.node, end))
+    }
+    let frames = [film.frame_near(t) for t in times]
+    frames.sort_by_key { frame => frame }
+    let out: Vec<u64> = []
+    for frame in frames { if out.is_empty() || out[out.len() - 1] != frame { out.push(frame) } }
+    out
+}
+
+fn Film.visit(mut film: Film, frame: u64, found: [web.sources.Media], mut look: Look, printed: bool) -> str needs { text.Shaper, script.ScriptHost } {
+    let t = frame.to_f64() / film.fps.to_f64()
+    let print = ""
+    if film.scripted.is_empty() {
+        let styles = film.page.at(t)
+        film.keep_look(film.arrange(styles), styles, t, found, mut look)
+    }
+    let shots: Vec<script.Shot> = []
+    for s in mut film.scripted {
+        let shot = if printed { s.shoot(t) } else { s.at(t) }
+        if printed {
+            print = s.print(shot)
+            s.release([shot.clone()])
+        }
+        shots.push(move shot)
+    }
+    for shot in shots {
+        let tree = web.layout.arrange_with(shot.page, shot.styles, film.fonts, shot.shelf.naturals, film.shapes)
+        film.keep_look(tree, shot.styles, t, found, mut look)
+    }
+    print
+}
+
+fn Film.keep_look(film: Film, tree: web.box.Tree, styles: [web.style.Style], t: f64, found: [web.sources.Media], mut look: Look) {
+    look.report.add_all(tree.findings)
+    for m in found {
+        let start = film.page.clock.start_of(m.node)
+        if t + 1.0 / film.fps.to_f64() < start || t > last_moment(film.page, m.node, film.seconds()) { continue }
+        let .Some(natural) = film.shelf.naturals.lookup(m.node) else { continue }
+        let .Some(scale) = shown_scale(tree, styles, m.node, natural) else { continue }
+        look.scales.insert(m.node, std.f64.max(scale, look.scales.lookup(m.node) ?? 0.0))
+    }
+}
+
+fn Film.new_look(film: Film) -> Look { Look { report: web.sources.Report { file: film.page.file.clone(), findings: [] }, scales: Map.new<u64, f64>() } }
+
+fn Film.sample(mut film: Film, found: [web.sources.Media], mut report: web.sources.Report) -> Map<u64, f64> needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } {
+    if !film.is_ready() { return Map.new<u64, f64>() }
+    report.add_all(film.arrange(film.page.at(0.0)).findings)
+    let frames = film.sample_frames(found)
+    let look = film.new_look()
+    let marks: Vec<Mark> = []
+    for i in 0..frames.len() {
+        let printed = !film.scripted.is_empty() && is_probe(i, frames.len())
+        let print = film.visit(frames[i], found, mut look, printed)
+        if printed { marks.push(Mark { frame: frames[i], print }) }
+    }
+    if film.keeps_state(marks) {
+        look = film.new_look()
+        film.pace.steps = true
+        film.restart(false)
+        for frame in frames {
+            film.go_to(frame)
+            let _ = film.visit(frame, found, mut look, false)
+        }
+    } else {
+        film.pace.spent = true
+        film.pace.marks = move marks
+    }
+    report.add_all(look.report.findings)
+    look.scales.clone()
+}
+
+fn is_probe(index: u64, count: u64) -> bool {
+    for i in 0..PROBES + 1 { if index == (count - 1) * i / PROBES { return true } }
+    false
+}
+
+fn Film.keeps_state(mut film: Film, marks: [Mark]) -> bool needs { text.Shaper, script.ScriptHost } {
+    if marks.is_empty() { return false }
+    let unused = film.new_look()
+    let last = marks.len() - 1
+    for i in 0..marks.len() {
+        let mark = marks[if i < last { last - 1 - i } else { last }]
+        for s in film.scripted { if s.engine.stopped { return false } }
+        if film.visit(mark.frame, [], mut unused, true) != mark.print { return true }
+    }
+    false
+}
+
+fn Film.restart(mut film: Film, keep_findings: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } {
+    for s in mut film.scripted { s.restart(keep_findings) }
+    film.pace.spent = false
+    film.pace.next = 0
+}
+
+fn Film.go_to(mut film: Film, frame: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } {
+    if film.scripted.is_empty() { return }
+    if film.pace.spent || (film.pace.steps && frame + 1 < film.pace.next) { film.restart(true) }
+    if film.pace.steps { for i in film.pace.next..frame { for s in mut film.scripted { s.pass(i.to_f64() / film.fps.to_f64()) } } }
+    film.pace.next = frame + 1
 }
 
 pub fn Film.has_errors(film: Film) -> bool {
@@ -256,6 +363,7 @@ pub layer FilmPainter(move film: Film): Painter needs { text.Shaper, script.Scri
 }
 
 pub fn Film.render(move film: Film, output: str) -> Vec<web.dom.Finding> needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, text.Shaper, script.ScriptHost } fails { std.sys.IoError, pipeline.RenderError, media.Failure } {
+    if film.pace.spent || film.pace.next > 0 { film.restart(true) }
     let tracks = media.sound.audible(film.tracks.clone(), film.seconds())?
     let target = pipeline.Encode { width: film.width, height: film.height, fps: film.fps, frames: film.frames, output: output.clone(), tracks: move tracks }
     let clips = film.clips.clone()
@@ -266,7 +374,8 @@ pub fn Film.render(move film: Film, output: str) -> Vec<web.dom.Finding> needs {
     let scripted = std.mem.take(mut film.scripted)
     let handle: u64 = if scripted.is_empty() { 0 } else { scripted[0].engine.handle }
     defer { if handle != 0 { script.ScriptHost.close(handle) } }
-    provide { FilmPainter(move film) } { render_stage(target, move clips, mut scripted)? }
+    let marks = film.pace.marks.clone()
+    provide { FilmPainter(move film) } { render_stage(target, move clips, mut scripted, marks)? }
     for s in scripted { all.add_all(s.report.findings) }
     all.findings[known..all.findings.len()].to_vec()
 }
@@ -281,11 +390,12 @@ fn write_png(img: canvas.Image, output: str) needs { std.sys.Process, std.sys.Fs
     if !(result.status is .Code { code: 0 }) || sent.is_err() { fail media.Failure { source: output.clone(), reason: "ffmpeg could not write the PNG" } }
 }
 
-pub fn Film.draw_at(mut film: Film, t: f64) -> canvas.Image needs { std.sys.Process, text.Shaper, script.ScriptHost } fails { media.Failure } {
+pub fn Film.draw_at(mut film: Film, t: f64) -> canvas.Image needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } fails { media.Failure } {
     let frame = std.num.min(std.f64.round(t * film.fps.to_f64()).to_u64(), film.frames - 1)
     let reel = media.video.Reel.new(film.clips.clone(), film.fps)?
     defer reel.close()
     let batch = reel.load(frame, 1)?
+    film.go_to(frame)
     let shots: Vec<script.Shot> = []
     for s in mut film.scripted {
         shots.push(s.shoot(frame.to_f64() / film.fps.to_f64()))
@@ -296,6 +406,6 @@ pub fn Film.draw_at(mut film: Film, t: f64) -> canvas.Image needs { std.sys.Proc
     img
 }
 
-pub fn Film.snapshot(mut film: Film, t: f64, output: str) needs { std.sys.Process, std.sys.Fs, text.Shaper, script.ScriptHost } fails { std.sys.IoError, media.Failure } {
+pub fn Film.snapshot(mut film: Film, t: f64, output: str) needs { std.sys.Env, std.sys.Process, std.sys.Fs, text.Shaper, script.ScriptHost } fails { std.sys.IoError, media.Failure } {
     write_png(film.draw_at(t)?, output)?
 }
