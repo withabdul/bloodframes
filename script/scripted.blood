@@ -225,8 +225,10 @@ pub fn Scripted.shoot(mut s: Scripted, t: f64) -> Shot needs { std.sys.Fs, std.s
 }
 
 pub fn Scripted.settle(mut s: Scripted) needs { ScriptHost } {
-    if s.engine.handle == 0 || ScriptHost.settle(s.engine.handle) != 0 { return }
-    s.note(.Error, "webgl-lost", "The GPU stopped, so the canvas pictures are not complete", s.page.file.clone(), 1)
+    if s.engine.handle == 0 { return }
+    let state = ScriptHost.settle(s.engine.handle)
+    if state == 1 { return }
+    s.note(.Error, if state == 2 { "webgpu-lost" } else { "webgl-lost" }, "The GPU stopped, so the canvas pictures are not complete", s.page.file.clone(), 1)
 }
 
 pub fn Scripted.release(s: Scripted, shots: [Shot]) needs { ScriptHost } {

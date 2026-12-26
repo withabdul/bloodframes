@@ -115,11 +115,11 @@ A test compares this table with the codes in the source.
 | `unsupported-media-query` | warning | `matchMedia` got a query that it cannot read, so the answer is false | Use `min-width`, `max-width`, `min-height` or `max-height` |
 | `unsupported-computed-style` | warning | `getComputedStyle` cannot give this property | Keep the value in your script |
 
-## Canvas and WebGL
+## Canvas, WebGL and WebGPU
 
 | Code | Level | Meaning | Fix |
 | --- | --- | --- | --- |
-| `unsupported-canvas` | error | A context, property or filter that is not supported | Use `2d`, `webgl` or `webgl2`. See [scripts.md](scripts.md#canvas-2d) |
+| `unsupported-canvas` | error | A context, property or filter that is not supported | Use `2d`, `webgl`, `webgl2` or `webgpu`. See [scripts.md](scripts.md#canvas-2d) |
 | `canvas-value` | warning | The canvas ignores a value that it cannot read | Correct the value |
 | `canvas-format` | warning | `toDataURL` and `toBlob` always give PNG | Ask for PNG |
 | `canvas-size` | error | The canvas is too large | Use a smaller canvas |
@@ -129,3 +129,8 @@ A test compares this table with the codes in the source.
 | `webgl-shader` | error | A shader does not compile. The message gives the shader line | Correct the GLSL |
 | `webgl-error` | error or warning | A WebGL call is wrong, and it does nothing | Correct the call |
 | `webgl-lost` | error | The GPU stopped | Make the scene lighter, then render again |
+| `webgpu-missing` | error | `wgpu_native.dll` is not beside the program | Put it there. See [Build from source](../README.md#build-from-source) |
+| `webgpu-slow` | warning | No GPU is available. The processor draws, which is slower | Update the graphics driver, or ignore the message |
+| `webgpu-shader` | error | A WGSL shader does not compile. The message gives the shader line | Correct the WGSL |
+| `webgpu-error` | error or warning | A WebGPU call is wrong and does nothing, or the film uses too much GPU memory | Correct the call. Call `destroy()` on textures and buffers that you do not use |
+| `webgpu-lost` | error | The GPU stopped, or one shader ran for more than 20 seconds | Look for a loop without an end, make the scene lighter, then render again |

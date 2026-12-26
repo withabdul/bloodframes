@@ -7,6 +7,7 @@ Films can use JavaScript. It runs in QuickJS with the browser objects that films
 - [anime.js](#animejs)
 - [Lottie](#lottie)
 - [three.js and WebGL](#threejs-and-webgl)
+- [WebGPU](#webgpu)
 - [Canvas 2D](#canvas-2d)
 - [Other libraries](#other-libraries)
 - [Loading files](#loading-files)
@@ -88,7 +89,7 @@ Use `lottie-web` with the `svg` renderer. The time starts at the start of the ne
 
 ## three.js and WebGL
 
-`webgl` and `webgl2` contexts work. The tests use three.js 0.170.0 and 0.188.0. WebGPU does not work.
+`webgl` and `webgl2` contexts work. The tests use three.js 0.170.0 and 0.188.0. For `WebGPURenderer`, see [WebGPU](#webgpu).
 
 ```html
 <canvas id="stage" width="640" height="360"></canvas>
@@ -118,6 +119,46 @@ Use `lottie-web` with the `svg` renderer. The time starts at the start of the ne
 - Models and textures must be loaded before the first frame. Use `await loader.loadAsync("model.glb")` in the module.
 - A canvas can be transparent (`alpha: true`) and mixes with the HTML.
 - WebGL needs `libEGL.dll` and `libGLESv2.dll` beside the program.
+
+## WebGPU
+
+`navigator.gpu` and the `webgpu` context work, with render, compute and WGSL shaders. The tests use `WebGPURenderer` of three.js 0.188.0 with TSL, shadows, instances, bloom and compute.
+
+```html
+<canvas id="stage" width="640" height="360"></canvas>
+<script type="importmap">{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.webgpu.js",
+  "three/webgpu": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.webgpu.js",
+  "three/tsl": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.tsl.js"
+} }</script>
+<script type="module">
+  import * as THREE from "three/webgpu";
+  import { color, mix, positionLocal, sin, uniform } from "three/tsl";
+
+  const renderer = new THREE.WebGPURenderer({ canvas: document.getElementById("stage"), antialias: true });
+  renderer.setSize(640, 360, false);
+  await renderer.init();
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(40, 640 / 360, 0.1, 50);
+  camera.position.z = 4;
+  const time = uniform(0);
+  const material = new THREE.MeshBasicNodeMaterial();
+  material.colorNode = mix(color("#1b8cff"), color("#ff5a1f"), sin(positionLocal.y.mul(8).add(time)).mul(0.5).add(0.5));
+  scene.add(new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), material));
+
+  window.addEventListener("hf-seek", (event) => {
+    time.value = event.detail.time;
+    renderer.render(scene, camera);
+  });
+</script>
+```
+
+- Call `await renderer.init()` in the module, before the first frame.
+- Calculate particles from the time if you can. If a compute shader adds a step for each frame, the frames are still correct and in order, but the speed changes with `--fps`, and `lint` gives `counts-frames`.
+- WebGPU needs `wgpu_native.dll` beside the program, and Direct3D 12.
+- `timestamp-query`, `shader-f16`, subgroups and external textures are not available. For a video, use `copyExternalImageToTexture`.
+- Write a value to `var<workgroup>` variables before you read them. They do not always start at zero, as they do in a browser.
+- An error in a render bundle can come later, when a pass uses the bundle.
 
 ## Canvas 2D
 
@@ -160,7 +201,7 @@ These give a `script-error` with the name of the missing part:
 - `Animation.reverse()`, and `Element.animate` with `composite`.
 - `getComputedStyle` for `::before` and `::after`.
 
-Web workers, WebAssembly, WebAudio, WebSocket, WebGPU, custom elements and `FileReader` are not there at all, so their names are `undefined`. Because of this, three.js loaders that need a worker, such as DRACOLoader and KTX2Loader, cannot work.
+Web workers, WebAssembly, WebAudio, WebSocket, custom elements and `FileReader` are not there at all, so their names are `undefined`. Because of this, three.js loaders that need a worker, such as DRACOLoader and KTX2Loader, cannot work.
 
 ## Limits
 
@@ -171,5 +212,8 @@ Web workers, WebAssembly, WebAudio, WebSocket, WebGPU, custom elements and `File
 | Time for one frame call | 10 seconds |
 | Levels of nested elements | 512 |
 | Memory of WebGL | 2 GB |
+| Memory of WebGPU | 2 GB |
+| Time for one WebGPU job | 20 seconds |
+| WebGPU canvases | 16, each with 8192 pixels for a side and 16777216 pixels |
 | Memory of all 2D canvases and their pictures | 512 MB |
 | Pixels of one 2D canvas | 16777216, and 16384 for each side |

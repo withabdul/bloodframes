@@ -16,11 +16,13 @@ static DWORD bf_utc_zone(TIME_ZONE_INFORMATION *zone) {
 #endif
 #include "../vendor/quickjs/quickjs-amalgam.c"
 #include "../../gl/shim/webgl.h"
+#include "../../gpu/shim/webgpu.h"
 #include "../../canvas2d/shim/recorder.h"
 
 enum { MOST_MESSAGE = 128 * 1024 * 1024 };
 enum { FIBER_STACK = 4 * 1024 * 1024, SCRIPT_STACK = 1024 * 1024 };
 enum { DONE = 0, FAILED = 1, ASKING = 2 };
+enum { GPU_FRAME = 2 };
 
 typedef struct {
     JSRuntime *rt;
@@ -44,6 +46,7 @@ typedef struct {
     JSValue *rejected_promises;
     int rejected_count;
     BfGlHost *gl;
+    BfGpuHost *gpu;
     BfRecorder *recorder;
 #if defined(_WIN32)
     void *fiber;
@@ -88,6 +91,9 @@ static const char canvas2d_js[] = {
 static const char page_js[] = {
 #embed "../js/page.js"
     , 0};
+static const char gpu_js[] = {
+#embed "../../gpu/js/gpu.js"
+    , 0};
 static const char nest_js[] = {
 #embed "../js/nest.js"
     , 0};
@@ -114,6 +120,7 @@ static const struct {
     {"bf:gl.js", gl_js, sizeof gl_js - 1},
     {"bf:canvas2d.js", canvas2d_js, sizeof canvas2d_js - 1},
     {"bf:page.js", page_js, sizeof page_js - 1},
+    {"bf:gpu.js", gpu_js, sizeof gpu_js - 1},
     {"bf:nest.js", nest_js, sizeof nest_js - 1},
     {"bf:extras.js", extras_js, sizeof extras_js - 1},
     {"bf:film.js", film_js, sizeof film_js - 1},
@@ -190,6 +197,12 @@ static JSValue host_set_now(JSContext *ctx, JSValueConst self, int argc, JSValue
 }
 
 BfGlHost *bfgl_host_of(JSContext *ctx) { return ((BfScript *)JS_GetContextOpaque(ctx))->gl; }
+void bfgpu_give_time(JSContext *ctx, uint64_t began) {
+    BfScript *s = JS_GetContextOpaque(ctx);
+    if (s->deadline) s->deadline += js__hrtime_ns() - began;
+}
+uint64_t bfgpu_time_now(void) { return js__hrtime_ns(); }
+BfGpuHost *bfgpu_host_of(JSContext *ctx) { return ((BfScript *)JS_GetContextOpaque(ctx))->gpu; }
 
 static uint32_t ask(BfScript *s, const char *payload, size_t len) {
     set_text(s, payload, len);
@@ -451,6 +464,7 @@ static int boot(BfScript *s, const char *source, size_t len, const char *name) {
 void bfscript_close(uint64_t handle) {
     BfScript *s = (BfScript *)(uintptr_t)handle;
     bfgl_close(s->gl);
+    bfgpu_stop(s->gpu);
     if (s->ctx) {
         JS_UpdateStackTop(s->rt);
         for (int i = 0; i < s->rejected_count; i++) {
@@ -463,6 +477,7 @@ void bfscript_close(uint64_t handle) {
         JS_FreeContext(s->ctx);
     }
     if (s->rt) JS_FreeRuntime(s->rt);
+    bfgpu_close(s->gpu);
     bfscript_recorder_close(s->recorder);
 #if defined(_WIN32)
     if (s->fiber) DeleteFiber(s->fiber);
@@ -508,6 +523,7 @@ uint64_t bfscript_open(uint64_t memory) {
     JS_SetPropertyStr(s->ctx, host, "base64", JS_NewCFunction(s->ctx, host_base64, "base64", 1));
     JS_SetPropertyStr(s->ctx, host, "premultiply", JS_NewCFunction(s->ctx, host_premultiply, "premultiply", 1));
     s->gl = bfgl_open(s->ctx, host);
+    s->gpu = bfgpu_open(s->ctx, host);
     s->recorder = bfscript_recorder_open(s->ctx, host);
     JS_SetPropertyStr(s->ctx, global, "__bf", JS_DupValue(s->ctx, host));
     s->bf = host;
@@ -589,22 +605,30 @@ uint64_t bfscript_shoot(uint64_t handle, uint64_t node) {
     BfScript *s = (BfScript *)(uintptr_t)handle;
     uint64_t frame = bfgl_shoot(s->gl, node);
     bfgl_rest(s->gl);
-    return frame;
+    if (frame) return frame;
+    frame = bfgpu_shoot(s->gpu, node);
+    return frame ? frame | GPU_FRAME : 0;
 }
 
 uint32_t bfscript_settle(uint64_t handle) {
     BfScript *s = (BfScript *)(uintptr_t)handle;
     uint32_t ok = bfgl_settle(s->gl);
     bfgl_rest(s->gl);
-    return ok;
+    if (!ok) return 0;
+    return bfgpu_settle(s->gpu) ? 1 : 2;
 }
 
-uint64_t bfscript_canvas_bytes(uint64_t handle) { return bfgl_frame_bytes(((BfScript *)(uintptr_t)handle)->gl); }
+uint64_t bfscript_canvas_bytes(uint64_t handle) {
+    BfScript *s = (BfScript *)(uintptr_t)handle;
+    return bfgl_frame_bytes(s->gl) + bfgpu_frame_bytes(s->gpu);
+}
 
 static int is_still(uint64_t frame) { return frame & 1; }
+static int is_gpu(uint64_t frame) { return (frame & GPU_FRAME) != 0; }
 
 void bfscript_release(uint64_t handle, uint64_t frame) {
     if (is_still(frame)) bfscript_still_drop(frame - 1);
+    else if (is_gpu(frame)) bfgpu_release(frame - GPU_FRAME);
     else bfgl_release(((BfScript *)(uintptr_t)handle)->gl, frame);
 }
 
@@ -615,10 +639,14 @@ uint64_t bfscript_keep(uint64_t handle, uint32_t width, uint32_t height, const u
     return still ? still + 1 : 0;
 }
 
-uint64_t bfscript_frame_size(uint64_t frame) { return is_still(frame) ? bfscript_still_size(frame - 1) : bfgl_frame_size(frame); }
+uint64_t bfscript_frame_size(uint64_t frame) {
+    if (is_gpu(frame)) return bfgpu_frame_size(frame - GPU_FRAME);
+    return is_still(frame) ? bfscript_still_size(frame - 1) : bfgl_frame_size(frame);
+}
 
 void bfscript_copy_frame(uint64_t frame, uint8_t *out, size_t length) {
     if (is_still(frame)) bfscript_still_copy(frame - 1, out, length);
+    else if (is_gpu(frame)) bfgpu_copy_frame(frame - GPU_FRAME, out, length);
     else bfgl_copy_frame(frame, out, length);
 }
 

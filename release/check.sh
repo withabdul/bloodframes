@@ -13,13 +13,13 @@ trap 'cd / && rm -rf "$work"' EXIT
 "$windows/System32/tar.exe" -xf "$(cygpath -w "$package")" -C "$(cygpath -w "$work")"
 cd "$work/$name"
 
-for file in bloodframes.exe libEGL.dll libGLESv2.dll LICENSE THIRD_PARTY_NOTICES README.txt sample/film.html; do
+for file in bloodframes.exe libEGL.dll libGLESv2.dll wgpu_native.dll LICENSE THIRD_PARTY_NOTICES README.txt sample/film.html; do
     [ -s "$file" ] || stop "$file is missing in the package"
 done
 
-allowed=' api-ms-win-* bcrypt.dll d3d12.dll dcomp.dll dwmapi.dll dwrite.dll dxgi.dll gdi32.dll imm32.dll kernel32.dll ole32.dll oleaut32.dll user32.dll ws2_32.dll '
+allowed=' api-ms-win-* bcrypt.dll bcryptprimitives.dll d3d12.dll dcomp.dll dwmapi.dll dwrite.dll dxgi.dll gdi32.dll imm32.dll kernel32.dll ntdll.dll ole32.dll oleaut32.dll opengl32.dll setupapi.dll user32.dll ws2_32.dll '
 set -f
-for file in bloodframes.exe libEGL.dll libGLESv2.dll; do
+for file in bloodframes.exe libEGL.dll libGLESv2.dll wgpu_native.dll; do
     imports=$("$readobj" --coff-imports "$file" | sed -n 's/^ *Name: //p' | tr -d '\r' | tr 'A-Z' 'a-z' | sort -u)
     [ -n "$imports" ] || stop "The imports of $file could not be read"
     echo "$file imports:" $imports
@@ -44,6 +44,24 @@ clean "$system:$ffmpeg" "render sample/film.html -o film.mp4"
 [ -s frame.png ] || stop "The snapshot is missing"
 frames=$(ffprobe -v error -count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of csv=p=0 film.mp4 | tr -d '\r')
 [ "$frames" = 90 ] || stop "The film has $frames frames, not 90"
+
+cat > sample/gpu.html <<'FILM'
+<div data-composition-id="m" data-no-timeline data-start="0" data-width="64" data-height="64" data-duration="1"><canvas id="c" width="64" height="64"></canvas></div>
+<script type="module">
+const adapter = await navigator.gpu.requestAdapter(), device = await adapter.requestDevice(), context = document.getElementById("c").getContext("webgpu");
+context.configure({ device, format: "bgra8unorm" });
+const encoder = device.createCommandEncoder();
+encoder.beginRenderPass({ colorAttachments: [{ view: context.getCurrentTexture().createView(), loadOp: "clear", storeOp: "store", clearValue: [1, 0, 0, 1] }] }).end();
+device.queue.submit([encoder.finish()]);
+</script>
+FILM
+clean "$system:$ffmpeg" "snapshot sample/gpu.html --at 0.5 -o gpu.png"
+color=$(ffmpeg -v error -i gpu.png -vf crop=1:1:32:32 -f rawvideo -pix_fmt rgb24 - | od -An -tx1 | tr -d ' ')
+[ "$color" = ff0000 ] || stop "The WebGPU film has the color $color, not ff0000"
+mv wgpu_native.dll kept.dll
+if answer=$(clean "$system:$ffmpeg" "lint sample/gpu.html" 2>&1); then stop "The WebGPU film passed without wgpu_native.dll"; fi
+case $answer in *webgpu-missing*) ;; *) stop "The WebGPU film without wgpu_native.dll said: $answer" ;; esac
+mv kept.dll wgpu_native.dll
 
 for job in "lint sample/film.html" "snapshot sample/film.html --at 2 -o no.png" "render sample/film.html -o no.mp4"; do
     if answer=$(clean "$system" "$job" 2>&1); then stop "\`$job\` passed without ffmpeg"; fi

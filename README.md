@@ -1,6 +1,6 @@
 # bloodframes
 
-bloodframes turns HTML into video. You write a film as one HTML file with CSS, JavaScript, GSAP, three.js or canvas, and the program writes an MP4. It does not use a browser: layout, text, painting and WebGL are in one program, written in the [Blood](https://github.com/anomalyco/blood) language. ffmpeg reads and writes the video and the sound.
+bloodframes turns HTML into video. You write a film as one HTML file with CSS, JavaScript, GSAP, three.js or canvas, and the program writes an MP4. It does not use a browser: layout, text, painting, WebGL and WebGPU are in one program, written in the [Blood](https://github.com/anomalyco/blood) language. ffmpeg reads and writes the video and the sound.
 
 The film format is the one of HyperFrames, so many of its films work here. See [Moving from HyperFrames](docs/hyperframes.md).
 
@@ -12,7 +12,7 @@ The film format is the one of HyperFrames, so many of its films work here. See [
 
 ## Install
 
-1. [Build the program](#build-from-source). Keep `libEGL.dll` and `libGLESv2.dll` beside `bloodframes.exe`. WebGL films need them.
+1. [Build the program](#build-from-source). Keep `libEGL.dll`, `libGLESv2.dll` and `wgpu_native.dll` beside `bloodframes.exe`. WebGL films need the first two, and WebGPU films need the last one.
 2. Install FFmpeg: `winget install Gyan.FFmpeg`. Then open a new terminal.
 3. Check it: `bloodframes --version`.
 
@@ -68,7 +68,7 @@ More films are in [`skills/bloodframes/examples`](skills/bloodframes/examples) a
 | Text | Four bundled font families, web fonts, colour emoji, Arabic, Hebrew, Devanagari, Thai |
 | SVG | Shapes, gradients, masks, text, filters such as `feTurbulence` and `feDisplacementMap`. No patterns |
 | Scripts | GSAP, anime.js, Lottie, three.js, D3 |
-| Canvas | 2D, WebGL 1 and WebGL 2. No WebGPU |
+| Canvas | 2D, WebGL 1, WebGL 2 and WebGPU with compute shaders |
 | Media | Pictures, video with transparency, sound with volume and fades, speed ramps |
 | Parts | Nested HTML files with variables |
 | Output | H.264 MP4 with AAC sound, 1 to 240 frames per second |
@@ -97,9 +97,10 @@ You need Windows, [Blood](https://github.com/anomalyco/blood) 0.0.23 with the LL
 ```sh
 blood build --release -o out/bloodframes.exe
 sh gl/fetch-angle.sh out
+sh gpu/fetch-wgpu.sh out
 ```
 
-The second command downloads the two WebGL files and checks their hashes. If you built them with `sh gl/angle/build.sh`, it copies your files. [Architecture](ARCHITECTURE.md#angle) tells you more. To run the tests:
+The second command downloads the two WebGL files, and the third downloads the WebGPU file. They check the hashes. If you made the files with `sh gl/angle/build.sh` and `sh gpu/wgpu/link.sh`, they copy your files. [Architecture](ARCHITECTURE.md#angle) tells you more. To run the tests:
 
 ```sh
 sh setup-tests.sh

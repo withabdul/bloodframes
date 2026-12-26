@@ -40,7 +40,16 @@ Part 2: libEGL.dll and libGLESv2.dll
                                 Microsoft terms, and Apache 2.0 with LLVM
                                 Exceptions
 
-Part 3: texts that more than one part uses
+Part 3: wgpu_native.dll
+  wgpu-native 29.0.1.1, wgpu, naga
+                                Apache 2.0 or MIT
+  Rust standard library and crates
+                                Apache 2.0 or MIT, some only MIT, Zlib, ISC,
+                                BSD, CC0, and Unicode data
+  webgpu.h                      BSD
+  Microsoft Visual C++ runtime  Microsoft terms
+
+Part 4: texts that more than one part uses
   Apache License 2.0
   LLVM Exceptions to the Apache License 2.0
   Unicode License V3
@@ -60,7 +69,7 @@ Some source files also name these holders under the same license:
 Copyright (c) 2023 Marcin Kolny
 
 The Unicode tables are Copyright (c) 1991-2026 Unicode, Inc., under the
-Unicode License V3 in part 3.
+Unicode License V3 in part 4.
 
 The MIT License (MIT)
 
@@ -95,7 +104,7 @@ Source: https://github.com/harfbuzz/harfbuzz
 Files: text/vendor/harfbuzz
 
 The Unicode tables come from the Unicode Character Database, under the Unicode
-License V3 in part 3.
+License V3 in part 4.
 
 HarfBuzz is licensed under the so-called "Old MIT" license.  Details follow.
 For parts of HarfBuzz that are licensed under different licenses see individual
@@ -806,7 +815,7 @@ Files: gl/vendor/include
 
 egl.h, eglext.h, eglplatform.h, gl3platform.h:
 Copyright 2007-2020 The Khronos Group Inc.
-SPDX-License-Identifier: Apache-2.0. The text is in part 3.
+SPDX-License-Identifier: Apache-2.0. The text is in part 4.
 
 eglext_angle.h:
 Copyright 2017 The ANGLE Project Authors. The ANGLE text is in part 2.
@@ -889,11 +898,11 @@ SOFTWARE.
 Blood says that these parts come from other projects.
 
 Unicode tables: Copyright (c) 1991-2026 Unicode, Inc., under the Unicode
-License V3 in part 3.
+License V3 in part 4.
 
 Number to text conversion follows Dragonbox:
 Copyright 2020-2025 Junekey Jeon. Blood uses it under the Apache License 2.0
-with LLVM Exceptions. Both texts are in part 3.
+with LLVM Exceptions. Both texts are in part 4.
 
 Number to text conversion also follows Zmij, under the MIT license:
 
@@ -1175,7 +1184,7 @@ Source: https://github.com/KhronosGroup, files in include in ANGLE
 
 EGL headers, gl2platform.h, gl3platform.h and glplatform.h:
 Copyright 2007-2020 The Khronos Group Inc.
-Apache License 2.0. The text is in part 3.
+Apache License 2.0. The text is in part 4.
 
 gl2.h, gl2ext.h, gl3.h, gl31.h and gl32.h:
 Copyright 2013-2026 The Khronos Group Inc.
@@ -1224,10 +1233,434 @@ They also contain code from the headers of the Microsoft C++ Standard Library.
 Source: https://github.com/microsoft/STL
 Copyright (c) Microsoft Corporation.
 SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-Both texts are in part 3.
+Both texts are in part 4.
 
 ==============================================================================
-PART 3: TEXTS THAT MORE THAN ONE PART USES
+PART 3: WGPU_NATIVE.DLL
+==============================================================================
+
+The DLL file is wgpu-native v29.0.1.1 for 64-bit Windows. The bloodframes
+project links it with gpu/wgpu/link.sh from the official static library of that
+release, without changes to the code. The list below has every Rust crate that
+the Cargo.lock file of that release gives for this target, without the crates
+that only run during the build. The linker can remove some of them.
+
+------------------------------------------------------------------------------
+wgpu-native, wgpu, naga, and crates under the Apache License 2.0
+------------------------------------------------------------------------------
+
+Source: https://github.com/gfx-rs/wgpu-native, tag v29.0.1.1
+Source: https://github.com/gfx-rs/wgpu, version 29.0.3
+Source of the other crates: https://crates.io/crates/NAME
+
+wgpu-native: Copyright (c) 2021 The gfx-rs developers
+wgpu and naga: Copyright (c) 2025 The gfx-rs developers
+
+All crates in this list are used under the Apache License 2.0. Its text is in
+part 4. Most of them also permit the MIT License. unicode-ident has data under
+the Unicode License V3, also in part 4.
+
+allocator-api2 0.2.21
+  By Zakarum
+
+arrayvec 0.7.7
+  Copyright (c) Ulrik Sverdrup "bluss" 2015-2023
+
+ash 0.38.0+1.3.281
+  Copyright 2016 Maik Klein
+  Copyright (c) 2016 ASH
+
+bit-set 0.9.1
+  Copyright (c) 2026 The Rust Project Developers
+
+bit-vec 0.9.1
+  Copyright (c) 2023 The Rust Project Developers
+
+bitflags 2.13.0
+  Copyright (c) 2014 The Rust Project Developers
+
+bytemuck 1.25.0
+  Copyright (c) 2019 Daniel "Lokathor" Gee.
+
+cfg-if 1.0.4
+  Copyright (c) 2014 Alex Crichton
+
+codespan-reporting 0.13.1
+  By Brendan Zabarauskas
+
+equivalent 1.0.2
+  Copyright (c) 2016--2023 The indexmap and equivalent authors
+
+fixedbitset 0.5.7
+  Copyright (c) 2015-2017 The fixedbitset authors
+
+glow 0.17.0
+  By Joshua Groves, Dzmitry Malyshau
+
+glutin_wgl_sys 0.6.1
+  Copyright 2022 Kirill Chibisov
+
+gpu-allocator 0.28.0
+  Copyright 2021 Traverse Research B.V.
+  Copyright (c) 2021 Traverse Research B.V.
+
+gpu-descriptor 0.3.2
+  By Zakarum
+
+gpu-descriptor-types 0.2.0
+  By Zakarum
+
+half 2.7.1
+  By Kathryn Long
+
+hashbrown 0.15.5
+  Copyright (c) 2016 Amanieu d'Antras
+
+hashbrown 0.16.1
+  Copyright (c) 2016 Amanieu d'Antras
+
+hashbrown 0.17.1
+  Copyright (c) 2016 Amanieu d'Antras
+
+indexmap 2.14.0
+  Copyright (c) 2016--2017 The indexmap authors
+
+khronos-egl 6.0.0
+  By Timothée Haudebourg, Sean Kerr
+
+libc 0.2.186
+  Copyright (c) The Rust Project Developers
+
+lock_api 0.4.14
+  Copyright (c) 2016 The Rust Project Developers
+
+log 0.4.33
+  Copyright (c) 2014 The Rust Project Developers
+
+naga 29.0.3
+  Copyright (c) 2025 The gfx-rs developers
+
+num-traits 0.2.19
+  Copyright (c) 2014 The Rust Project Developers
+
+once_cell 1.21.4
+  By Aleksey Kladov
+
+parking_lot 0.12.5
+  Copyright (c) 2016 The Rust Project Developers
+
+parking_lot_core 0.9.12
+  Copyright (c) 2016 The Rust Project Developers
+
+petgraph 0.8.3
+  Copyright (c) 2015 The petgraph authors
+
+presser 0.3.1
+  Copyright (c) 2019 Embark Studios
+
+profiling 1.0.18
+  By Philip Degarmo
+
+range-alloc 0.1.5
+  Copyright (c) 2023 The gfx-rs developers
+
+raw-window-handle 0.6.2
+  Copyright (c) 2019 Osspial
+  Copyright (c) 2020 Osspial
+
+renderdoc-sys 1.1.0
+  Copyright (c) 2022 Eyal Kalderon
+
+rustc-hash 1.1.0
+  By The Rust Project Developers
+
+scopeguard 1.2.0
+  Copyright (c) 2016-2019 Ulrik Sverdrup "bluss" and scopeguard developers
+
+smallvec 1.15.2
+  Copyright (c) 2018 The Servo Project Developers
+
+spirv 0.4.0+sdk-1.4.341.0
+  By Lei Zhang and the rspirv contributors
+
+thiserror 2.0.18
+  By David Tolnay
+
+unicode-ident 1.0.24
+  By David Tolnay. Its tables are Unicode data under the Unicode License V3
+
+unicode-width 0.2.2
+  Copyright (c) 2015 The Rust Project Developers
+
+unicode-xid 0.2.6
+  Copyright (c) 2015 The Rust Project Developers
+
+wgpu-core 29.0.3
+  Copyright (c) 2025 The gfx-rs developers
+
+wgpu-core-deps-windows-linux-android 29.0.3
+  Copyright (c) 2025 The gfx-rs developers
+
+wgpu-hal 29.0.3
+  Copyright (c) 2025 The gfx-rs developers
+
+wgpu-naga-bridge 29.0.3
+  Copyright (c) 2025 The gfx-rs developers
+
+wgpu-types 29.0.3
+  Copyright (c) 2025 The gfx-rs developers
+
+windows 0.62.2
+  Copyright (c) Microsoft Corporation.
+
+windows-collections 0.3.2
+  Copyright (c) Microsoft Corporation.
+
+windows-core 0.62.2
+  Copyright (c) Microsoft Corporation.
+
+windows-future 0.3.2
+  Copyright (c) Microsoft Corporation.
+
+windows-link 0.2.1
+  Copyright (c) Microsoft Corporation.
+
+windows-numerics 0.3.1
+  Copyright (c) Microsoft Corporation.
+
+windows-result 0.4.1
+  Copyright (c) Microsoft Corporation.
+
+windows-strings 0.5.1
+  Copyright (c) Microsoft Corporation.
+
+windows-threading 0.2.1
+  Copyright (c) Microsoft Corporation.
+
+zerocopy 0.8.52
+  Copyright 2023 The Fuchsia Authors
+  Copyright 2019 The Fuchsia Authors.
+
+------------------------------------------------------------------------------
+Rust standard library
+------------------------------------------------------------------------------
+
+Source: https://github.com/rust-lang/rust
+Copyright (c) The Rust Project Developers
+
+Used under the Apache License 2.0. Its text is in part 4. The library contains
+compiler-builtins, hashbrown, cfg-if and rustc-demangle, which are used under
+the same license. Its character tables come from Unicode data, under the
+Unicode License V3 in part 4.
+
+------------------------------------------------------------------------------
+libm 0.2.16
+------------------------------------------------------------------------------
+
+rust-lang/libm as a whole is available for use under the MIT license:
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+This Rust library contains the following copyrights:
+
+    Copyright (c) 2018 Jorge Aparicio
+
+Portions of this software are derived from third-party works licensed under
+terms compatible with the above MIT license:
+
+* musl libc https://www.musl-libc.org/. This library contains the following
+  copyright:
+
+      Copyright © 2005-2020 Rich Felker, et al.
+
+* The CORE-MATH project https://core-math.gitlabpages.inria.fr/. CORE-MATH
+  routines are available under the MIT license on a per-file basis.
+
+The musl libc COPYRIGHT file also includes the following notice relevant to
+math portions of the library:
+
+Much of the math library code (src/math/* and src/complex/*) is
+Copyright © 1993,2004 Sun Microsystems or
+Copyright © 2003-2011 David Schultz or
+Copyright © 2003-2009 Steven G. Kargl or
+Copyright © 2003-2009 Bruce D. Evans or
+Copyright © 2008 Stephen L. Moshier or
+Copyright © 2017-2018 Arm Limited
+and labelled as such in comments in the individual source files. All
+have been licensed under extremely permissive terms.
+
+Copyright notices are retained in src/* files where relevant.
+
+------------------------------------------------------------------------------
+ordered-float 5.3.0
+------------------------------------------------------------------------------
+
+Copyright (c) 2015 Jonathan Reem
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+------------------------------------------------------------------------------
+foldhash 0.1.5 and 0.2.0
+------------------------------------------------------------------------------
+
+Copyright (c) 2024 Orson Peters
+
+This software is provided 'as-is', without any express or implied warranty. In
+no event will the authors be held liable for any damages arising from the use of
+this software.
+
+Permission is granted to anyone to use this software for any purpose, including
+commercial applications, and to alter it and redistribute it freely, subject to
+the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must not claim
+    that you wrote the original software. If you use this software in a product,
+    an acknowledgment in the product documentation would be appreciated but is
+    not required.
+
+2. Altered source versions must be plainly marked as such, and must not be
+    misrepresented as being the original software.
+
+3. This notice may not be removed or altered from any source distribution.
+
+------------------------------------------------------------------------------
+libloading 0.8.9
+------------------------------------------------------------------------------
+
+Copyright © 2015, Simonas Kazlauskas
+
+Permission to use, copy, modify, and/or distribute this software for any purpose with or without
+fee is hereby granted, provided that the above copyright notice and this permission notice appear
+in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS
+SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE
+AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT,
+NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
+THIS SOFTWARE.
+
+------------------------------------------------------------------------------
+pp-rs 0.2.1
+------------------------------------------------------------------------------
+
+BSD 3-Clause License
+
+Copyright (c) 2020, Corentin Wallez
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+------------------------------------------------------------------------------
+webgpu.h (also in the source repository)
+------------------------------------------------------------------------------
+
+Source: https://github.com/webgpu-native/webgpu-headers
+Copyright 2019-2023 WebGPU-Native developers
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+------------------------------------------------------------------------------
+hexf-parse 0.2.1
+------------------------------------------------------------------------------
+
+By Kang Seonghoon. CC0 1.0 Universal: the author gave this work to the public
+domain. https://creativecommons.org/publicdomain/zero/1.0/
+
+------------------------------------------------------------------------------
+Microsoft Visual C++ runtime
+------------------------------------------------------------------------------
+
+The DLL file contains code from the static libraries libcmt and libvcruntime of
+Microsoft Visual C++. Copyright (c) Microsoft Corporation. The license terms of
+Microsoft Visual Studio apply to this code. It is not open source.
+
+==============================================================================
+PART 4: TEXTS THAT MORE THAN ONE PART USES
 ==============================================================================
 
 ------------------------------------------------------------------------------

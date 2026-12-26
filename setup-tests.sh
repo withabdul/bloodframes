@@ -27,12 +27,17 @@ three=gl/vendor/three
 fetch $three/0.170.0/three.module.js ce1fa418de16a19495a9f72495580e3015d7745c296d3ce0485897f902ddedfb $cdn/three@0.170.0/build/three.module.js
 fetch $three/0.188.0/three.module.js 39285d39d35cc2200d6f702a4ecdd72289ee905fdc47efee823b3b254221e25d $cdn/three@0.188.0/build/three.module.js
 fetch $three/0.188.0/three.core.js d1b39908842386771ba74ea324af1e0e9778f9c3667a95fb2e4bef07038519a7 $cdn/three@0.188.0/build/three.core.js
+fetch $three/0.188.0/three.webgpu.js cf1021e078851e348be9d23a128a6bdf39a1691fa21f37ebd0a0fb762d89bbaa $cdn/three@0.188.0/build/three.webgpu.js
+fetch $three/0.188.0/three.nodes.js b263a84f0545951c07f7d22929f6e1ddedaecefd9b683ba45353441bb8fdde18 $cdn/three@0.188.0/build/three.nodes.js
+fetch $three/0.188.0/three.tsl.js 7239bf3ed3aa6d7ca720cb7fb7d518457f53633057e578b4b001114b5e4259f9 $cdn/three@0.188.0/build/three.tsl.js
+fetch $three/0.188.0/jsm/tsl/display/BloomNode.js 1314707fb5164345e52c417dd344ed4e360676a574a414d9f1eec876d69c00c8 $cdn/three@0.188.0/examples/jsm/tsl/display/BloomNode.js
 fetch $three/0.188.0/jsm/loaders/GLTFLoader.js 717f702725ebd3b22b5af22f89695b6389b4e0d9c8b5c30ac2a1031f1ed4a671 $cdn/three@0.188.0/examples/jsm/loaders/GLTFLoader.js
 fetch $three/0.188.0/jsm/utils/BufferGeometryUtils.js fd5a27dce7880979e264b79395d35f123a86835a9ef5b90dc5b4db697abc40c6 $cdn/three@0.188.0/examples/jsm/utils/BufferGeometryUtils.js
 fetch $three/0.188.0/jsm/utils/SkeletonUtils.js b1632a703206c3d830de9fcbe515696770d04b71a15ee6b50afa6d2c3298c86f $cdn/three@0.188.0/examples/jsm/utils/SkeletonUtils.js
 fetch gl/vendor/models/CesiumMan.glb b7001eaeea8254bd44773bcd247e78696d94169388fbb2a1800fc69434e777d9 https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/CesiumMan/glTF-Binary/CesiumMan.glb
 echo "three.js and the test model are ready"
 sh gl/fetch-angle.sh
+sh gpu/fetch-wgpu.sh
 assets=samples/mercusuar/assets
 [ -s $assets/dusk.png ] && [ -s $assets/sea.mp4 ] && [ -s $assets/tide.m4a ] || sh samples/mercusuar/make-assets.sh
 echo "Sample assets are ready. Run: blood test"

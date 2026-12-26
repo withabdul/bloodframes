@@ -12,6 +12,7 @@ Try the sample, from this folder
 
 All commands: .\bloodframes.exe help
 
-Keep libEGL.dll and libGLESv2.dll beside bloodframes.exe. WebGL films need them.
+Keep libEGL.dll, libGLESv2.dll and wgpu_native.dll beside bloodframes.exe.
+WebGL films need the first two, and WebGPU films need the last one.
 
 License: Apache 2.0, see LICENSE. Work of other people: THIRD_PARTY_NOTICES.

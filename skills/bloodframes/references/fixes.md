@@ -20,7 +20,10 @@ For a code that is not here, the hint is enough.
 | `unsupported-value`, `unsupported-property` | See [css.md](css.md) |
 | `animation-jumps` | Write the same functions in each keyframe: `translateY(40px) scale(1)` to `translateY(0) scale(1)` |
 | `webgl-missing` | `libEGL.dll` and `libGLESv2.dll` must be beside `bloodframes.exe`. This is an installation problem, so tell the user |
-| `webgl-slow`, `no-effect`, `console` | Harmless for the picture in most films. Read the message one time |
+| `webgpu-missing` | `wgpu_native.dll` must be beside `bloodframes.exe`. This is an installation problem, so tell the user |
+| `webgpu-shader`, `webgpu-error` | Correct the WGSL code or the call at that line |
+| `webgpu-lost` | The GPU stopped. Look for a shader loop without an end, and make the scene lighter |
+| `webgpu-slow`, `webgl-slow`, `no-effect`, `console` | Harmless for the picture in most films. Read the message one time |
 
 A finding from a file on a CDN, for example `touch-action` from a three.js addon, is not your mistake.
 
