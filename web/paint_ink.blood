@@ -256,7 +256,7 @@ fn around_row(ramp: Ramp, map: canvas.Affine, x: f64, y: f64, mut line: [u8]) {
     }
 }
 
-fn ink_row(ink: Ink, sources: [Source], x: u64, y: u64, mut line: [u8], mut spare: Vec<u8>) {
+fn ink_row(ink: Ink, sources: [view Source], x: u64, y: u64, mut line: [u8], mut spare: Vec<u8>) {
     let fx = x.to_f64()
     let fy = y.to_f64()
     match ink {

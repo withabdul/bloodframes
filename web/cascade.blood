@@ -26,6 +26,7 @@ pre code { font-size: 1em }
 mark { background-color: yellow; color: black }
 hr { border: 1px solid gray; margin: 0.5em 0 }
 svg { overflow: hidden }
+g, path, rect, circle, ellipse, line, polyline, polygon { transform-origin: 0 0 }
 "#
 
 const BROWSER: u64 = 0

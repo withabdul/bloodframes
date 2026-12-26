@@ -1,0 +1,129 @@
+namespace web.compose
+
+const MOST_TILES: f64 = 10000.0
+
+fn paint_ground(s: Scene, mut w: Work, at: u64) needs { text.Shaper } {
+    let style = s.style(at)
+    if !style.visible { return }
+    let b = s.box(at)
+    if is_empty(b.border_box) { return }
+    let radii = s.radii(at)
+    let edge = rounded(b.border_box, radii)
+    for i in 0..style.box_shadow.len() {
+        let shadow = style.box_shadow[style.box_shadow.len() - 1 - i]
+        if !shadow.inset { cast_outside(mut w, shadow, b.border_box, radii, edge) }
+    }
+    let inner = s.padding_rect(at)
+    let is_backdrop = w.backdrop is .Some(owner) && owner == at
+    if !is_backdrop && !style.background.is_empty() {
+        let shape = if style.clip_background_to_text { words_path(s, mut w, b.node) } else { edge.clone() }
+        if !shape.is_empty() { paint_fills(s, mut w, style.background, inner, shape) }
+    }
+    for i in 0..style.box_shadow.len() {
+        let shadow = style.box_shadow[style.box_shadow.len() - 1 - i]
+        if shadow.inset { cast_inside(mut w, shadow, inner, radii.inside(b.border)) }
+    }
+    paint_borders(mut w, b.border, style.border_colors, b.border_box, radii)
+}
+
+fn swollen(p: canvas.Pt, by: f64) -> canvas.Pt {
+    if p.x <= 0.0 || p.y <= 0.0 { canvas.pt(0.0, 0.0) } else { canvas.pt(std.f64.max(p.x + by, 0.0), std.f64.max(p.y + by, 0.0)) }
+}
+
+fn Radii.swollen(r: Radii, by: f64) -> Radii { Radii { tl: swollen(r.tl, by), tr: swollen(r.tr, by), br: swollen(r.br, by), bl: swollen(r.bl, by) } }
+
+fn cast_outside(mut w: Work, shadow: web.style.Shadow, r: web.picture.Rect, radii: Radii, edge: [web.picture.Step]) {
+    let shape = moved(grown(r, shadow.spread), shadow.x, shadow.y)
+    if shadow.color.a <= 0.0 || is_empty(shape) { return }
+    w.marks.push(.Shadow { path: rounded(shape, radii.swollen(shadow.spread)), edge: edge.to_vec(), blur: shadow.blur, color: shadow.color, inset: false })
+}
+
+fn cast_inside(mut w: Work, shadow: web.style.Shadow, r: web.picture.Rect, radii: Radii) {
+    if shadow.color.a <= 0.0 || is_empty(r) { return }
+    let hole = moved(grown(r, -shadow.spread), shadow.x, shadow.y)
+    w.marks.push(.Shadow { path: rounded(hole, radii.swollen(-shadow.spread)), edge: rounded(r, radii), blur: shadow.blur, color: shadow.color, inset: true })
+}
+
+fn paint_fills(s: Scene, mut w: Work, fills: [web.style.Fill], area: web.picture.Rect, shape: [web.picture.Step]) {
+    for i in 0..fills.len() {
+        let fill = fills[fills.len() - 1 - i]
+        if fill is .Image { url, fit, x, y, repeat } {
+            paint_tiles(s, mut w, url, fitted_place(s, url, fit, area, x, y), repeat, area, shape)
+            continue
+        }
+        if gradient(fill, area) is .Some(paint) { w.marks.push(.Fill { path: shape.to_vec(), paint, even_odd: false }) }
+    }
+}
+
+fn fitted_place(s: Scene, url: str, fit: web.style.ObjectFit, area: web.picture.Rect, x: web.style.Length, y: web.style.Length) -> web.picture.Rect {
+    let .Some(source) = s.shelf.urls.lookup(url) else { return web.picture.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }
+    fitted(fit, area, s.shelf.sizes[source], x, y)
+}
+
+fn paint_tiles(s: Scene, mut w: Work, url: str, first: web.picture.Rect, repeat: bool, area: web.picture.Rect, shape: [web.picture.Step]) {
+    let .Some(source) = s.shelf.urls.lookup(url) else { return }
+    if is_empty(first) || is_empty(area) { return }
+    let size = s.shelf.sizes[source]
+    let from = web.picture.Rect { x: 0.0, y: 0.0, w: size.width, h: size.height }
+    w.open(web.picture.Layer { clip: shape.to_vec() })
+    let left = if repeat { std.f64.ceil((first.x - area.x) / first.w - 0.0001) } else { 0.0 }
+    let above = if repeat { std.f64.ceil((first.y - area.y) / first.h - 0.0001) } else { 0.0 }
+    let x0 = first.x - left * first.w
+    let y0 = first.y - above * first.h
+    let across = if repeat { std.f64.max(std.f64.ceil((area.x + area.w - x0) / first.w - 0.0001), 1.0) } else { 1.0 }
+    let down = if repeat { std.f64.max(std.f64.ceil((area.y + area.h - y0) / first.h - 0.0001), 1.0) } else { 1.0 }
+    if across * down <= MOST_TILES {
+        for row in 0..down.to_u64() {
+            for column in 0..across.to_u64() {
+                w.marks.push(.Image { source, from, to: moved(first, (column.to_f64() - left) * first.w, (row.to_f64() - above) * first.h) })
+            }
+        }
+    }
+    w.close()
+}
+
+fn same(a: web.style.Rgba, b: web.style.Rgba) -> bool { a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a }
+
+fn paint_borders(mut w: Work, widths: web.box.Sides, colors: web.style.EdgeColors, r: web.picture.Rect, radii: Radii) {
+    let sides = [(widths.top, colors.top), (widths.right, colors.right), (widths.bottom, colors.bottom), (widths.left, colors.left)]
+    let first: Option<web.style.Rgba> = .None
+    let uniform = true
+    for (width, color) in sides {
+        if width <= 0.0 { continue }
+        if first is .Some(known) { uniform = uniform && same(known, color) } else { first = .Some(color) }
+    }
+    let .Some(color) = first else { return }
+    let hole = inset(r, widths)
+    let ring = rounded(r, radii)
+    if !is_empty(hole) { for step in rounded(hole, radii.inside(widths)) { ring.push(step) } }
+    if uniform {
+        if color.a > 0.0 { w.marks.push(.Fill { path: ring, paint: .Color(color), even_odd: true }) }
+        return
+    }
+    let right = r.x + r.w
+    let low = r.y + r.h
+    let outer = [canvas.pt(r.x, r.y), canvas.pt(right, r.y), canvas.pt(right, low), canvas.pt(r.x, low)]
+    let inner = [canvas.pt(hole.x, hole.y), canvas.pt(hole.x + hole.w, hole.y), canvas.pt(hole.x + hole.w, hole.y + hole.h), canvas.pt(hole.x, hole.y + hole.h)]
+    for i in 0..4u64 {
+        let (width, tint) = sides[i]
+        if width <= 0.0 || tint.a <= 0.0 { continue }
+        let next = (i + 1) % 4
+        let deep_a = toward(outer[i], inner[i], r)
+        let deep_b = toward(outer[next], inner[next], r)
+        w.open(web.picture.Layer { clip: [
+            .Move { x: outer[i].x, y: outer[i].y }, .Line { x: outer[next].x, y: outer[next].y }
+            .Line { x: deep_b.x, y: deep_b.y }, .Line { x: deep_a.x, y: deep_a.y }, .Close
+        ] })
+        w.marks.push(.Fill { path: ring.clone(), paint: .Color(tint), even_odd: true })
+        w.close()
+    }
+}
+
+fn toward(corner: canvas.Pt, inner: canvas.Pt, r: web.picture.Rect) -> canvas.Pt {
+    let dx = inner.x - corner.x
+    let dy = inner.y - corner.y
+    let reach = std.f64.max(std.f64.abs(dx), std.f64.abs(dy))
+    if reach <= 0.0 { return corner }
+    let k = std.f64.max(std.f64.min(r.w, r.h) * 0.5 / reach, 1.0)
+    canvas.pt(corner.x + dx * k, corner.y + dy * k)
+}

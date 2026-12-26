@@ -1,0 +1,248 @@
+namespace web.compose
+
+struct Spot { id: str, r: web.picture.Rect, border: f64 = 0.0, words: str = "" }
+
+fn at(id: str, x: f64, y: f64, w: f64, h: f64) -> Spot { Spot { id: id.clone(), r: web.picture.Rect { x, y, w, h } } }
+
+fn page_of(body: str) -> web.cascade.Page {
+    let html = "<html><body style=\"margin:0\"><div id=film data-composition-id=t data-width=100 data-height=60 data-duration=1>$body</div></body></html>"
+    let parsed = web.markup.parse(html, "t.html")
+    let sheets: Vec<web.css.Sheet> = []
+    for source in web.cascade.sheet_sources(parsed.document) {
+        if source is .Embedded { text: css, line } { sheets.push(web.css.Sheet.parse(css, "t.html", line)) }
+    }
+    web.cascade.Page.new(parsed.document, "t.html", sheets, Map.new<u64, f64>())
+}
+
+fn boxes_for(page: web.cascade.Page, fonts: text.FontSet, spots: [Spot]) -> web.box.Tree needs { text.Shaper } {
+    let boxes: Vec<web.box.Box> = []
+    let known = Map.new<u64, u64>()
+    let film = at("film", 0.0, 0.0, 100.0, 60.0)
+    for node in page.document.in_order() {
+        let tag = page.document.tag(node)
+        let id = page.document.attr(node, "id") ?? ""
+        let spot: Option<Spot> = if tag == "html" || tag == "body" || id == "film" { .Some(film.clone()) } else { .None }
+        for s in spots { if s.id == id { spot = .Some(s.clone()) } }
+        let .Some(here) = spot else { continue }
+        let above = page.document.nodes[node].parent
+        while above is .Some(p) && !known.contains(p) { above = page.document.nodes[p].parent }
+        let parent: Option<u64> = if above is .Some(p) { known.lookup(p) } else { .None }
+        known.insert(node, boxes.len())
+        let runs: Vec<web.box.TextRun> = []
+        if !here.words.is_empty() {
+            let inside = page.document.in_order()
+            for leaf in inside {
+                if !(page.document.nodes[leaf].kind is .Text { .. }) || !is_inside(page.document, leaf, node) { continue }
+                let paragraph = text.Paragraph.new(fonts, [text.Item.Text { value: here.words.clone(), style: text.TextStyle { size: 40.0 } }], .NoWrap)
+                for line in paragraph.lines(fonts, 1000.0) { for part in line.parts { runs.push(web.box.TextRun { node: leaf, x: here.r.x, baseline: here.r.y + 40.0, part: part.clone() }) } }
+                break
+            }
+        }
+        let side = web.box.Sides { top: here.border, right: here.border, bottom: here.border, left: here.border }
+        boxes.push(web.box.Box { node, parent, border_box: here.r, border: side, padding: web.box.Sides {}, runs })
+    }
+    web.box.Tree { boxes, findings: [] }
+}
+
+fn shown_with(body: str, spots: [Spot], shelf: Shelf, sources: [web.paint.Source]) -> canvas.Image needs { text.Shaper } {
+    let page = page_of(body)
+    let fonts = text.FontSet.bundled()
+    let styles = page.at(0.0)
+    let tree = boxes_for(page, fonts, spots)
+    let outlines = text.Outlines.new()
+    let picture = compose(Scene { document: page.document, styles, tree, fonts, shelf }, 100, 60, mut outlines)
+    let depth: i64 = 0
+    for mark in picture.marks {
+        if mark is .Open(_) { depth += 1 }
+        if mark is .Close { depth -= 1 }
+        assert depth >= 0
+    }
+    assert depth == 0
+    fonts.close()
+    web.paint.paint(picture, sources)
+}
+
+fn shown(body: str, spots: [Spot]) -> canvas.Image needs { text.Shaper } { shown_with(body, spots, Shelf.new(), []) }
+
+fn pixel(img: canvas.Image, x: u64, y: u64) -> (u8, u8, u8) {
+    let i = (y * img.w + x) * 4
+    (img.px[i + 2], img.px[i + 1], img.px[i])
+}
+
+fn is_near(got: (u8, u8, u8), r: i64, g: i64, b: i64) -> bool {
+    std.num.max(got.0.to_i64() - r, r - got.0.to_i64()) < 6 && std.num.max(got.1.to_i64() - g, g - got.1.to_i64()) < 6 && std.num.max(got.2.to_i64() - b, b - got.2.to_i64()) < 6
+}
+
+test "positioned boxes follow z-index and stay inside their context" {
+    provide { text.Shaper } {
+        let body = "<div id=a style=\"position:absolute;z-index:2;background:#f00\"></div><div id=b style=\"position:absolute;z-index:1;background:#0f0\"><i id=c style=\"position:absolute;z-index:99;background:#00f\"></i></div><div id=d style=\"background:#ff0\"></div>"
+        let img = shown(body, [at("a", 0.0, 0.0, 20.0, 20.0), at("b", 10.0, 0.0, 30.0, 20.0), at("c", 15.0, 0.0, 10.0, 20.0), at("d", 0.0, 0.0, 100.0, 30.0)])
+        assert is_near(pixel(img, 5, 5), 255, 0, 0)
+        assert is_near(pixel(img, 17, 5), 255, 0, 0)
+        assert is_near(pixel(img, 22, 5), 0, 0, 255)
+        assert is_near(pixel(img, 35, 5), 0, 255, 0)
+        assert is_near(pixel(img, 60, 5), 255, 255, 0)
+        assert is_near(pixel(img, 60, 50), 255, 255, 255)
+    }
+}
+
+test "a negative z-index sits between the context background and its flow" {
+    provide { text.Shaper } {
+        let body = "<div id=a style=\"position:relative;isolation:isolate;background:#f00\"><b id=b style=\"position:absolute;z-index:-1;background:#0f0\"></b><div id=c style=\"background:#00f\"></div></div>"
+        let img = shown(body, [at("a", 0.0, 0.0, 60.0, 20.0), at("b", 0.0, 0.0, 40.0, 20.0), at("c", 0.0, 0.0, 20.0, 20.0)])
+        assert is_near(pixel(img, 10, 5), 0, 0, 255)
+        assert is_near(pixel(img, 30, 5), 0, 255, 0)
+        assert is_near(pixel(img, 50, 5), 255, 0, 0)
+    }
+}
+
+test "opacity fades a group once and hidden parents can show children" {
+    provide { text.Shaper } {
+        let faded = shown("<div id=a style=\"opacity:.5;background:#000\"><div id=b style=\"background:#000\"></div></div>", [at("a", 0.0, 0.0, 20.0, 20.0), at("b", 0.0, 0.0, 10.0, 20.0)])
+        assert is_near(pixel(faded, 5, 5), 127, 127, 127)
+        assert is_near(pixel(faded, 15, 5), 127, 127, 127)
+        let hidden = shown("<div id=a style=\"visibility:hidden;background:#000\"><div id=b style=\"visibility:visible;background:#f00\"></div></div>", [at("a", 0.0, 0.0, 20.0, 20.0), at("b", 0.0, 0.0, 10.0, 20.0)])
+        assert is_near(pixel(hidden, 5, 5), 255, 0, 0)
+        assert is_near(pixel(hidden, 15, 5), 255, 255, 255)
+    }
+}
+
+test "transforms turn around their origin and nest" {
+    provide { text.Shaper } {
+        let turned = shown("<div id=a style=\"transform:rotate(90deg);background:#f00\"></div>", [at("a", 30.0, 25.0, 40.0, 10.0)])
+        assert is_near(pixel(turned, 50, 12), 255, 0, 0)
+        assert is_near(pixel(turned, 34, 30), 255, 255, 255)
+        let nested = shown("<div id=a style=\"transform:translate(50%,0)\"><div id=b style=\"transform-origin:0 0;transform:scale(2);background:#00f\"></div></div>", [at("a", 0.0, 0.0, 40.0, 20.0), at("b", 0.0, 0.0, 10.0, 10.0)])
+        assert is_near(pixel(nested, 38, 18), 0, 0, 255)
+        assert is_near(pixel(nested, 18, 5), 255, 255, 255)
+        assert is_near(pixel(nested, 42, 5), 255, 255, 255)
+    }
+}
+
+test "overflow clips the padding box but not escaping absolute boxes" {
+    provide { text.Shaper } {
+        let body = "<div id=a style=\"overflow:hidden;border-radius:10px\"><div id=b style=\"background:#f00\"></div><b id=c style=\"position:absolute;background:#00f\"></b></div>"
+        let img = shown(body, [at("a", 0.0, 0.0, 40.0, 40.0), at("b", 0.0, 0.0, 80.0, 40.0), at("c", 50.0, 0.0, 10.0, 10.0)])
+        assert is_near(pixel(img, 20, 20), 255, 0, 0)
+        assert is_near(pixel(img, 45, 20), 255, 255, 255)
+        assert is_near(pixel(img, 0, 0), 255, 255, 255)
+        assert is_near(pixel(img, 55, 5), 0, 0, 255)
+        let held = shown("<div id=a style=\"position:relative;overflow:hidden\"><b id=c style=\"position:absolute;background:#00f\"></b></div>", [at("a", 0.0, 0.0, 40.0, 40.0), at("c", 30.0, 0.0, 30.0, 10.0)])
+        assert is_near(pixel(held, 35, 5), 0, 0, 255)
+        assert is_near(pixel(held, 45, 5), 255, 255, 255)
+    }
+}
+
+test "gradients follow the CSS angle and layers stack from the last to the first" {
+    provide { text.Shaper } {
+        let img = shown("<div id=a style=\"background:linear-gradient(90deg,#000,#fff)\"></div><div id=b style=\"background:linear-gradient(rgba(0,0,255,0),rgba(0,0,255,0)),#f00\"></div>", [at("a", 0.0, 0.0, 100.0, 20.0), at("b", 0.0, 30.0, 100.0, 20.0)])
+        assert pixel(img, 1, 10).0 < 8 && pixel(img, 98, 10).0 > 247
+        assert is_near(pixel(img, 50, 10), 128, 128, 128)
+        assert is_near(pixel(img, 50, 40), 255, 0, 0)
+        let round = shown("<div id=a style=\"background:radial-gradient(circle at 50% 50%,#fff,#000)\"></div>", [at("a", 0.0, 0.0, 60.0, 60.0)])
+        assert pixel(round, 30, 30).0 > 245
+        assert is_near(pixel(round, 59, 30), 78, 78, 78)
+    }
+}
+
+test "borders can have one color or one color per side" {
+    provide { text.Shaper } {
+        let one = shown("<div id=a style=\"border:4px solid #f00;background:#0f0\"></div>", [Spot { border: 4.0, ..at("a", 0.0, 0.0, 40.0, 40.0) }])
+        assert is_near(pixel(one, 2, 20), 255, 0, 0)
+        assert is_near(pixel(one, 20, 20), 0, 255, 0)
+        let sides = shown("<div id=a style=\"border:4px solid #f00;border-top-color:#00f\"></div>", [Spot { border: 4.0, ..at("a", 0.0, 0.0, 40.0, 40.0) }])
+        assert is_near(pixel(sides, 20, 2), 0, 0, 255)
+        assert is_near(pixel(sides, 2, 20), 255, 0, 0)
+        assert is_near(pixel(sides, 20, 20), 255, 255, 255)
+    }
+}
+
+test "shadows fall outside and inside the box" {
+    provide { text.Shaper } {
+        let img = shown("<div id=a style=\"background:rgba(255,255,255,0);box-shadow:10px 0 0 #f00\"></div><div id=b style=\"box-shadow:inset 0 0 0 5px #00f\"></div>", [at("a", 0.0, 0.0, 30.0, 20.0), at("b", 50.0, 0.0, 30.0, 20.0)])
+        assert is_near(pixel(img, 35, 10), 255, 0, 0)
+        assert is_near(pixel(img, 20, 10), 255, 255, 255)
+        assert is_near(pixel(img, 52, 10), 0, 0, 255)
+        assert is_near(pixel(img, 65, 10), 255, 255, 255)
+    }
+}
+
+test "images follow object-fit and backgrounds repeat" {
+    provide { text.Shaper } {
+        let img = canvas.Image.blank(20, 10)
+        for i in 0..200u64 {
+            img.px[i * 4 + 3] = 255
+            img.px[i * 4 + (if i % 20 < 10 { 2 } else { 0 })] = 255
+        }
+        img.measure()
+        let shelf = Shelf.new()
+        shelf.sizes.push(web.box.Natural { width: 20.0, height: 10.0 })
+        shelf.urls.insert("x.png", 0)
+        for node in 0..20u64 { shelf.nodes.insert(node, 0) }
+        let sources = [web.paint.Source.new(img)]
+        let spots = [at("a", 0.0, 0.0, 40.0, 40.0), at("b", 60.0, 0.0, 20.0, 20.0)]
+        let out = shown_with("<img id=a style=\"object-fit:contain\"><img id=b style=\"object-fit:cover\">", spots, shelf, sources)
+        assert is_near(pixel(out, 5, 5), 255, 255, 255)
+        assert is_near(pixel(out, 5, 20), 255, 0, 0)
+        assert is_near(pixel(out, 35, 20), 0, 0, 255)
+        assert is_near(pixel(out, 65, 2), 255, 0, 0)
+        assert is_near(pixel(out, 85, 10), 255, 255, 255)
+        let tiled = shown_with("<div id=a style=\"background-image:url(x.png)\"></div>", [at("a", 0.0, 0.0, 50.0, 25.0)], shelf, sources)
+        assert is_near(pixel(tiled, 45, 22), 255, 0, 0)
+        assert is_near(pixel(tiled, 35, 15), 0, 0, 255)
+        assert is_near(pixel(tiled, 55, 15), 255, 255, 255)
+    }
+}
+
+fn dark_count(img: canvas.Image) -> u64 {
+    let n: u64 = 0
+    for y in 0..img.h { for x in 0..img.w { if pixel(img, x, y).1 < 128 { n += 1 } } }
+    n
+}
+
+test "text paints with its color, shadow, underline and clipped background" {
+    provide { text.Shaper } {
+        let spots = [Spot { words: "HI", ..at("a", 5.0, 0.0, 80.0, 50.0) }]
+        let plain = shown("<div id=a style=\"font-size:40px;color:#f00\">HI</div>", spots)
+        let ink = dark_count(plain)
+        assert ink > 200 && ink < 1500
+        let lined = shown("<div id=a style=\"font-size:40px;color:#f00;text-decoration:underline\">HI</div>", spots)
+        let below: u64 = 0
+        for y in 41..56u64 { if pixel(lined, 9, y).1 < 128 { below += 1 } }
+        assert below >= 1 && below <= 6
+        let shadowed = shown("<div id=a style=\"font-size:40px;color:#f00;text-shadow:0 14px 0 #00f\">HI</div>", spots)
+        assert dark_count(shadowed) > ink
+        let clipped = shown("<div id=a style=\"font-size:40px;color:transparent;background:linear-gradient(#f00,#f00);-webkit-background-clip:text;background-clip:text\">HI</div>", spots)
+        assert dark_count(clipped) == ink
+        assert is_near(pixel(clipped, 80, 45), 255, 255, 255)
+    }
+}
+
+test "svg shapes scale with the view box" {
+    provide { text.Shaper } {
+        let body = "<svg id=a viewBox=\"0 0 10 10\"><rect x=0 y=0 width=5 height=10 fill=\"#f00\"/><g transform=\"translate(5 0)\"><circle cx=2.5 cy=5 r=2 fill=\"#00f\"/></g><line x1=0 y1=9 x2=10 y2=9 stroke=\"#0f0\" stroke-width=1 /></svg>"
+        let img = shown(body, [at("a", 20.0, 0.0, 60.0, 50.0)])
+        assert is_near(pixel(img, 30, 10), 255, 0, 0)
+        assert is_near(pixel(img, 62, 25), 0, 0, 255)
+        assert is_near(pixel(img, 73, 25), 255, 255, 255)
+        assert is_near(pixel(img, 60, 45), 0, 255, 0)
+        assert is_near(pixel(img, 22, 10), 255, 255, 255)
+    }
+}
+
+fn drawn_length(steps: [web.picture.Step]) -> f64 {
+    let sum = 0.0
+    for line in flat_lines(steps) { for i in 1..line.len() { sum += span(line[i - 1], line[i]) } }
+    sum
+}
+
+test "dashes draw a line from start to end" {
+    let path: Vec<web.picture.Step> = [.Move { x: 0.0, y: 0.0 }, .Line { x: 60.0, y: 0.0 }, .Line { x: 60.0, y: 40.0 }]
+    for (offset, want) in [(100.0f64, 0.0f64), (75.0, 25.0), (30.0, 70.0), (0.0, 100.0)] {
+        assert std.f64.abs(drawn_length(dashed(path, [100.0], offset, .None)) - want) < 0.001
+        assert std.f64.abs(drawn_length(dashed(path, [1.0], offset / 100.0, .Some(1.0))) - want) < 0.001
+    }
+    assert std.f64.abs(drawn_length(dashed(path, [10.0, 10.0], 0.0, .None)) - 50.0) < 0.001
+    assert std.f64.abs(drawn_length(dashed(path, [10.0, 10.0], -5.0, .None)) - 50.0) < 0.001
+    assert drawn_length(dashed(path, [], 0.0, .None)) == 100.0
+}

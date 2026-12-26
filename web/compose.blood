@@ -1,0 +1,310 @@
+namespace web.compose
+
+pub struct Shelf {
+    nodes: Map<u64, u64>
+    urls: Map<str, u64>
+    sizes: Vec<web.box.Natural>
+    naturals: Map<u64, web.box.Natural>
+}
+
+pub struct Scene {
+    document: view web.dom.Document
+    styles: view Vec<web.style.Style>
+    tree: view web.box.Tree
+    fonts: view text.FontSet
+    shelf: view Shelf
+}
+
+struct Work { children: Vec<Vec<u64>>, roots: Vec<u64>, marks: Vec<web.picture.Mark>, outlines: text.Outlines, blends: bool, backdrop: Option<u64> }
+
+@derive(Copy)
+struct Lifted { at: u64, z: i64 }
+
+pub fn Shelf.new() -> Shelf { Shelf { nodes: Map.new<u64, u64>(), urls: Map.new<str, u64>(), sizes: [], naturals: Map.new<u64, web.box.Natural>() } }
+
+fn Scene.box(s: Scene, at: u64) -> view web.box.Box { s.tree.boxes[at] }
+fn Scene.style(s: Scene, at: u64) -> view web.style.Style { s.styles[s.tree.boxes[at].node] }
+fn Scene.tag(s: Scene, at: u64) -> str { s.document.tag(s.tree.boxes[at].node) }
+
+fn is_replaced(tag: str) -> bool { tag == "img" || tag == "video" || tag == "svg" || tag == "canvas" }
+
+fn Scene.is_plain_inline(s: Scene, at: u64) -> bool { s.style(at).display == .Inline && !is_replaced(s.tag(at)) && !s.is_item(at) }
+
+fn Scene.is_item(s: Scene, at: u64) -> bool {
+    let .Some(parent) = s.box(at).parent else { return false }
+    let display = s.style(parent).display
+    display == .Flex || display == .Grid
+}
+
+fn Scene.makes_context(s: Scene, at: u64) -> bool {
+    let style = s.style(at)
+    if style.opacity < 1.0 || !style.filter.is_empty() || style.blend != .Normal || style.isolate { return true }
+    if !style.transform.is_empty() && !s.is_plain_inline(at) { return true }
+    style.z_index.is_some() && (style.position != .Static || s.is_item(at))
+}
+
+fn Scene.is_lifted(s: Scene, at: u64) -> bool {
+    if s.is_plain_inline(at) && s.box(at).runs.is_empty() { return false }
+    s.style(at).position != .Static || s.makes_context(at)
+}
+
+fn Scene.is_atomic(s: Scene, at: u64) -> bool { s.style(at).display == .InlineBlock || s.is_item(at) }
+
+fn Scene.z(s: Scene, at: u64) -> i64 {
+    if s.style(at).position == .Static && !s.is_item(at) { return 0 }
+    s.style(at).z_index ?? 0
+}
+
+fn gather(s: Scene, w: Work, at: u64, mut out: Vec<Lifted>) {
+    for child in w.children[at] {
+        if s.is_lifted(child) {
+            out.push(Lifted { at: child, z: s.z(child) })
+            if s.makes_context(child) { continue }
+        }
+        gather(s, w, child, mut out)
+    }
+}
+
+fn matrix(style: web.style.Style, r: web.picture.Rect, base: web.picture.Rect) -> canvas.Affine {
+    let ox = base.x + resolve(style.origin_x, r.w)
+    let oy = base.y + resolve(style.origin_y, r.h)
+    let m = canvas.Affine { e: ox, f: oy }
+    for step in style.transform { m = m.then(one_step(step, r)) }
+    m.then(canvas.Affine { e: -ox, f: -oy })
+}
+
+fn one_step(step: web.style.Transform, r: web.picture.Rect) -> canvas.Affine {
+    match step {
+        .Translate { x, y } => canvas.Affine { e: resolve(x, r.w), f: resolve(y, r.h) }
+        .Scale { x, y } => canvas.Affine { a: x, d: y }
+        .Rotate { degrees } => {
+            let turn = degrees * std.f64.PI / 180.0
+            let cos = std.f64.cos(turn)
+            let sin = std.f64.sin(turn)
+            canvas.Affine { a: cos, b: sin, c: -sin, d: cos }
+        }
+        .Skew { x, y } => canvas.Affine { b: std.f64.tan(y * std.f64.PI / 180.0), c: std.f64.tan(x * std.f64.PI / 180.0) }
+        .Matrix(m) => m
+    }
+}
+
+fn Work.open(mut w: Work, move layer: web.picture.Layer) { w.marks.push(.Open(move layer)) }
+
+fn Work.close(mut w: Work) {
+    let last = w.marks.len() - 1
+    if w.marks[last] is .Open(_) { w.marks.truncate(last) } else { w.marks.push(.Close) }
+}
+
+fn Scene.padding_rect(s: Scene, at: u64) -> web.picture.Rect { inset(s.box(at).border_box, s.box(at).border) }
+fn Scene.radii(s: Scene, at: u64) -> Radii { corner_radii(s.style(at).radius, s.box(at).border_box) }
+
+fn open_clip(s: Scene, mut w: Work, at: u64) -> bool {
+    if !s.style(at).clip || is_replaced(s.tag(at)) || s.is_plain_inline(at) { return false }
+    w.open(web.picture.Layer { clip: rounded(s.padding_rect(at), s.radii(at).inside(s.box(at).border)) })
+    true
+}
+
+fn clips_above(s: Scene, at: u64, owner: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let escaping = s.style(at).position == .Absolute
+    let above = s.box(at).parent
+    while above is .Some(here) {
+        let style = s.style(here)
+        let holds = style.position != .Static || !style.transform.is_empty() || !style.filter.is_empty()
+        if holds || !escaping { out.push(here) }
+        if holds { escaping = style.position == .Absolute }
+        if here == owner { break }
+        above = s.box(here).parent
+    }
+    out.reverse()
+    out
+}
+
+fn paint_lifted(s: Scene, mut w: Work, item: Lifted, owner: u64) needs { text.Shaper } {
+    let opened: u64 = 0
+    for clip in clips_above(s, item.at, owner) { if open_clip(s, mut w, clip) { opened += 1 } }
+    if s.makes_context(item.at) { paint_context(s, mut w, item.at) } else { paint_flow(s, mut w, item.at) }
+    for _ in 0..opened { w.close() }
+}
+
+fn paint_flow(s: Scene, mut w: Work, at: u64) needs { text.Shaper } {
+    paint_ground(s, mut w, at)
+    paint_blocks(s, mut w, at)
+    paint_inlines(s, mut w, at)
+}
+
+fn paint_context(s: Scene, mut w: Work, at: u64) needs { text.Shaper } {
+    let style = s.style(at)
+    if style.opacity <= 0.0 { return }
+    let r = s.box(at).border_box
+    let has_transform = !style.transform.is_empty() && !s.is_plain_inline(at)
+    let layered = has_transform || style.opacity < 1.0 || !style.filter.is_empty() || style.blend != .Normal || w.blends
+    if layered {
+        w.open(web.picture.Layer {
+            transform: if has_transform { matrix(style, r, r) } else { canvas.Affine {} }
+            opacity: style.opacity, filter: style.filter.clone(), blend: style.blend, isolate: w.blends
+        })
+    }
+    let lifts: Vec<Lifted> = []
+    gather(s, w, at, mut lifts)
+    lifts.sort_by_key { l => l.z }
+    paint_ground(s, mut w, at)
+    for item in lifts { if item.z < 0 { paint_lifted(s, mut w, item, at) } }
+    paint_blocks(s, mut w, at)
+    paint_inlines(s, mut w, at)
+    for item in lifts { if item.z >= 0 { paint_lifted(s, mut w, item, at) } }
+    if layered { w.close() }
+}
+
+fn paint_blocks(s: Scene, mut w: Work, at: u64) needs { text.Shaper } {
+    let children = w.children[at].clone()
+    let clipped = open_clip(s, mut w, at)
+    for child in children {
+        if s.is_lifted(child) || s.is_atomic(child) || s.style(child).display == .Inline { continue }
+        paint_ground(s, mut w, child)
+        paint_blocks(s, mut w, child)
+    }
+    if clipped { w.close() }
+}
+
+fn paint_inlines(s: Scene, mut w: Work, at: u64) needs { text.Shaper } {
+    let children = w.children[at].clone()
+    let clipped = open_clip(s, mut w, at)
+    for child in children {
+        if s.is_lifted(child) || s.is_atomic(child) || s.style(child).display != .Inline { continue }
+        let soft = s.style(child).opacity
+        if soft < 1.0 { w.open(web.picture.Layer { opacity: soft }) }
+        paint_ground(s, mut w, child)
+        if soft < 1.0 { w.close() }
+    }
+    if s.style(at).visible { paint_content(s, mut w, at) }
+    for run in s.box(at).runs { if s.styles[run.node].visible { paint_run(s, mut w, run, s.box(at).node) } }
+    for child in children {
+        if s.is_lifted(child) { continue }
+        if s.is_atomic(child) { paint_flow(s, mut w, child) } else { paint_inlines(s, mut w, child) }
+    }
+    if clipped { w.close() }
+}
+
+fn ink_strength(s: Scene, run: u64, owner: u64) -> f64 {
+    let k = 1.0
+    let above = s.document.nodes[run].parent
+    while above is .Some(node) && node != owner {
+        k *= s.styles[node].opacity
+        above = s.document.nodes[node].parent
+    }
+    k
+}
+
+fn text_path(s: Scene, mut w: Work, run: web.box.TextRun, x: f64, y: f64, mut path: Vec<web.picture.Step>) needs { text.Shaper } {
+    w.outlines.append(s.fonts, run.part, run.x + x, run.baseline + y, mut path)
+}
+
+fn paint_run(s: Scene, mut w: Work, run: web.box.TextRun, owner: u64) needs { text.Shaper } {
+    if run.part.is_box { return }
+    let style = s.styles[run.node]
+    let k = ink_strength(s, run.node, owner)
+    if k <= 0.0 { return }
+    for i in 0..style.text_shadow.len() {
+        let shadow = style.text_shadow[style.text_shadow.len() - 1 - i]
+        if shadow.color.a <= 0.0 { continue }
+        let path: Vec<web.picture.Step> = []
+        text_path(s, mut w, run, shadow.x, shadow.y, mut path)
+        if path.is_empty() { continue }
+        let color = faded(shadow.color, k)
+        if shadow.blur > 0.0 { w.marks.push(.Shadow { path, edge: [], blur: shadow.blur, color, inset: false }) } else { w.marks.push(.Fill { path, paint: .Color(color), even_odd: false }) }
+    }
+    if style.color.a > 0.0 {
+        let path: Vec<web.picture.Step> = []
+        text_path(s, mut w, run, 0.0, 0.0, mut path)
+        if !path.is_empty() { w.marks.push(.Fill { path, paint: .Color(faded(style.color, k)), even_odd: false }) }
+    }
+    if underline_color(s, run.node) is .Some(color) && color.a > 0.0 {
+        let metrics = s.fonts.metrics_of(run.part.look, run.part.size)
+        let bar = web.picture.Rect { x: run.x + run.part.x, y: run.baseline + metrics.underline_offset, w: run.part.width, h: std.f64.max(metrics.underline_size, 1.0) }
+        w.marks.push(.Fill { path: rect_steps(bar), paint: .Color(faded(color, k)), even_odd: false })
+    }
+}
+
+fn underline_color(s: Scene, node: u64) -> Option<web.style.Rgba> {
+    let above = s.document.nodes[node].parent
+    while above is .Some(here) {
+        let style = s.styles[here]
+        if style.underline { return .Some(style.color) }
+        if style.display == .InlineBlock || style.position == .Absolute { return .None }
+        above = s.document.nodes[here].parent
+    }
+    .None
+}
+
+fn is_inside(d: web.dom.Document, node: u64, owner: u64) -> bool {
+    let at = Option.Some(node)
+    while at is .Some(here) {
+        if here == owner { return true }
+        at = d.nodes[here].parent
+    }
+    false
+}
+
+fn words_path(s: Scene, mut w: Work, owner: u64) -> Vec<web.picture.Step> needs { text.Shaper } {
+    let path: Vec<web.picture.Step> = []
+    for b in s.tree.boxes { for run in b.runs { if !run.part.is_box && is_inside(s.document, run.node, owner) { text_path(s, mut w, run, 0.0, 0.0, mut path) } } }
+    path
+}
+
+fn paint_content(s: Scene, mut w: Work, at: u64) {
+    let b = s.box(at)
+    let tag = s.document.tag(b.node)
+    if !is_replaced(tag) { return }
+    let area = inset(inset(b.border_box, b.border), b.padding)
+    if is_empty(area) { return }
+    if tag == "svg" {
+        paint_svg(s, mut w, b.node, area)
+        return
+    }
+    let .Some(source) = s.shelf.nodes.lookup(b.node) else { return }
+    let size = s.shelf.sizes[source]
+    let natural = s.shelf.naturals.lookup(b.node) ?? size
+    if natural.width <= 0.0 || natural.height <= 0.0 { return }
+    let to = fitted(s.style(at).object_fit, area, natural, .Percent(50.0), .Percent(50.0))
+    let from = web.picture.Rect { x: 0.0, y: 0.0, w: size.width, h: size.height }
+    let inner = web.box.Sides { top: b.border.top + b.padding.top, right: b.border.right + b.padding.right, bottom: b.border.bottom + b.padding.bottom, left: b.border.left + b.padding.left }
+    let corners = s.radii(at).inside(inner)
+    let spills = to.w > area.w + 0.01 || to.h > area.h + 0.01
+    let cut = spills || !corners.is_sharp()
+    if cut { w.open(web.picture.Layer { clip: rounded(area, corners) }) }
+    w.marks.push(.Image { source, from, to })
+    if cut { w.close() }
+}
+
+fn background_owner(s: Scene) -> Option<u64> {
+    for tag in ["html", "body"] {
+        for at in 0..s.tree.boxes.len() {
+            if s.tag(at) == tag && !s.style(at).background.is_empty() { return .Some(at) }
+        }
+    }
+    .None
+}
+
+fn uses_blend(s: Scene) -> bool {
+    for b in s.tree.boxes { if s.styles[b.node].blend != .Normal { return true } }
+    false
+}
+
+pub fn compose(s: Scene, width: u64, height: u64, mut outlines: text.Outlines) -> web.picture.Picture needs { text.Shaper } {
+    let count = s.tree.boxes.len()
+    let w = Work { children: Vec.filled<Vec<u64>>(count, []), roots: [], marks: [], outlines: std.mem.replace(mut outlines, text.Outlines.new()), blends: uses_blend(s), backdrop: background_owner(s) }
+    for at in 0..count {
+        if s.box(at).parent is .Some(parent) {
+            if s.tag(parent) != "svg" { w.children[parent].push(at) }
+        } else { w.roots.push(at) }
+    }
+    let film = web.picture.Rect { x: 0.0, y: 0.0, w: width.to_f64(), h: height.to_f64() }
+    w.marks.push(.Fill { path: rect_steps(film), paint: .Color(web.style.Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }), even_odd: false })
+    if w.backdrop is .Some(at) && s.style(at).visible { paint_fills(s, mut w, s.style(at).background, film, rect_steps(film)) }
+    let roots = w.roots.clone()
+    for root in roots { paint_context(s, mut w, root) }
+    let Work { marks, outlines: used, .. } = move w
+    outlines = move used
+    web.picture.Picture { width, height, marks: move marks }
+}

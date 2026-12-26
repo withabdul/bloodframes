@@ -1,0 +1,44 @@
+namespace web.layout
+
+// STAND-IN for agent F's layout. Replace this whole file at merge.
+pub fn arrange(page: web.cascade.Page, styles: [web.style.Style], fonts: text.FontSet, naturals: Map<u64, web.box.Natural>) -> web.box.Tree needs { text.Shaper } {
+    let boxes: Vec<web.box.Box> = []
+    let of_node = Vec.filled<Option<u64>>(page.document.nodes.len(), .None)
+    let whole = web.picture.Rect { x: 0.0, y: 0.0, w: 1920.0, h: 1080.0 }
+    if page.clock.composition is .Some(c) { whole = web.picture.Rect { x: 0.0, y: 0.0, w: c.width.to_f64(), h: c.height.to_f64() } }
+    for node in page.document.in_order() {
+        let style = styles[node]
+        let above: Option<u64> = if page.document.nodes[node].parent is .Some(p) { of_node[p] } else { .None }
+        let outer = if above is .Some(a) { boxes[a].border_box } else { whole }
+        if page.document.nodes[node].kind is .Text { value } {
+            let .Some(a) = above else { continue }
+            if value.trim().is_empty() { continue }
+            let look = text.TextStyle { families: style.font_family.clone(), size: style.font_size, weight: style.font_weight, italic: style.italic, letter_spacing: style.letter_spacing }
+            let baseline = outer.y + fonts.metrics(look).ascent
+            let paragraph = text.Paragraph.new(fonts, [text.Item.Text { value: value.trim(), style: look }], .NoWrap)
+            for line in paragraph.lines(fonts, outer.w) {
+                for part in line.parts { boxes[a].runs.push(web.box.TextRun { node, x: outer.x, baseline, part: part.clone() }) }
+            }
+            continue
+        }
+        if style.display == .None { continue }
+        if page.document.nodes[node].parent is .Some(_) && above.is_none() { continue }
+        let natural = naturals.lookup(node)
+        let w = side(style.width, outer.w) ?? (if natural is .Some(n) { n.width } else { outer.w })
+        let h = side(style.height, outer.h) ?? (if natural is .Some(n) { n.height } else { outer.h })
+        let x = outer.x + (side(style.inset.left, outer.w) ?? 0.0)
+        let y = outer.y + (side(style.inset.top, outer.h) ?? 0.0)
+        of_node[node] = .Some(boxes.len())
+        boxes.push(web.box.Box { node, parent: above, border_box: web.picture.Rect { x, y, w, h }, border: web.box.Sides {}, padding: web.box.Sides {}, runs: [] })
+    }
+    web.box.Tree { boxes: move boxes, findings: [] }
+}
+
+fn side(length: web.style.Length, whole: f64) -> Option<f64> {
+    match length {
+        .Auto => .None
+        .Px(v) => .Some(v)
+        .Percent(p) => .Some(whole * p / 100.0)
+        .Calc { px, percent } => .Some(px + whole * percent / 100.0)
+    }
+}

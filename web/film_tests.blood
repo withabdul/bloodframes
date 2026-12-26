@@ -1,0 +1,83 @@
+namespace web.film
+
+fn make(args: [str]) needs { std.sys.Process } fails { media.Failure } {
+    let all: Vec<str> = ["-y", "-loglevel", "error"]
+    for a in args { all.push(a.clone()) }
+    let _ = media.run_tool("ffmpeg", all, 30, "test media")?
+}
+
+fn has(film: Film, code: str, line: u64) -> bool {
+    for f in film.findings { if f.code == code && f.line == line { return true } }
+    false
+}
+
+fn level(img: canvas.Image, x: u64, y: u64) -> (u8, u8, u8) {
+    let i = (y * img.w + x) * 4
+    (img.px[i + 2], img.px[i + 1], img.px[i])
+}
+
+test "sheet addresses follow the sheet, not the film" {
+    assert web.sources.from_sheet("css/a.css", "img/x.png") == "css/img/x.png"
+    assert web.sources.from_sheet("a.css", "x.png") == "x.png"
+    assert web.sources.from_sheet("css/a.css", "https://e.test/x.png") == "https://e.test/x.png"
+    assert web.sources.from_sheet("css/a.css", "data:image/png;base64,AA") == "data:image/png;base64,AA"
+    assert web.sources.from_sheet("https://e.test/c/a.css", "x.png") == "https://e.test/c/x.png"
+    assert web.sources.rebased("a { background: url( 'x.png' ) } b { color: red }", "c/s.css") == "a { background: url(\"c/x.png\") } b { color: red }"
+    assert web.sources.urls_in("url(a.png), url(\"b.png\")").len() == 2
+}
+
+test "a film loads its media, reports problems and paints any frame alone" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper } {
+        let dir = std.r#test.TempDir.with_prefix("bfhtml")?
+        defer dir.close_quiet()
+        make(["-f", "lavfi", "-i", "color=c=red:s=64x64", "-frames:v", "1", dir.join("red.png")?])?
+        make(["-f", "lavfi", "-i", "color=c=blue:s=64x64:r=30:d=1", "-f", "lavfi", "-i", "sine=d=1", "-c:v", "libx264", "-pix_fmt", "yuv420p", dir.join("blue.mp4")?])?
+        std.sys.write_text(dir.join("film.css")?, ".box { position: absolute; width: 40px; height: 40px }\n.pic { background: url(red.png); animation: go 1s linear both }\n@keyframes go { from { left: 0 } to { left: 60px } }")?
+        let html = r#"<html><head><link rel="stylesheet" href="film.css"></head><body style="margin:0">
+<div id="film" data-composition-id="film" data-start="0" data-width="160" data-height="80" data-duration="1">
+<div class="box pic"></div>
+<video id="v" class="box" src="blue.mp4" muted style="left:100px;top:0;object-fit:cover" data-start="0.5" data-duration="0.4"></video>
+<audio id="s" src="blue.mp4" data-start="0" data-volume="0.5"></audio>
+<img id="gone" src="missing.png" data-start="0">
+<script>gsap.to()</script>
+</div></body></html>"#
+        let path = dir.join("film.html")?
+        std.sys.write_text(path, html)?
+        let film = Film.open(path, Options {})?
+        assert film.has_errors() && has(film, "asset", 6) && has(film, "unsupported-script", 7)
+        assert film.frames == 30 && film.tracks.len() == 1 && film.clips.len() == 1
+        assert film.tracks[0].volume == 0.5 && film.tracks[0].duration > 0.9
+        film.close()
+        std.sys.write_text(path, html.replace("<img id=\"gone\" src=\"missing.png\" data-start=\"0\">", "").replace("<script>gsap.to()</script>", ""))?
+        let clean = Film.open(path, Options {})?
+        assert !clean.has_errors()
+        let reel = media.video.Reel.new(clean.clips.clone(), 30)?
+        defer reel.close()
+        for frame in [20u64, 3, 20] {
+            let batch = reel.load(frame, 1)?
+            let img = clean.paint(batch, frame)
+            let left = 60 * frame / 30
+            assert level(img, left + 20, 20).0 > 240 && level(img, left + 20, 20).2 < 20
+            let video = level(img, 120, 20)
+            if frame == 20 { assert video.2 > 240 && video.0 < 20 } else { assert video.0 > 240 && video.2 > 240 }
+        }
+        let output = dir.join("out/film.mp4")?
+        clean.render(output)?
+        let info = media.video.probe(output)?
+        assert info.width == 160 && info.height == 80 && info.has_sound && std.f64.abs(info.duration - 1.0) < 0.05
+        let again = Film.open(path, Options { fps: 10 })?
+        assert again.frames == 10
+        let shot = dir.join("shot.png")?
+        again.snapshot(0.7, shot)?
+        let img = media.images.decode(shot)?
+        assert img.w == 160 && level(img, 120, 20).2 > 240 && level(img, 62, 20).0 > 240
+        again.close()
+    }
+}
+
+test "findings print with file, line and a hint" {
+    let findings = [web.dom.Finding { severity: .Error, code: "unsupported-script", message: "no \"js\"", file: "a.html", line: 7 }]
+    assert web.advice.as_text(findings).starts_with("a.html:7: error[unsupported-script]: no \"js\"\n  hint: ")
+    let listing = web.advice.as_json(findings)
+    assert listing.contains("\"ok\":false") && listing.contains("\"line\":7") && listing.contains("no \\\"js\\\"")
+}

@@ -1,0 +1,224 @@
+namespace web.compose
+
+const MOST_DASHES: u64 = 20000
+
+fn numbers(text: str) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let bytes = std.bytes.of_str(text)
+    let at: u64 = 0
+    while at < bytes.len() {
+        let end = web.css.number_end(text, at)
+        if end > at {
+            if web.css.number(text[at..end]) is .Some(v) { out.push(v) }
+            at = end
+        } else { at += 1 }
+    }
+    out
+}
+
+fn measure(d: web.dom.Document, node: u64, name: str, whole: f64) -> f64 {
+    let .Some(text) = d.attr(node, name) else { return 0.0 }
+    if web.css.number_with(text.trim(), "%") is .Some(p) { return p * whole / 100.0 }
+    if web.css.number(text.trim()) is .Some(v) { return v }
+    web.css.pixels(text.trim(), web.css.Units {}) ?? 0.0
+}
+
+fn view_matrix(d: web.dom.Document, node: u64, area: web.picture.Rect, view_box: web.picture.Rect) -> canvas.Affine {
+    let kx = area.w / view_box.w
+    let ky = area.h / view_box.h
+    let rule = d.attr(node, "preserveaspectratio") ?? "xMidYMid meet"
+    if rule.contains("none") { return canvas.Affine { a: kx, d: ky, e: area.x - view_box.x * kx, f: area.y - view_box.y * ky } }
+    let k = if rule.contains("slice") { std.f64.max(kx, ky) } else { std.f64.min(kx, ky) }
+    let across = if rule.contains("xMin") { 0.0 } else if rule.contains("xMax") { 1.0 } else { 0.5 }
+    let down = if rule.contains("YMin") { 0.0 } else if rule.contains("YMax") { 1.0 } else { 0.5 }
+    canvas.Affine {
+        a: k, d: k
+        e: area.x + (area.w - view_box.w * k) * across - view_box.x * k
+        f: area.y + (area.h - view_box.h * k) * down - view_box.y * k
+    }
+}
+
+fn paint_svg(s: Scene, mut w: Work, node: u64, area: web.picture.Rect) {
+    let frame = web.picture.Rect { x: 0.0, y: 0.0, w: area.w, h: area.h }
+    let m = canvas.Affine { e: area.x, f: area.y }
+    if s.document.attr(node, "viewbox") is .Some(text) {
+        let v = numbers(text)
+        if v.len() == 4 && v[2] > 0.0 && v[3] > 0.0 {
+            frame = web.picture.Rect { x: v[0], y: v[1], w: v[2], h: v[3] }
+            m = view_matrix(s.document, node, area, frame)
+        }
+    }
+    if s.styles[node].clip { w.open(web.picture.Layer { clip: rect_steps(area) }) }
+    w.open(web.picture.Layer { transform: m })
+    for child in s.document.nodes[node].children { paint_shape(s, mut w, child, frame) }
+    w.close()
+    if s.styles[node].clip { w.close() }
+}
+
+fn paint_shape(s: Scene, mut w: Work, node: u64, frame: web.picture.Rect) {
+    if !s.document.is_element(node) { return }
+    let style = s.styles[node]
+    if style.display == .None || style.opacity <= 0.0 { return }
+    let layered = !style.transform.is_empty() || style.opacity < 1.0 || !style.filter.is_empty() || style.blend != .Normal
+    if layered {
+        w.open(web.picture.Layer { transform: matrix(style, frame, frame), opacity: style.opacity, filter: style.filter.clone(), blend: style.blend })
+    }
+    if s.document.tag(node) == "g" {
+        for child in s.document.nodes[node].children { paint_shape(s, mut w, child, frame) }
+    } else if style.visible { ink_shape(s, mut w, node, style, frame) }
+    if layered { w.close() }
+}
+
+pub fn shape_steps(d: web.dom.Document, node: u64, frame: web.picture.Rect) -> Vec<web.picture.Step> {
+    let span = std.f64.sqrt((frame.w * frame.w + frame.h * frame.h) * 0.5)
+    match d.tag(node) {
+        "path" => web.svg_path.parse(d.attr(node, "d") ?? "") ?? []
+        "rect" => {
+            let r = web.picture.Rect { x: measure(d, node, "x", frame.w), y: measure(d, node, "y", frame.h), w: measure(d, node, "width", frame.w), h: measure(d, node, "height", frame.h) }
+            if is_empty(r) { return [] }
+            let rx = measure(d, node, if d.has_attr(node, "rx") { "rx" } else { "ry" }, frame.w)
+            let ry = measure(d, node, if d.has_attr(node, "ry") { "ry" } else { "rx" }, frame.h)
+            let corner = canvas.pt(std.f64.min(rx, r.w * 0.5), std.f64.min(ry, r.h * 0.5))
+            rounded(r, Radii { tl: corner, tr: corner, br: corner, bl: corner })
+        }
+        "circle" => {
+            let r = measure(d, node, "r", span)
+            if r <= 0.0 { return [] }
+            oval(measure(d, node, "cx", frame.w), measure(d, node, "cy", frame.h), r, r)
+        }
+        "ellipse" => {
+            let rx = measure(d, node, "rx", frame.w)
+            let ry = measure(d, node, "ry", frame.h)
+            if rx <= 0.0 || ry <= 0.0 { return [] }
+            oval(measure(d, node, "cx", frame.w), measure(d, node, "cy", frame.h), rx, ry)
+        }
+        "line" => [
+            .Move { x: measure(d, node, "x1", frame.w), y: measure(d, node, "y1", frame.h) }
+            .Line { x: measure(d, node, "x2", frame.w), y: measure(d, node, "y2", frame.h) }
+        ]
+        "polyline" | "polygon" => {
+            let v = numbers(d.attr(node, "points") ?? "")
+            let out: Vec<web.picture.Step> = []
+            for i in 0..v.len() / 2 { out.push(if i == 0 { .Move { x: v[0], y: v[1] } } else { .Line { x: v[i * 2], y: v[i * 2 + 1] } }) }
+            if d.tag(node) == "polygon" && !out.is_empty() { out.push(.Close) }
+            out
+        }
+        _ => []
+    }
+}
+
+fn ink_shape(s: Scene, mut w: Work, node: u64, style: web.style.Style, frame: web.picture.Rect) {
+    let path = shape_steps(s.document, node, frame)
+    if path.is_empty() { return }
+    if style.svg_fill is .Some(color) && color.a > 0.0 && s.document.tag(node) != "line" {
+        w.marks.push(.Fill { path: path.clone(), paint: .Color(color), even_odd: style.svg_even_odd })
+    }
+    let .Some(color) = style.svg_stroke else { return }
+    if color.a <= 0.0 || style.svg_stroke_width <= 0.0 { return }
+    let given: Option<f64> = if s.document.attr(node, "pathlength") is .Some(text) { web.css.number(text.trim()) } else { .None }
+    let shown = dashed(path, style.svg_dashes, style.svg_dash_offset, given)
+    if !shown.is_empty() { w.marks.push(.Stroke { path: shown, paint: .Color(color), width: style.svg_stroke_width, round: false }) }
+}
+
+fn span(a: canvas.Pt, b: canvas.Pt) -> f64 { std.f64.sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y)) }
+fn between(a: canvas.Pt, b: canvas.Pt, k: f64) -> canvas.Pt { canvas.pt(a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k) }
+fn pieces(length: f64) -> u64 { std.f64.clamp(std.f64.ceil(std.f64.sqrt(length) * 2.0), 8.0, 96.0).to_u64() }
+
+fn flat_lines(path: [web.picture.Step]) -> Vec<Vec<canvas.Pt>> {
+    let out: Vec<Vec<canvas.Pt>> = []
+    let line: Vec<canvas.Pt> = []
+    let at = canvas.pt(0.0, 0.0)
+    let start = at
+    for step in path {
+        match step {
+            .Move { x, y } => {
+                if line.len() > 1 { out.push(line.clone()) }
+                at = canvas.pt(x, y)
+                start = at
+                line = [at]
+            }
+            .Line { x, y } => {
+                at = canvas.pt(x, y)
+                line.push(at)
+            }
+            .Quad { cx, cy, x, y } => {
+                let c = canvas.pt(cx, cy)
+                let end = canvas.pt(x, y)
+                let n = pieces(span(at, c) + span(c, end))
+                for i in 1..n + 1 {
+                    let k = i.to_f64() / n.to_f64()
+                    line.push(between(between(at, c, k), between(c, end, k), k))
+                }
+                at = end
+            }
+            .Cubic { ax, ay, bx, by, x, y } => {
+                let a = canvas.pt(ax, ay)
+                let b = canvas.pt(bx, by)
+                let end = canvas.pt(x, y)
+                let n = pieces(span(at, a) + span(a, b) + span(b, end))
+                for i in 1..n + 1 {
+                    let k = i.to_f64() / n.to_f64()
+                    let middle = between(a, b, k)
+                    line.push(between(between(between(at, a, k), middle, k), between(middle, between(b, end, k), k), k))
+                }
+                at = end
+            }
+            .Close => {
+                line.push(start)
+                out.push(line.clone())
+                at = start
+                line = [at]
+            }
+        }
+    }
+    if line.len() > 1 { out.push(move line) }
+    out
+}
+
+pub fn dashed(path: [web.picture.Step], dashes: [f64], offset: f64, given_length: Option<f64>) -> Vec<web.picture.Step> {
+    let total = 0.0
+    for d in dashes { total += std.f64.max(d, 0.0) }
+    if !(total > 0.0) { return path.to_vec() }
+    let lines = flat_lines(path)
+    let real = 0.0
+    for line in lines { for i in 1..line.len() { real += span(line[i - 1], line[i]) } }
+    let scale = if given_length is .Some(own) && own > 0.0 && real > 0.0 { real / own } else { 1.0 }
+    let pattern = [std.f64.max(d, 0.0) * scale for d in dashes]
+    if pattern.len() % 2 == 1 { for d in dashes { pattern.push(std.f64.max(d, 0.0) * scale) } }
+    let cycle = 0.0
+    for d in pattern { cycle += d }
+    if real / cycle * pattern.len().to_f64() > MOST_DASHES.to_f64() { return path.to_vec() }
+    let shift = offset * scale
+    let first = shift - std.f64.floor(shift / cycle) * cycle
+    let out: Vec<web.picture.Step> = []
+    for line in lines { dash_line(line, pattern, first, mut out) }
+    out
+}
+
+fn dash_line(line: [canvas.Pt], pattern: [f64], first: f64, mut out: Vec<web.picture.Step>) {
+    let index: u64 = 0
+    let left = first
+    while left >= pattern[index] && index + 1 < pattern.len() {
+        left -= pattern[index]
+        index += 1
+    }
+    let room = std.f64.max(pattern[index] - left, 0.0)
+    let inked = index % 2 == 0
+    if inked && room > 0.0 { out.push(.Move { x: line[0].x, y: line[0].y }) }
+    for i in 1..line.len() {
+        let from = line[i - 1]
+        let size = span(from, line[i])
+        let done = 0.0
+        while size - done > room {
+            done += room
+            let p = between(from, line[i], done / size)
+            if inked && room > 0.0 { out.push(.Line { x: p.x, y: p.y }) }
+            index = (index + 1) % pattern.len()
+            room = pattern[index]
+            inked = index % 2 == 0
+            if inked && room > 0.0 { out.push(.Move { x: p.x, y: p.y }) }
+        }
+        room -= size - done
+        if inked && size > done { out.push(.Line { x: line[i].x, y: line[i].y }) }
+    }
+}
