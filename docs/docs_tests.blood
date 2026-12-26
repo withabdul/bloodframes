@@ -3,13 +3,16 @@ namespace docs
 const CDN: str = "https://cdn.jsdelivr.net/npm/"
 const SKILL: str = "skills/bloodframes"
 
-const LIBRARIES: [(str, str); 9] = [
+const LIBRARIES: [(str, str); 12] = [
     ("gsap@3.15.1/dist/gsap.min.js", "script/vendor/gsap/gsap.min.js")
     ("gsap@3.15.1/dist/SplitText.min.js", "script/vendor/gsap/SplitText.min.js")
     ("animejs@4.0.2/lib/anime.iife.min.js", "script/vendor/players/anime4.iife.min.js")
     ("lottie-web@5.12.2/build/player/lottie_light.min.js", "script/vendor/players/lottie_light.min.js")
     ("three@0.188.0/build/three.module.js", "gl/vendor/three/0.188.0/three.module.js")
     ("three@0.188.0/build/three.core.js", "gl/vendor/three/0.188.0/three.core.js")
+    ("three@0.188.0/build/three.webgpu.js", "gl/vendor/three/0.188.0/three.webgpu.js")
+    ("three@0.188.0/build/three.nodes.js", "gl/vendor/three/0.188.0/three.nodes.js")
+    ("three@0.188.0/build/three.tsl.js", "gl/vendor/three/0.188.0/three.tsl.js")
     ("three@0.188.0/examples/jsm/loaders/GLTFLoader.js", "gl/vendor/three/0.188.0/jsm/loaders/GLTFLoader.js")
     ("three@0.188.0/examples/jsm/utils/BufferGeometryUtils.js", "gl/vendor/three/0.188.0/jsm/utils/BufferGeometryUtils.js")
     ("three@0.188.0/examples/jsm/utils/SkeletonUtils.js", "gl/vendor/three/0.188.0/jsm/utils/SkeletonUtils.js")
@@ -74,6 +77,7 @@ fn stock(dir: std.r#test.TempDir) needs { std.sys.Env, std.sys.Fs, std.sys.Proce
 
 fn problems(html: str, name: str, dir: std.r#test.TempDir) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper, script.ScriptHost } fails { std.sys.IoError } {
     script.ScriptHost.prefer_gl(std.bytes.of_str(std.path.resolve("gl/vendor/win-x64") ?? "").view_of(), 0)
+    script.ScriptHost.prefer_gpu(std.bytes.of_str(std.path.resolve("gpu/vendor/win-x64") ?? "").view_of(), 0)
     let store = media.assets.Store { folder: std.path.resolve(dir.join("logo.json")?)?.replace("logo.json", ""), cache: dir.join("cache")?, rules: media.assets.Rules { offline: true } }
     let film = web.film.Film.from_text(html.replace(CDN, "cdn/"), "film.html", store, 30)
     let found = if film.findings.is_empty() { "" } else { "$name\n${web.advice.as_text(film.findings)}\n" }
@@ -224,10 +228,13 @@ const MARKS: [(str, str); 8] = [
     ("host, \"warning\", ", "warning"), ("host, \"error\", ", "error"), ("bfCode = ", "error"), ("Notes { code: ", "warning")
 ]
 
-const INDIRECT: [(str, str); 6] = [
+const INDIRECT: [(str, str); 9] = [
     ("pub struct Notes", "")
     ("report(\"error\", error?.bfCode ?? \"script-error\"", "script-error error")
     ("report(\"error\", /^WebGL needs/.test(error.message) ? \"webgl-missing\" : \"webgl-error\"", "webgl-missing error, webgl-error error")
+    ("report(\"error\", /^WebGPU needs/.test(error.message) ? \"webgpu-missing\" : \"webgpu-error\"", "webgpu-missing error, webgpu-error error")
+    ("report(type === VALIDATION ? \"warning\" : \"error\", \"webgpu-error\"", "webgpu-error error, webgpu-error warning")
+    ("state == 2 { \"webgpu-lost\" } else { \"webgl-lost\" }", "webgpu-lost error, webgl-lost error")
     ("serious ? \"error\" : \"warning\", \"webgl-error\"", "webgl-error error, webgl-error warning")
     ("report(\"warning\", code, message)", "")
     (".Warning, note.code, note.message", "")
@@ -268,7 +275,7 @@ test "the table of findings has exactly the codes of the source" {
     provide { std.sys.Host } {
         let found: Vec<str> = []
         let unclear: Vec<str> = []
-        for folder in ["web", "script", "gl", "canvas2d", "text"] { read_codes(folder, mut found, mut unclear)? }
+        for folder in ["web", "script", "gl", "gpu", "canvas2d", "text"] { read_codes(folder, mut found, mut unclear)? }
         std.r#test.assert_eq("codes that this test cannot read", std.text.join(unclear, "\n"), "")
         let listed: Vec<str> = []
         for row in std.sys.Fs.read_text("docs/findings.md")?.lines() {

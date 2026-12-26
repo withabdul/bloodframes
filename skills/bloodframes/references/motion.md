@@ -109,6 +109,10 @@ three.js (0.170.0 and 0.188.0 are tested):
 - `InstancedMesh`, shadows, and `CanvasTexture` with a bundled font work. Do not set `shadowMap.type`: three.js 0.188 has removed `PCFSoftShadowMap`.
 - Put text in HTML over the canvas, not in the 3D scene. It is sharper and easier to change.
 
+## WebGPU
+
+`navigator.gpu`, `webgpu` canvases and `WebGPURenderer` with TSL work. Import `three` and `three/webgpu` from `build/three.webgpu.js`, and `three/tsl` from `build/three.tsl.js`. Call `await renderer.init()` in the module, and draw in `hf-seek` from `event.detail.time`. Do not use `timestamp-query` or external textures.
+
 ## anime.js and Lottie
 
 - anime.js 4: `autoplay: false`, and `window.__hfAnime = [animation]`.
@@ -117,4 +121,4 @@ three.js (0.170.0 and 0.188.0 are tested):
 
 ## Not there
 
-Web workers, WebAssembly, WebGPU, WebAudio, `Intl.DateTimeFormat`, `toLocaleDateString`, and number formats other than `en-US`.
+Web workers, WebAssembly, WebAudio, `Intl.DateTimeFormat`, `toLocaleDateString`, and number formats other than `en-US`.

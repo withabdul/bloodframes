@@ -28,7 +28,7 @@ pub fn hint(code: str) -> str {
         "webgpu-shader" => "Correct the WGSL code. The message gives the reason and the shader line"
         "webgpu-error" => "Correct this WebGPU call. A browser ignores a call that has an error"
         "webgpu-lost" => "Make the scene or its shaders lighter, and look for a shader loop without an end. Then render again"
-        "unsupported-canvas" => "Use `2d`, `webgl` or `webgl2`, and only the canvas parts that this engine supports"
+        "unsupported-canvas" => "Use `2d`, `webgl`, `webgl2` or `webgpu`, and only the canvas parts that this engine supports"
         "canvas-value" => "Correct the value. The canvas keeps the value that it had before"
         "canvas-format" => "Use PNG, or ignore this message"
         "canvas-size" => "Use a smaller canvas. Make it as large as its place in the film"

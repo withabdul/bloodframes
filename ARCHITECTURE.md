@@ -1,6 +1,6 @@
 # Architecture
 
-bloodframes reads one HTML file and writes one MP4 file. It does not use a browser. The program is in Blood. Three C files connect it to QuickJS, to WebGL and to the 2D canvas.
+bloodframes reads one HTML file and writes one MP4 file. It does not use a browser. The program is in Blood. C files connect it to QuickJS, to WebGL, to WebGPU and to the 2D canvas.
 
 ## Folders
 
@@ -14,6 +14,7 @@ A namespace has the same name as its folder. Large folders under `web/` have the
 | `web/film/` | One HTML film: open, check, snapshot and render. `stage.blood` has the frame loop |
 | `script/` | JavaScript. Blood side in `*.blood`, browser objects in `js/`, QuickJS connection in `shim/host.c` |
 | `gl/` | WebGL 1 and WebGL 2 for scripts. Browser objects in `js/`, ANGLE connection in `shim/webgl.c` |
+| `gpu/` | WebGPU for scripts. Browser objects in `js/gpu.js`, GPU thread in `shim/lane.c`, connection to scripts in `shim/webgpu.c` |
 | `canvas2d/` | The 2D canvas for scripts. Browser objects in `js/`, call recorder in `shim/recorder.c`, drawing in `*.blood` |
 | `text/` | Fonts, fallback, text direction, line breaks, shaping, glyph outlines and color glyphs |
 | `canvas/` | Pixels: paths, coverage, blur, images and NV12 |
@@ -78,6 +79,9 @@ What the engine does not know stays a finding. Examples are `@container`, `@prop
 - One JavaScript runtime makes all shots, in time order, on the main thread. It runs on a fiber, so a script can ask Blood a question and wait for the answer.
 - WebGL calls run on the same thread as the script. A lock lets only one runtime use the GPU at a time. The pixels come back through a ring of three buffers.
 - A WebGL 1 canvas is a real OpenGL ES 2.0 context in ANGLE. Its extra functions come only from extensions. `getExtension` gives null for each name that is not in the table in `gl/shim/webgl.c`.
+- WebGPU does not use this lock. Each runtime has its own GPU thread, called a lane, with its own wgpu instance. `gpu.js` writes the calls to a list of numbers, and the lane checks and runs them in order. The script waits only when it reads a value, such as a mapped buffer or an error scope. For the script, the answer then comes at the same film time on each computer.
+- The pixels of WebGPU canvases come back through a ring of four buffers, so a frame does not wait for its own pixels.
+- A film with a compute state gets its frames in order, because the one runtime makes all shots in time order. For an earlier time, the page starts again.
 - A 2D canvas that the script cannot reach any more is freed. The program collects garbage before it reports `canvas-memory`, so the result does not depend on the time of a collection.
 - anime.js and Lottie animations follow the film time in `script/js/extras.js`. Lottie time starts at the start of the nearest composition.
 - 2D canvas calls are only recorded. Blood draws them on the same thread when a script reads pixels, when the record is large, and at the end of each frame call. All 2D canvases share one record, so a copy from one to another sees the correct pixels.
@@ -102,6 +106,9 @@ What the engine does not know stays a finding. Examples are `@container`, `@prop
 - The files in `js/` take the built-ins that they use when the runtime starts, so a film cannot replace them.
 - `canvas2d/shim/recorder.c` owns the record of the 2D canvas calls and the copies of 2D canvas frames. `canvas2d.Boards` in Blood owns the pixels, the drawing state and the pictures. A canvas without new drawing gives its last copy again.
 - `gl/shim/webgl.c` owns the ANGLE display, the contexts, the GPU memory count and the canvas frames. `host.c` uses it only through `webgl.h`.
+- `gpu/shim/lane.c` owns the wgpu objects. Scripts have only an index and a count for each object, and the lane checks both, with each size, offset and enum, before a call.
+- wgpu-native can stop with a Rust panic, for example after an internal error. The lane catches a panic, a stack overflow and a job of more than 20 seconds, and does not use that thread again. The film gets `webgpu-lost`, and the process continues. After three such threads, WebGPU does not start again in this process.
+- `gpu/shim/compiled.c` keeps the results of `D3DCompile` in memory (64 MB), so a restarted page does not compile its shaders again.
 - ANGLE keeps compiled programs in memory, so a restarted page does not compile its shaders again.
 - Blood must release each canvas frame that it gets. `script.Scripted.release` does this.
 
@@ -117,14 +124,15 @@ What the engine does not know stays a finding. Examples are `@container`, `@prop
 - Scripts cannot load a new file after the first frame. This keeps each render the same.
 - `web/nest.blood` puts each file from `data-composition-src` into the film's document before the other steps. Styles, ids, scripts and variables of a nested file apply only inside its host. A line number of a nested file is `file number * 1048576 + line`, and `web.nest.located` changes it back to a file and a line. Nested files can go 20 levels deep, and the document can have 100000 elements.
 - `script/js/nest.js` gives each nested script its own `document`, `gsap` and variables. `script/js/extras.js` has the observers, `Element.animate` and the other small browser APIs.
-- Scripts have limits: 512 MB of memory with the files that they load, 512 levels of nested elements, 20 seconds for setup and 10 seconds for each frame call. WebGL has a limit of 2 GB for each runtime. All 2D canvases and their pictures together have 512 MB, and one 2D canvas can have 16,777,216 pixels.
+- Scripts have limits: 512 MB of memory with the files that they load, 512 levels of nested elements, 20 seconds for setup and 10 seconds for each frame call. WebGL and WebGPU each have a limit of 2 GB for each runtime. All 2D canvases and their pictures together have 512 MB, and one 2D canvas can have 16,777,216 pixels.
 - One total has the memory of the script engine, the page text, the 2D recorder, `Path2D` objects, and saved canvas states. `Scripted.count_memory` gives the Blood part to `bfscript_hold_memory`, which lowers the QuickJS limit. Native buffers that a script can grow must use `js_realloc_rt`, so QuickJS counts them.
 - `command/shim/guard.c` puts the process and its children in a Windows job object. At the limit, it writes a message and ends all of them with exit code 4. A hard limit at 125% stops a very fast growth. Other systems have no such limit.
 - The limits stop hostile films, but a large film can still take hours. A service that renders films of other people must also set a time limit and use a separate account.
 - `web/rules.blood` sorts CSS rules by id, class and tag, so an element is compared only with rules that can match.
-- `bench/fuzz.blood` changes seed files and gives them to the parsers. Build it with `blood build bench.fuzz.main -o OUT`, then run `OUT TARGET SEED SECONDS FILES`. The targets are `woff`, `pam`, `probe`, `path`, `page` and `css`.
+- `bench/fuzz.blood` changes seed files and gives them to the parsers. Build it with `blood build bench.fuzz.main -o OUT`, then run `OUT TARGET SEED SECONDS FILES`. The targets are `woff`, `pam`, `probe`, `path`, `page`, `css` and `gpu`.
+- The `gpu` target runs `bench/gpu_fuzz.js` with a new seed in each case: random WebGPU calls with wrong values. Use `bench/gpu_fuzz.js` as the file.
 - `bench/filters.blood` measures each filter step at 1920x1080. Build it with `blood build bench.filters.main -o OUT`.
-- The program looks for the ANGLE files beside the executable. Without them, WebGL films give a finding. ANGLE compiles shaders with `d3dcompiler_47.dll`. Windows 10 and 11 have this file, and the program loads it only from the Windows system folder.
+- The program looks for the ANGLE files beside the executable. Without them, WebGL films give a finding. ANGLE compiles shaders with `d3dcompiler_47.dll`. Windows 10 and 11 have this file, and the program loads it only from the Windows system folder. WebGPU uses the same file, and `wgpu_native.dll` also comes only from the folder of the executable.
 
 ## Tests
 
@@ -137,7 +145,7 @@ blood lint
 blood test
 ```
 
-`setup-tests.sh` downloads GSAP, anime.js, Lottie, three.js, a test model and ANGLE, and checks their hashes. It also makes the sample assets with ffmpeg. These files are not in git. If a file is missing, the test "all downloaded test files are here" gives its name.
+`setup-tests.sh` downloads GSAP, anime.js, Lottie, three.js, a test model, ANGLE and wgpu-native, and checks their hashes. It also makes the sample assets with ffmpeg. These files are not in git. If a file is missing, the test "all downloaded test files are here" gives its name.
 
 To test one part, use `blood test -k TEXT`.
 
@@ -152,8 +160,14 @@ To test one part, use `blood test -k TEXT`.
 
 Without this build, `setup-tests.sh` uses the ANGLE files of headless-gl. They are good for development, but not for a release. `gl/vendor/SOURCES.md` tells you more.
 
+## wgpu-native
+
+`wgpu_native.dll` gives WebGPU on Direct3D 12. On a PC without a suitable GPU, it uses WARP, the software renderer of Windows. `sh gpu/fetch-wgpu.sh` gets the official file and checks its hash. That file needs `vcruntime140.dll`, which a clean PC does not have, so it is for development only.
+
+`sh gpu/wgpu/link.sh` links the official static library of the same release again, with the static C runtime and with only the functions that `lane.c` uses. It needs LLVM, the Visual Studio C++ tools and a Windows SDK, but not Rust. `gpu/wgpu/pins.sh` has the version and the hashes. The same tools give the same bytes. If you change the version, also change `gpu/vendor/include` and part 3 of `THIRD_PARTY_NOTICES`.
+
 ## Release
 
-`sh release/build.sh` makes `out/release/bloodframes-VERSION-windows-x64.zip`. Run `sh gl/angle/build.sh` before it: the script stops if our own ANGLE files are not there. It also runs `release/check.sh`, which extracts the package to a new folder and uses it with a clean `PATH`. The version is in `command/version.blood` only.
+`sh release/build.sh` makes `out/release/bloodframes-VERSION-windows-x64.zip`. Run `sh gl/angle/build.sh` and `sh gpu/wgpu/link.sh` before it: the script stops if our own files are not there. It also runs `release/check.sh`, which extracts the package to a new folder and uses it with a clean `PATH`. The version is in `command/version.blood` only.
 
 `libvcruntime` in `package.blood` links the Visual C++ runtime into the program, so a user does not need to install it. The check stops if the program needs a DLL that is not a part of Windows.
