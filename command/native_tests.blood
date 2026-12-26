@@ -1,0 +1,9 @@
+namespace command
+
+test "native films take an output path and a sound file" {
+    assert output_of([], "a.mp4") == "a.mp4" && tracks_of([], 5.2, 1.6).is_empty()
+    assert output_of(["b.mp4"], "a.mp4") == "b.mp4" && tracks_of(["b.mp4"], 5.2, 1.6).is_empty()
+    let tracks = tracks_of(["b.mp4", "b.wav"], 5.2, 1.6)
+    assert tracks.len() == 1 && tracks[0].path == "b.wav"
+    assert tracks[0].duration == 5.2 && tracks[0].fade_in == 0.15 && tracks[0].fade_out == 1.6
+}

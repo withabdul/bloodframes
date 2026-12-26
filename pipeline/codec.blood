@@ -1,4 +1,4 @@
-namespace bloodframes
+namespace pipeline
 
 const CPU_CODEC: str = "libx264"
 const GPU_CODECS: [str; 3] = ["h264_nvenc", "h264_qsv", "h264_amf"]

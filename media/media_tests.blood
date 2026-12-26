@@ -145,7 +145,7 @@ fn loudness(path: str, from: str, seconds: str) -> f64 needs { std.sys.Process }
     fail Failure { source: path.clone(), reason: "no volume line" }
 }
 
-layer PlainPainter(size: u64): bloodframes.Painter {
+layer PlainPainter(size: u64): web.film.Painter {
     fn paint(batch: media.video.Batch, _shots: [script.Shot], _first: u64, frame: u64) -> canvas.Image {
         let c = canvas.Canvas.new(size, size)
         c.fill_rect(canvas.Color { r: 0, g: 0, b: 0 }, 0.0, 0.0, size.to_f64(), size.to_f64())
@@ -170,9 +170,9 @@ test "a film mixes sounds and shows video" {
         ], 3.0)?
         assert tracks.len() == 2
         let output = dir.join("out.mp4")?
-        let film = bloodframes.Encode { width: 320, height: 320, fps: 30, frames: 90, output: output.clone(), tracks: move tracks }
+        let film = pipeline.Encode { width: 320, height: 320, fps: 30, frames: 90, output: output.clone(), tracks: move tracks }
         let none: Vec<script.Scripted> = []
-        provide { PlainPainter(320) } { bloodframes.render_stage(film, [media.video.Clip { width: 320, height: 320, ..clip_of(silent, 0.5, 1.0, 0.0, 1.0)? }], mut none)? }
+        provide { PlainPainter(320) } { web.film.render_stage(film, [media.video.Clip { width: 320, height: 320, ..clip_of(silent, 0.5, 1.0, 0.0, 1.0)? }], mut none)? }
         let info = media.video.probe(output)?
         assert info.has_sound && info.has_picture
         assert std.f64.abs(info.duration - 3.0) < 0.05

@@ -1,4 +1,4 @@
-namespace bloodframes
+namespace command
 
 fn words(line: str) -> Vec<str> { [w.clone() for w in line.split(" ") if !w.is_empty()] }
 

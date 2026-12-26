@@ -1,11 +1,4 @@
-namespace bloodframes
-
-test "frame times do not drift" {
-    assert frame_time_ns(0, 30) == 0
-    assert frame_time_ns(1, 30) == 33_333_333
-    assert frame_time_ns(30, 30) == 1_000_000_000
-    assert frame_time_ns(180, 30) == 6_000_000_000
-}
+namespace intro
 
 test "intro draws the scene for its time" {
     let opening = ui.key("root").child("opening")
@@ -13,7 +6,7 @@ test "intro draws the scene for its time" {
     for t in [1_500_000_000u64, 4_500_000_000] {
         let scene = ui.Scene.open<u64>(256, 960.0, 540.0)
         let shell = ui.FakeShell {}
-        let _ = scene.step_with(Clock { t_ns: t }, mut shell, ui.OutlineText {}, intro)
+        let _ = scene.step_with(pipeline.Clock { t_ns: t }, mut shell, ui.OutlineText {}, draw)
         assert scene.rect_of(opening).is_some() == (t < 3_200_000_000)
         assert scene.rect_of(closing).is_some() == (t >= 3_200_000_000)
     }

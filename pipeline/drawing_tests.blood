@@ -1,4 +1,4 @@
-namespace bloodframes
+namespace pipeline
 
 @derive(Copy)
 struct Ramp { width: u64, height: u64 }
@@ -28,8 +28,10 @@ test "batches keep frame order and stop at the last frame" {
     }
 }
 
-test "the encoder command adds sound only when a path is set" {
+test "the encoder command mixes sound only when there are tracks" {
     let quiet = encoder_command(ramp_film(30), "libx264")
-    let loud = encoder_command(Encode { width: 32, height: 16, fps: 30, frames: 30, output: "a.mp4", sound: Sound { path: "a.wav" } }, "libx264")
-    assert loud.args.len() == quiet.args.len() + 12
+    let track = media.sound.Track { path: "a.wav", start: 0.0, duration: 1.0, fade_out: 0.3 }
+    let loud = encoder_command(Encode { width: 32, height: 16, fps: 30, frames: 30, output: "a.mp4", tracks: [track] }, "libx264")
+    assert !quiet.args.contains("-filter_complex")
+    assert loud.args.contains("-filter_complex") && loud.args.contains("a.wav")
 }

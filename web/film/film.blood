@@ -249,15 +249,15 @@ fn Film.paint_picture(film: Film, picture: web.picture.Picture, batch: media.vid
     web.paint.paint_views(picture, shown)
 }
 
-pub layer FilmPainter(move film: Film): bloodframes.Painter needs { text.Shaper, script.ScriptHost } {
+pub layer FilmPainter(move film: Film): Painter needs { text.Shaper, script.ScriptHost } {
     fn paint(batch: media.video.Batch, shots: [script.Shot], first: u64, frame: u64) -> canvas.Image {
         if shots.is_empty() { film.paint(batch, frame) } else { film.paint_shot(shots[frame - first], batch, frame) }
     }
 }
 
-pub fn Film.render(move film: Film, output: str) -> Vec<web.dom.Finding> needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, text.Shaper, script.ScriptHost } fails { std.sys.IoError, bloodframes.RenderError, media.Failure } {
+pub fn Film.render(move film: Film, output: str) -> Vec<web.dom.Finding> needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, text.Shaper, script.ScriptHost } fails { std.sys.IoError, pipeline.RenderError, media.Failure } {
     let tracks = media.sound.audible(film.tracks.clone(), film.seconds())?
-    let target = bloodframes.Encode { width: film.width, height: film.height, fps: film.fps, frames: film.frames, output: output.clone(), tracks: move tracks }
+    let target = pipeline.Encode { width: film.width, height: film.height, fps: film.fps, frames: film.frames, output: output.clone(), tracks: move tracks }
     let clips = film.clips.clone()
     let fonts = film.fonts.clone()
     defer fonts.close()
@@ -266,7 +266,7 @@ pub fn Film.render(move film: Film, output: str) -> Vec<web.dom.Finding> needs {
     let scripted = std.mem.take(mut film.scripted)
     let handle: u64 = if scripted.is_empty() { 0 } else { scripted[0].handle }
     defer { if handle != 0 { script.ScriptHost.close(handle) } }
-    provide { FilmPainter(move film) } { bloodframes.render_stage(target, move clips, mut scripted)? }
+    provide { FilmPainter(move film) } { render_stage(target, move clips, mut scripted)? }
     for s in scripted { all.add_all(s.report.findings) }
     all.findings[known..all.findings.len()].to_vec()
 }

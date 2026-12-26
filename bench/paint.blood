@@ -1,4 +1,4 @@
-namespace web.paint_sample
+namespace bench.paint
 
 const WIDTH: u64 = 1920
 const HEIGHT: u64 = 1080

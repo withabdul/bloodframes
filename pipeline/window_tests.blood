@@ -1,0 +1,8 @@
+namespace pipeline
+
+test "frame times do not drift" {
+    assert frame_time_ns(0, 30) == 0
+    assert frame_time_ns(1, 30) == 33_333_333
+    assert frame_time_ns(30, 30) == 1_000_000_000
+    assert frame_time_ns(180, 30) == 6_000_000_000
+}

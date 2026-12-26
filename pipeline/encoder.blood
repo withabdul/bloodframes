@@ -1,34 +1,20 @@
-namespace bloodframes
+namespace pipeline
 
-pub struct Sound { path: str = "", fade_out: f64 = 0.3 }
+pub struct Encode { width: u64, height: u64, fps: u64, frames: u64, output: str, tracks: Vec<media.sound.Track> = [] }
 
-pub struct Encode { width: u64, height: u64, fps: u64, frames: u64, output: str, sound: Sound = Sound {}, tracks: Vec<media.sound.Track> = [] }
-
-fn mixed_tracks(o: Encode, seconds: f64) -> Vec<media.sound.Track> {
-    let tracks = o.tracks.clone()
-    if !o.sound.path.is_empty() {
-        tracks.push(media.sound.Track { path: o.sound.path.clone(), start: 0.0, duration: seconds, fade_in: 0.15, fade_out: o.sound.fade_out })
-    }
-    tracks
-}
+pub fn Encode.seconds(o: Encode) -> f64 { o.frames.to_f64() / o.fps.to_f64() }
 
 pub fn encoder_command(o: Encode, codec: str) -> std.sys.Command {
     let cmd = std.sys.command("ffmpeg")
-    let seconds = o.frames.to_f64() / o.fps.to_f64()
+    let seconds = o.seconds()
     let args: Vec<str> = [
         "-y", "-loglevel", "error",
         "-f", "rawvideo", "-pix_fmt", "nv12", "-color_range", "tv", "-colorspace", "bt709",
         "-s", "${o.width}x${o.height}", "-r", "${o.fps}", "-i", "-",
     ]
     if !o.tracks.is_empty() {
-        let tracks = mixed_tracks(o, seconds)
-        for a in media.sound.input_args(tracks) { args.push(a.clone()) }
-        for a in ["-filter_complex", media.sound.mix_filter(tracks, 1), "-map", "0:v", "-map", "[mix]", "-c:a", "aac", "-b:a", "192k"] { args.push(a.clone()) }
-    } else if !o.sound.path.is_empty() {
-        let fade = seconds - o.sound.fade_out
-        for a in ["-i", o.sound.path.clone(), "-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "192k"] { args.push(a.clone()) }
-        args.push("-af")
-        args.push("afade=t=in:d=0.15,afade=t=out:st=$fade:d=${o.sound.fade_out}")
+        for a in media.sound.input_args(o.tracks) { args.push(a.clone()) }
+        for a in ["-filter_complex", media.sound.mix_filter(o.tracks, 1), "-map", "0:v", "-map", "[mix]", "-c:a", "aac", "-b:a", "192k"] { args.push(a.clone()) }
     }
     args.push("-c:v")
     args.push(codec.clone())
