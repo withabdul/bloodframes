@@ -24,6 +24,7 @@ config("compiler") {
     "/Brepro",
     "/W3",
     "-gcodeview-ghash",
+    "-gno-codeview-command-line",
     "-fdebug-compilation-dir=.",
     "-fno-ident",
     "-Wno-nontrivial-memcall",
