@@ -32,9 +32,11 @@ fn Scripted.start(s: Scripted, kind: Kind, source: str, name: str, limit: f64) -
     ScriptHost.start(s.handle, kind.code(), std.bytes.of_str(source).view_of(), std.bytes.of_str(name).view_of(), limit)
 }
 
+fn gives_bytes(question: str) -> bool { question.starts_with("bytes\u{1f}") || question.starts_with("pixels\u{1f}") }
+
 fn Scripted.answer(s: Scripted, question: str, reply: Result<Vec<u8>, media.Failure>) -> u32 needs { ScriptHost } {
     match reply {
-        .Ok(bytes) => ScriptHost.answer(s.handle, 1, if question.starts_with("bytes\u{1f}") { 1 } else { 0 }, bytes.view_of())
+        .Ok(bytes) => ScriptHost.answer(s.handle, 1, if gives_bytes(question) { 1 } else { 0 }, bytes.view_of())
         .Err(failure) => ScriptHost.answer(s.handle, 0, 0, std.bytes.of_str(failure.text()).view_of())
     }
 }
@@ -61,6 +63,7 @@ fn Scripted.load(mut s: Scripted, question: str) -> Vec<u8> needs { std.sys.Env,
             let path = s.store.locate("", url)?
             return std.sys.Fs.read(path) catch { _ => fail refuse("$url: the file could not be read") }
         }
+        "pixels" => return media.images.straight(s.store.locate("", url)?)?
         "load" => return std.bytes.of_str(s.read_code(url)?)
         "image" => {
             if s.shelves.shelf.urls.lookup(url).is_none() {
@@ -85,7 +88,7 @@ fn Scripted.reply(mut s: Scripted, question: str) -> Vec<u8> needs { text.Shaper
             s.apply(rest)
             ""
         }
-        "bytes" | "load" => fail too_late(rest)
+        "bytes" | "load" | "pixels" => fail too_late(rest)
         "image" => s.image_size(rest)?
         "html" => s.fragment(rest)
         "length" => "${read_outline(rest)?.length()}"

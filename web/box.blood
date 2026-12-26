@@ -18,3 +18,14 @@ pub struct Tree { boxes: Vec<Box>, findings: Vec<web.dom.Finding> }
 
 @derive(Copy)
 pub struct Natural { width: f64, height: f64 }
+
+fn canvas_side(document: web.dom.Document, node: u64, name: str, normal: f64) -> f64 {
+    let given = (document.attr(node, name) ?? "").trim()
+    let end: u64 = 0
+    while end < given.len() && web.css.is_digit(given.byte(end)) { end += 1 }
+    std.num.parse_f64(given[0..end]) ?? normal
+}
+
+pub fn canvas_size(document: web.dom.Document, node: u64) -> Natural {
+    Natural { width: canvas_side(document, node, "width", 300.0), height: canvas_side(document, node, "height", 150.0) }
+}

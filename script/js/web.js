@@ -33,8 +33,9 @@
     reports.push([severity, code, clean, file, line].join("\x1f"));
   };
   bf.fault = (error) => {
+    if (error?.bfReported) return;
     const text = error instanceof Error ? `${error.name}: ${error.message}` : `Uncaught ${shown(error)}`;
-    bf.report("error", "script-error", text, error instanceof Error ? error.stack : "");
+    bf.report("error", error?.bfCode ?? "script-error", text, error instanceof Error ? error.stack : "");
   };
   bf.takeReports = () => reports.splice(0).join("\x1e");
   bf.unsupported = (name) => {
@@ -82,7 +83,8 @@
     stopImmediatePropagation() { this.stopped = true; }
   }
   class CustomEvent extends Event { constructor(type, init = {}) { super(type, init); this.detail = init.detail ?? null; } }
-  Object.assign(globalThis, { EventTarget, Event, CustomEvent });
+  class ProgressEvent extends Event { constructor(type, init = {}) { super(type, init); this.lengthComputable = init.lengthComputable === true; this.loaded = init.loaded ?? 0; this.total = init.total ?? 0; } }
+  Object.assign(globalThis, { EventTarget, Event, CustomEvent, ProgressEvent });
   for (const name of ["addEventListener", "removeEventListener", "dispatchEvent"]) {
     globalThis[name] = (...args) => EventTarget.prototype[name].apply(globalThis, args);
   }
@@ -186,6 +188,13 @@
     static createObjectURL(blob) { const url = "blob:bf/" + nextBlob++; blobs.set(url, blob); return url; }
     static revokeObjectURL(url) { blobs.delete(url); }
   }
+  bf.assetUrl = (url) => {
+    if (!url.startsWith("blob:")) return url;
+    const blob = blobs.get(url);
+    if (!blob) throw new TypeError(`unknown blob URL ${url}`);
+    return bf.dataUrl(blob);
+  };
+  bf.dataUrl = (blob) => blob.address ??= `data:${blob.type || "application/octet-stream"};base64,${bf.base64(blob.bytes.buffer)}`;
   bf.load = (url) => {
     url = bf.join("", String(url));
     if (url.startsWith("blob:")) {
@@ -195,6 +204,7 @@
     return bf.ask("bytes\x1f" + url);
   };
   class Headers { constructor(init = {}) { this.map = new Map(Object.entries(init).map(([k, v]) => [k.toLowerCase(), String(v)])); } get(k) { return this.map.get(k.toLowerCase()) ?? null; } has(k) { return this.map.has(k.toLowerCase()); } }
+  class Request { constructor(input, init = {}) { this.url = String(input?.url ?? input); this.method = String(init.method ?? "GET"); this.headers = init.headers instanceof Headers ? init.headers : new Headers(init.headers ?? {}); this.signal = init.signal ?? null; } }
   class Response {
     constructor(buffer, url) { this.buffer = buffer; this.url = url; this.status = 200; this.ok = true; this.statusText = "OK"; this.headers = new Headers(); }
     async arrayBuffer() { return this.buffer; }
@@ -203,13 +213,19 @@
     async json() { return JSON.parse(await this.text()); }
   }
   globalThis.fetch = async (input, init) => {
-    const method = String(init?.method ?? "GET").toUpperCase();
+    const method = String(init?.method ?? input?.method ?? "GET").toUpperCase();
     if (method !== "GET") throw bf.unsupported(`fetch with method ${method}`);
     const url = String(input?.url ?? input);
     return new Response(bf.load(url), url);
   };
   class AbortSignal extends EventTarget {
     constructor() { super(); this.aborted = false; this.reason = undefined; }
+    static any(signals) {
+      const out = new AbortSignal();
+      const stop = (from) => { if (out.aborted) return; out.aborted = true; out.reason = from.reason; out.dispatchEvent(new Event("abort")); };
+      for (const each of signals) each.aborted ? stop(each) : each.addEventListener("abort", () => stop(each));
+      return out;
+    }
     throwIfAborted() { if (this.aborted) throw this.reason; }
   }
   class AbortController {
@@ -221,7 +237,7 @@
       this.signal.dispatchEvent(new Event("abort"));
     }
   }
-  Object.assign(globalThis, { AbortSignal, AbortController, TextDecoder, TextEncoder, Blob, URL, URLSearchParams, Headers, Response });
+  Object.assign(globalThis, { AbortSignal, AbortController, TextDecoder, TextEncoder, Blob, URL, URLSearchParams, Headers, Request, Response });
 
   const SIGNS = { USD: "$", EUR: "€", GBP: "£", JPY: "¥", INR: "₹", KRW: "₩", CNY: "CN¥", AUD: "A$", CAD: "CA$" };
   const COMPACT = [[1e12, "T"], [1e9, "B"], [1e6, "M"], [1e3, "K"]];

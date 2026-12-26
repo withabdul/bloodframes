@@ -234,7 +234,7 @@ fn hints(document: web.dom.Document, node: u64) -> Vec<web.css.Decl> {
     let out: Vec<web.css.Decl> = []
     let line = document.nodes[node].line
     match document.tag(node) {
-        "img" | "video" | "canvas" | "svg" => {
+        "img" | "video" | "svg" => {
             for name in ["width", "height"] {
                 if document.attr(node, name) is .Some(v) {
                     let value = if web.css.number(v).is_some() { "${v}px" } else { v.clone() }

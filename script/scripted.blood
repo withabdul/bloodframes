@@ -1,6 +1,6 @@
 namespace script
 
-pub struct Shot { page: web.cascade.Page, styles: Vec<web.style.Style>, shelf: web.compose.Shelf }
+pub struct Shot { page: web.cascade.Page, styles: Vec<web.style.Style>, shelf: web.compose.Shelf, frames: Vec<u64> }
 
 pub struct Scripted {
     handle: u64
@@ -51,6 +51,11 @@ pub fn Scripted.open(parsed: web.dom.Document, path: str, move store: media.asse
     s.set_up()
     if !s.media_stale { s.report.add_all(early.findings) }
     s
+}
+
+pub fn Scripted.show_clip(mut s: Scripted, node: u64, sizes: Vec<web.box.Natural>) {
+    s.shelves.shelf.nodes.insert(node, sizes.len() - 1)
+    s.shelves.shelf.sizes = sizes.clone()
 }
 
 pub fn Scripted.close(s: Scripted) needs { ScriptHost } { if s.handle != 0 { ScriptHost.close(s.handle) } }
@@ -119,5 +124,29 @@ pub fn Scripted.at(mut s: Scripted, t: f64) -> Shot needs { text.Shaper, ScriptH
     s.time = t
     let styles = s.page.at(t)
     let shelf = s.dress(styles)
-    Shot { page: s.page.still(), styles, shelf }
+    Shot { page: s.page.still(), styles, shelf, frames: [] }
+}
+
+pub fn Scripted.shoot(mut s: Scripted, t: f64) -> Shot needs { text.Shaper, ScriptHost } {
+    let shot = s.at(t)
+    if s.stopped || ScriptHost.canvas_bytes(s.handle) == 0 { return shot }
+    for node in shot.page.order {
+        if shot.page.document.tag(node) != "canvas" || shot.styles[node].display == .None { continue }
+        let frame = ScriptHost.shoot(s.handle, node)
+        if frame == 0 { continue }
+        let size = ScriptHost.frame_size(frame)
+        shot.shelf.nodes.insert(node, shot.shelf.sizes.len())
+        shot.shelf.sizes.push(web.box.Natural { width: (size >> 32).to_f64(), height: (size & 0xffffffff).to_f64() })
+        shot.frames.push(frame)
+    }
+    shot
+}
+
+pub fn Scripted.settle(mut s: Scripted) needs { ScriptHost } {
+    if s.handle == 0 || ScriptHost.settle(s.handle) != 0 { return }
+    s.note(.Error, "webgl-lost", "The GPU stopped, so the canvas pictures are not complete", s.page.file.clone(), 1)
+}
+
+pub fn Scripted.release(s: Scripted, shots: [Shot]) needs { ScriptHost } {
+    for shot in shots { for frame in shot.frames { ScriptHost.release(s.handle, frame) } }
 }

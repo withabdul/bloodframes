@@ -59,21 +59,29 @@ pub fn premultiply(p: u32) -> u32 {
 @overflow(wrap)
 fn bgra(p: u32) -> u32 { (p & 0xff00ff00) | ((p >> 16) & 255) | ((p & 255) << 16) }
 
-fn from_pam(bytes: [u8]) -> Option<canvas.Image> {
-    let start = header_length(bytes)
-    let header = std.text.from_utf8_slice(bytes[0..start]) ?? ""
+struct Pixels { bytes: std.bytes.Bytes, start: u64, w: u64, h: u64 }
+
+fn from_pam(move bytes: std.bytes.Bytes) -> Option<Pixels> {
+    let start = header_length(bytes.view_of())
+    let header = std.text.from_utf8_slice(bytes.view_of()[0..start]) ?? ""
     let w = header_value(header, "WIDTH ")
     let h = header_value(header, "HEIGHT ")
-    if w == 0 || h == 0 || bytes.len() < start + w * h * 4 { return .None }
+    if w == 0 || h == 0 || bytes.view_of().len() < start + w * h * 4 { return .None }
+    .Some(Pixels { bytes: move bytes, start, w, h })
+}
+
+fn Pixels.image(p: Pixels) -> canvas.Image {
+    let Pixels { start, w, h, .. } = p
+    let bytes = p.bytes.view_of()
     let img = canvas.Image.blank(w, h)
     let source = bytes[start..start + w * h * 4]
     let px = img.px.items.slice_mut(0, w * h * 4)
     for i in 0..w * h { std.bytes.store_u32_le_slice(mut px, i * 4, premultiply(bgra(std.bytes.load_u32_le(source, i * 4)))) }
     img.measure()
-    .Some(img)
+    img
 }
 
-pub fn decode(path: str) -> canvas.Image needs { std.sys.Fs, std.sys.Process } fails { media.Failure } {
+fn read_pixels(path: str) -> Pixels needs { std.sys.Fs, std.sys.Process } fails { media.Failure } {
     let head = read_head(path) catch { _ => fail media.Failure { source: path.clone(), reason: "the image could not be read" } }
     let .Some(format) = reader_for(head.view_of()) else {
         fail media.Failure { source: path.clone(), reason: "this image format is not supported; use PNG, JPEG, WebP or GIF" }
@@ -89,5 +97,19 @@ pub fn decode(path: str) -> canvas.Image needs { std.sys.Fs, std.sys.Process } f
         if got == 0 { break }
     }
     child.abort()
-    from_pam(bytes.view_of()) ?? { fail broken }
+    from_pam(move bytes) ?? { fail broken }
+}
+
+pub fn decode(path: str) -> canvas.Image needs { std.sys.Fs, std.sys.Process } fails { media.Failure } { read_pixels(path)?.image() }
+
+pub fn straight(path: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fails { media.Failure } {
+    let p = read_pixels(path)?
+    let size = p.w * p.h * 4
+    let out = Vec.filled<u8>(8 + size, 0)
+    let to = out.slice_mut(0, 8 + size)
+    std.bytes.store_u32_le_slice(mut to, 0, p.w.to_u32())
+    std.bytes.store_u32_le_slice(mut to, 4, p.h.to_u32())
+    let from = p.bytes.view_of()[p.start..p.start + size]
+    for i in 0..p.w * p.h { std.bytes.store_u32_le_slice(mut to, 8 + i * 4, std.bytes.load_u32_le(from, i * 4)) }
+    out
 }

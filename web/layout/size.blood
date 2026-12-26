@@ -70,6 +70,7 @@ fn Scene.is_blank_text(scene: Scene, node: u64) -> bool {
 }
 
 fn Work.natural(mut w: Work, scene: Scene, node: u64) -> web.box.Natural {
+    if scene.page.document.tag(node) == "canvas" { return web.box.canvas_size(scene.page.document, node) }
     if scene.naturals.get_view(node) is .Some(found) { return web.box.Natural { width: found.width, height: found.height } }
     let tag = scene.page.document.tag(node)
     if tag == "img" {
