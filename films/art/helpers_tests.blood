@@ -1,4 +1,4 @@
-namespace bloodframes
+namespace ease
 
 fn painted_alpha(c: canvas.Canvas, x: u64, y: u64) -> u8 { c.img.px[(y * c.img.w + x) * 4 + 3] }
 
@@ -45,11 +45,4 @@ test "grade darkens the corners at any frame size" {
     finish.apply(mut c.img, 0.0, 1.0)
     let center = c.img.px[(27 * 96 + 48) * 4]
     assert c.img.px[0] < center
-}
-
-test "arguments choose the output and sound but keep the fade" {
-    let (same, quiet) = output_and_sound([], "a.mp4", Sound { path: "a.wav", fade_out: 1.6 })
-    assert same == "a.mp4" && quiet.path == "a.wav" && quiet.fade_out == 1.6
-    let (chosen, sound) = output_and_sound(["b.mp4", "b.wav"], "a.mp4", Sound { fade_out: 1.6 })
-    assert chosen == "b.mp4" && sound.path == "b.wav" && sound.fade_out == 1.6
 }

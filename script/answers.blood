@@ -1,7 +1,11 @@
 namespace script
 
-fn read_outline(d: str) -> Outline fails { media.Failure } {
-    outline_of(d) catch { web.svg_path.PathError.Syntax { at } => fail refuse("the path data has a mistake at character $at") }
+fn Scripted.outline(s: Scripted, node: u64) -> Outline fails { media.Failure } {
+    let d = s.page.source
+    let steps = web.compose.shape_steps(d, node, web.compose.shape_frame(d, node)) catch {
+        web.svg_path.PathError.Syntax { at } => fail refuse("the path data has a mistake at character $at")
+    }
+    outline_of(steps)
 }
 
 fn Scripted.look(mut s: Scripted, kind: str, parts: [str]) -> str needs { text.Shaper } fails { media.Failure } {
@@ -48,14 +52,14 @@ fn Scripted.query(s: Scripted, scope: str, text: str) -> str fails { media.Failu
 
 fn Scripted.live_styles(mut s: Scripted) {
     s.settle_styles()
-    if s.styles.is_none() { s.styles = .Some(s.page.motion_at(s.time)) }
+    if s.now.styles.is_none() { s.now.styles = .Some(s.page.motion_at(s.now.time)) }
 }
 
 fn Scripted.live_tree(mut s: Scripted) needs { text.Shaper } {
-    if s.tree.is_some() { return }
+    if s.now.tree.is_some() { return }
     if s.is_moving() { s.live_styles() }
-    let tree = web.layout.arrange(s.page, if s.styles is .Some(styles) { styles } else { s.page.styles }, s.fonts, s.shelves.shelf.naturals)
-    s.tree = .Some(tree)
+    let tree = web.layout.arrange(s.page, if s.now.styles is .Some(styles) { styles } else { s.page.styles }, s.assets.fonts, s.assets.shelves.shelf.naturals)
+    s.now.tree = .Some(tree)
 }
 
 fn place_of(tree: web.box.Tree, node: u64) -> Option<u64> {
@@ -74,7 +78,7 @@ fn Scripted.computed(mut s: Scripted, node: u64, name: str) -> str needs { text.
     }
     if needs_box(name) && !(name == "transform" && !s.may_move(node)) { s.live_tree() }
     if s.is_moving() { s.live_styles() }
-    if s.styles is .Some(styles) { return s.value_of(name, node, styles) }
+    if s.now.styles is .Some(styles) { return s.value_of(name, node, styles) }
     s.value_of(name, node, s.page.styles)
 }
 
@@ -91,7 +95,7 @@ fn Scripted.value_of(s: Scripted, name: str, node: u64, styles: [web.style.Style
     let draft = s.page.drafts[node]
     let own = styles[node].clone()
     if name == "transform" && (!draft.moved.is_empty() || !draft.turned.is_empty() || !draft.scaled.is_empty()) { own.transform = draft.style.transform.clone() }
-    if s.tree is .Some(tree) && place_of(tree, node) is .Some(at) { return boxed_value(name, styles, own, .Some(Placed { tree, at })) }
+    if s.now.tree is .Some(tree) && place_of(tree, node) is .Some(at) { return boxed_value(name, styles, own, .Some(Placed { tree, at })) }
     boxed_value(name, styles, own, .None)
 }
 
@@ -99,8 +103,8 @@ fn moved_text(step: web.style.Transform) -> str { if step is .Translate { x, y }
 
 fn Scripted.box_of(mut s: Scripted, node: u64) -> str needs { text.Shaper } {
     s.live_tree()
-    let .Some(tree) = s.tree else { return "" }
-    let styles: [web.style.Style] = if s.styles is .Some(own) { own } else { s.page.styles }
+    let .Some(tree) = s.now.tree else { return "" }
+    let styles: [web.style.Style] = if s.now.styles is .Some(own) { own } else { s.page.styles }
     let .Some(at) = place_of(tree, node) else { return "" }
     let b = tree.boxes[at]
     let r = b.border_box

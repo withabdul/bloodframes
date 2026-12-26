@@ -1,4 +1,4 @@
-namespace bloodframes
+namespace pipeline
 
 @derive(Copy)
 pub struct Spec { width_pt: f32, height_pt: f32, fps: u64, frames: u64 }
@@ -9,7 +9,7 @@ pub struct Clock { t_ns: u64 }
 @derive(Copy, Eq, Show)
 pub enum RenderError { Surface, Encoder }
 
-pub fn frame_time_ns(frame: u64, fps: u64) -> u64 { frame * 1_000_000_000 / fps }
+fn frame_time_ns(frame: u64, fps: u64) -> u64 { frame * 1_000_000_000 / fps }
 
 const FRAMES_IN_FLIGHT: u64 = 3
 
@@ -61,10 +61,10 @@ fn draw_frames(
     }
 }
 
-pub fn render(
+pub fn render_window(
     spec: Spec,
     output: str,
-    sound: Sound,
+    move tracks: Vec<media.sound.Track>,
     draw: |Clock, mut ui.View<u64>| -> (),
 ) needs { ui.WindowHost, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, RenderError } {
     let window = ui.Window.open(spec.width_pt, spec.height_pt, "bloodframes", .Dark, .Headless {})
@@ -78,7 +78,7 @@ pub fn render(
 
     let target = Encode {
         width: px.w.to_u64(), height: px.h.to_u64(), fps: spec.fps, frames: spec.frames, output: output.clone()
-        sound: Sound { path: sound.path.clone(), fade_out: sound.fade_out }
+        tracks: move tracks
     }
     let codec = pick_codec()
     let drawn = std.sync.Channel.new<Vec<u8>>(FRAMES_IN_FLIGHT)

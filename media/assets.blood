@@ -194,7 +194,7 @@ fn Store.keep_data(store: Store, url: str) -> str needs { std.sys.Fs } fails { m
 
 fn Store.entry_is_good(path: str, note: str, url: str) -> bool needs { std.sys.Fs } {
     let text = std.sys.Fs.read_text(note) ?? ""
-    let entry = std.json.decode<Entry>(text) catch { _ => return false }
+    let .Ok(entry) = try std.json.decode<Entry>(text) else { return false }
     entry.url == url && (hash_file(path) ?? "") == entry.hash
 }
 
@@ -222,7 +222,7 @@ fn Store.remote(store: Store, url: str) -> str needs { std.sys.Env, std.sys.Fs, 
     path
 }
 
-pub fn download_args(url: str, output: str, rules: Rules) -> Vec<str> {
+fn download_args(url: str, output: str, rules: Rules) -> Vec<str> {
     let follow = if has_scheme(url, "https://") { "=https" } else { "=http,https" }
     [
         "-q", "--silent", "--show-error", "--fail", "--globoff", "--location", "--max-redirs", "5"

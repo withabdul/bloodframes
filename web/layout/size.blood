@@ -47,8 +47,6 @@ fn limits(s: web.style.Style, low: web.style.Length, high: web.style.Length, bas
 
 fn is_replaced(tag: str) -> bool { tag == "img" || tag == "video" || tag == "svg" || tag == "canvas" }
 
-fn Scene.style(scene: Scene, node: u64) -> view web.style.Style { scene.styles[node] }
-
 fn Scene.is_picture(scene: Scene, node: u64) -> bool {
     if scene.page.document.nodes[node].kind is .Element { tag, .. } { is_replaced(tag) } else { false }
 }

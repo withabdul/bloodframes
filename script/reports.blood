@@ -24,5 +24,5 @@ fn Scripted.note(mut s: Scripted, severity: web.dom.Severity, code: str, message
 
 fn Scripted.take_page_findings(mut s: Scripted) {
     let fresh = std.mem.take(mut s.page.findings)
-    for f in fresh { s.note(f.severity, f.code, f.message, f.file.clone(), f.line) }
+    for f in fresh { s.note(f.severity, f.code, f.message, f.file, f.line) }
 }

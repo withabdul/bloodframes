@@ -18,7 +18,7 @@ fn Report.failed(mut r: Report, failure: media.Failure, url: str, file: str, lin
     r.add(.Error, "asset", "`$shown` could not be loaded: ${failure.reason}", file, line)
 }
 
-pub fn is_absolute(url: str) -> bool {
+fn is_absolute(url: str) -> bool {
     if url.starts_with("/") || url.starts_with("\\") || url.starts_with("#") { return true }
     let colon = url.find(":") catch { NotFound => return false }
     let slash = url.find("/") ?? url.len()
@@ -168,7 +168,7 @@ pub fn lengths_of(found: [Media]) -> Map<u64, f64> {
 
 pub fn Shelves.new() -> Shelves { Shelves { shelf: web.compose.Shelf.new(), stills: [], by_path: Map.new<str, u64>(), failed: Set.new<str>() } }
 
-fn load_still(store: media.assets.Store, mut shelves: Shelves, url: str) -> u64 needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { media.Failure } {
+pub fn load_still(store: media.assets.Store, mut shelves: Shelves, url: str) -> u64 needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { media.Failure } {
     let path = store.locate("", url)?
     if shelves.by_path.lookup(path) is .Some(known) { return known }
     let img = media.images.decode(path)?
@@ -179,7 +179,7 @@ fn load_still(store: media.assets.Store, mut shelves: Shelves, url: str) -> u64 
     index
 }
 
-pub fn Shelves.add_url(mut shelves: Shelves, store: media.assets.Store, url: str, file: str, line: u64, mut report: Report) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+fn Shelves.add_url(mut shelves: Shelves, store: media.assets.Store, url: str, file: str, line: u64, mut report: Report) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     if shelves.shelf.urls.contains(url) || shelves.failed.contains(url) { return }
     match try load_still(store, mut shelves, url) {
         .Ok(index) => shelves.shelf.urls.insert(url.clone(), index)

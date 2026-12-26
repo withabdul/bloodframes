@@ -1,4 +1,4 @@
-namespace bloodframes
+namespace pipeline
 
 const CPU_CODEC: str = "libx264"
 const GPU_CODECS: [str; 3] = ["h264_nvenc", "h264_qsv", "h264_amf"]
@@ -28,7 +28,7 @@ fn codec_cache() -> str needs { std.sys.Env } {
     std.path.join(std.path.join(base, "bloodframes"), "codec")
 }
 
-pub fn pick_codec() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+fn pick_codec() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     if std.sys.Env.var("BLOODFRAMES_CODEC") is .Some(chosen) && is_known_codec(chosen) { return chosen.clone() }
     let cache = codec_cache()
     if (try std.sys.Fs.read_text(cache)).ok() is .Some(saved) && is_known_codec(saved) { return saved.clone() }
@@ -40,11 +40,11 @@ pub fn pick_codec() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     found
 }
 
-pub fn forget_codec() needs { std.sys.Env, std.sys.Fs } {
+fn forget_codec() needs { std.sys.Env, std.sys.Fs } {
     let _ = try std.sys.Fs.remove(codec_cache())
 }
 
-pub fn codec_args(codec: str) -> Vec<str> {
+fn codec_args(codec: str) -> Vec<str> {
     match codec {
         "h264_qsv" => ["-preset", "veryfast", "-low_power", "1", "-global_quality", "20"]
         "h264_nvenc" => ["-preset", "p4", "-cq", "20"]

@@ -2,28 +2,31 @@ namespace script
 
 pub struct Shot { page: web.cascade.Page, styles: Vec<web.style.Style>, shelf: web.compose.Shelf, frames: Vec<u64> }
 
+struct Engine { handle: u64, limits: Limits, stopped: bool }
+
+struct Assets { store: media.assets.Store, fonts: text.FontSet, shelves: web.sources.Shelves, media: Vec<web.sources.Media>, lengths: Map<u64, f64> }
+
+struct Moment { time: f64, styles: Option<Vec<web.style.Style>>, tree: Option<web.box.Tree> }
+
+enum Restyle {
+    Nothing
+    Nodes(Vec<u64>)
+    Everything
+}
+
+struct Due { styles: Restyle, sheets: bool, media: bool }
+
 pub struct Scripted {
-    handle: u64
-    limits: Limits
-    store: media.assets.Store
+    engine: Engine
+    assets: Assets
     page: web.cascade.Page
-    fonts: text.FontSet
-    shelves: web.sources.Shelves
-    media: Vec<web.sources.Media>
-    lengths: Map<u64, f64>
+    now: Moment
+    due: Due
+    watched: Map<str, bool>
     seconds: f64
     report: web.sources.Report
     seen: Set<str>
-    changed: Vec<u64>
-    stale: bool
-    sheets_stale: bool
-    media_stale: bool
     loading: bool
-    stopped: bool
-    time: f64
-    styles: Option<Vec<web.style.Style>>
-    tree: Option<web.box.Tree>
-    watched: Map<str, bool>
 }
 
 pub fn Scripted.open(parsed: web.dom.Document, path: str, move store: media.assets.Store, move limits: Limits) -> Scripted needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } {
@@ -40,25 +43,26 @@ pub fn Scripted.open(parsed: web.dom.Document, path: str, move store: media.asse
     shelves.failed = Set.new<str>()
     shelves.add_video_sizes(page, found)
     let s = Scripted {
-        handle: ScriptHost.open(limits.memory), limits: move limits, store: move store, page: move page, fonts: move fonts, shelves: move shelves
-        media: move found, lengths: move lengths, seconds: 0.0, report: move report, seen: Set.new<str>(), changed: [], stale: false, sheets_stale: false
-        media_stale: false, loading: true, stopped: false, time: 0.0, styles: .None, tree: .None, watched: Map.new<str, bool>()
+        engine: Engine { handle: ScriptHost.open(limits.memory), limits: move limits, stopped: false }
+        assets: Assets { store: move store, fonts: move fonts, shelves: move shelves, media: move found, lengths: move lengths }
+        page: move page, now: Moment { time: 0.0, styles: .None, tree: .None }, due: Due { styles: .Nothing, sheets: false, media: false }
+        watched: Map.new<str, bool>(), seconds: 0.0, report: move report, seen: Set.new<str>(), loading: true
     }
-    if s.handle == 0 {
-        s.stopped = true
+    if s.engine.handle == 0 {
+        s.engine.stopped = true
         s.report.add(.Error, "script-stopped", "The JavaScript engine could not start", path, 1)
     }
     s.set_up()
-    if !s.media_stale { s.report.add_all(early.findings) }
+    if !s.due.media { s.report.add_all(early.findings) }
     s
 }
 
 pub fn Scripted.show_clip(mut s: Scripted, node: u64, sizes: Vec<web.box.Natural>) {
-    s.shelves.shelf.nodes.insert(node, sizes.len() - 1)
-    s.shelves.shelf.sizes = sizes.clone()
+    s.assets.shelves.shelf.nodes.insert(node, sizes.len() - 1)
+    s.assets.shelves.shelf.sizes = sizes.clone()
 }
 
-pub fn Scripted.close(s: Scripted) needs { ScriptHost } { if s.handle != 0 { ScriptHost.close(s.handle) } }
+pub fn Scripted.close(s: Scripted) needs { ScriptHost } { if s.engine.handle != 0 { ScriptHost.close(s.engine.handle) } }
 
 fn Scripted.set_up(mut s: Scripted) needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } {
     let began = std.perf.now_ns()
@@ -67,8 +71,8 @@ fn Scripted.set_up(mut s: Scripted) needs { std.sys.Env, std.sys.Fs, std.sys.Pro
     let _ = s.call("enter", "")
     let _ = s.call("loaded", "")
     for _ in 0..ROOM_FOR_TURNS {
-        if s.stopped || s.call("settled", "") != "more" { break }
-        if (std.perf.now_ns() - began).to_f64() / 1000000.0 > s.limits.setup_ms {
+        if s.engine.stopped || s.call("settled", "") != "more" { break }
+        if (std.perf.now_ns() - began).to_f64() / 1000000.0 > s.engine.limits.setup_ms {
             s.note(.Error, "slow-setup", "The scripts did not finish their setup in time", s.page.file.clone(), 1)
             break
         }
@@ -77,10 +81,10 @@ fn Scripted.set_up(mut s: Scripted) needs { std.sys.Env, std.sys.Fs, std.sys.Pro
     s.settle_styles()
     s.apply(s.call("prime", ""))
     s.load_sheets()
-    s.stale = true
+    s.due.styles = .Everything
     s.settle_styles()
-    s.shelves.add_page(s.store, s.page, mut s.report)
-    s.shelves.add_video_sizes(s.page, s.media)
+    s.assets.shelves.add_page(s.assets.store, s.page, mut s.report)
+    s.assets.shelves.add_video_sizes(s.page, s.assets.media)
     s.loading = false
     s.take_page_findings()
 }
@@ -88,20 +92,20 @@ fn Scripted.set_up(mut s: Scripted) needs { std.sys.Env, std.sys.Fs, std.sys.Pro
 fn Scripted.read_lengths(mut s: Scripted) needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } {
     let rows = fields(s.call("lengths", ""), RECORD)
     s.seconds = std.num.parse_f64(rows[0]) ?? 0.0
-    if s.media_stale {
-        s.media = web.sources.media_files(s.store, s.page.source, mut s.report)
-        s.lengths = web.sources.lengths_of(s.media)
+    if s.due.media {
+        s.assets.media = web.sources.media_files(s.assets.store, s.page.source, mut s.report)
+        s.assets.lengths = web.sources.lengths_of(s.assets.media)
     }
     for i in 1..rows.len() {
         let parts = fields(rows[i], FIELD)
-        s.lengths.insert(id_of(parts[0]), std.num.parse_f64(parts[1]) ?? 0.0)
+        s.assets.lengths.insert(id_of(parts[0]), std.num.parse_f64(parts[1]) ?? 0.0)
     }
-    s.page.lengths = s.lengths.clone()
-    s.stale = true
+    s.page.lengths = s.assets.lengths.clone()
+    s.due.styles = .Everything
 }
 
 fn Scripted.dress(mut s: Scripted, styles: [web.style.Style]) -> web.compose.Shelf {
-    let shelf = s.shelves.shelf.clone()
+    let shelf = s.assets.shelves.shelf.clone()
     let late: Vec<(str, u64)> = []
     for node in s.page.order {
         for fill in styles[node].background {
@@ -110,8 +114,8 @@ fn Scripted.dress(mut s: Scripted, styles: [web.style.Style]) -> web.compose.She
         if s.page.document.tag(node) == "img" && s.page.document.attr(node, "src") is .Some(url) && !shelf.show(node, url) { late.push((url, node)) }
     }
     for each in late {
-        if s.shelves.failed.contains(each.0) { continue }
-        s.note(.Error, "late-asset", "`${each.0}` is first used at ${short(s.time)} s, after the first frame. Load it while the page starts, for example with `new Image().src`", s.page.file.clone(), s.page.document.nodes[each.1].line)
+        if s.assets.shelves.failed.contains(each.0) { continue }
+        s.note(.Error, "late-asset", "`${each.0}` is first used at ${short(s.now.time)} s, after the first frame. Load it while the page starts, for example with `new Image().src`", s.page.file.clone(), s.page.document.nodes[each.1].line)
     }
     shelf
 }
@@ -121,7 +125,7 @@ pub fn Scripted.at(mut s: Scripted, t: f64) -> Shot needs { text.Shaper, ScriptH
     s.reuse_sheets()
     s.settle_styles()
     s.read_reports(s.run_frame("", "takeReports"))
-    s.time = t
+    s.now.time = t
     let styles = s.page.at(t)
     let shelf = s.dress(styles)
     Shot { page: s.page.still(), styles, shelf, frames: [] }
@@ -129,10 +133,10 @@ pub fn Scripted.at(mut s: Scripted, t: f64) -> Shot needs { text.Shaper, ScriptH
 
 pub fn Scripted.shoot(mut s: Scripted, t: f64) -> Shot needs { text.Shaper, ScriptHost } {
     let shot = s.at(t)
-    if s.stopped || ScriptHost.canvas_bytes(s.handle) == 0 { return shot }
+    if s.engine.stopped || ScriptHost.canvas_bytes(s.engine.handle) == 0 { return shot }
     for node in shot.page.order {
         if shot.page.document.tag(node) != "canvas" || shot.styles[node].display == .None { continue }
-        let frame = ScriptHost.shoot(s.handle, node)
+        let frame = ScriptHost.shoot(s.engine.handle, node)
         if frame == 0 { continue }
         let size = ScriptHost.frame_size(frame)
         shot.shelf.nodes.insert(node, shot.shelf.sizes.len())
@@ -143,10 +147,10 @@ pub fn Scripted.shoot(mut s: Scripted, t: f64) -> Shot needs { text.Shaper, Scri
 }
 
 pub fn Scripted.settle(mut s: Scripted) needs { ScriptHost } {
-    if s.handle == 0 || ScriptHost.settle(s.handle) != 0 { return }
+    if s.engine.handle == 0 || ScriptHost.settle(s.engine.handle) != 0 { return }
     s.note(.Error, "webgl-lost", "The GPU stopped, so the canvas pictures are not complete", s.page.file.clone(), 1)
 }
 
 pub fn Scripted.release(s: Scripted, shots: [Shot]) needs { ScriptHost } {
-    for shot in shots { for frame in shot.frames { ScriptHost.release(s.handle, frame) } }
+    for shot in shots { for frame in shot.frames { ScriptHost.release(s.engine.handle, frame) } }
 }

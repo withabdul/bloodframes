@@ -1,4 +1,4 @@
-namespace web.paint_sample
+namespace bench.paint
 
 const WIDTH: u64 = 1920
 const HEIGHT: u64 = 1080
@@ -40,13 +40,13 @@ fn photo(w: u64, h: u64, seed: f64) -> canvas.Image {
     img
 }
 
-pub fn sources() -> Vec<web.paint.Source> {
+fn sources() -> Vec<web.paint.Source> {
     let out: Vec<web.paint.Source> = []
     for i in 0..3u64 { out.push(web.paint.Source.new(photo(1200, 800, i.to_f64()))) }
     out
 }
 
-pub fn picture(t: f64) -> web.picture.Picture {
+fn picture(t: f64) -> web.picture.Picture {
     let marks: Vec<web.picture.Mark> = []
     marks.push(.Fill { path: rounded(0.0, 0.0, 1920.0, 1080.0, 0.0), even_odd: false, paint: .Linear { x0: 0.0, y0: 0.0, x1: 1920.0, y1: 1080.0, stops: [
         web.style.Stop { at: 0.0, color: color(0x1b1035, 1.0) }, web.style.Stop { at: 0.5, color: color(0x3a1c5c, 1.0) }, web.style.Stop { at: 1.0, color: color(0x0b3b5a, 1.0) },
@@ -82,7 +82,7 @@ pub fn picture(t: f64) -> web.picture.Picture {
 
 fn arc_shape(text: str) -> Vec<web.picture.Step> { (try web.svg_path.parse(text)).ok() ?? [] }
 
-pub fn effects() -> web.picture.Picture {
+fn effects() -> web.picture.Picture {
     let marks: Vec<web.picture.Mark> = []
     let filters: [web.style.Filter; 6] = [.Blur(6.0), .Brightness(1.5), .Contrast(0.4), .Saturate(2.5), .Grayscale(1.0), .Blur(0.0)]
     let blends: [web.style.Blend; 6] = [.Normal, .Multiply, .Screen, .Overlay, .SoftLight, .PlusLighter]

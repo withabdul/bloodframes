@@ -3,7 +3,7 @@ namespace web.css
 pub fn is_space(b: u8) -> bool { b == 32 || (b >= 9 && b <= 13) }
 pub fn is_digit(b: u8) -> bool { b >= 48 && b <= 57 }
 pub fn is_letter(b: u8) -> bool { (b >= 65 && b <= 90) || (b >= 97 && b <= 122) }
-pub fn is_name_byte(b: u8) -> bool { is_letter(b) || is_digit(b) || b == 45 || b == 95 || b >= 128 }
+fn is_name_byte(b: u8) -> bool { is_letter(b) || is_digit(b) || b == 45 || b == 95 || b >= 128 }
 
 const SPACE: u8 = 32
 const COMMA: u8 = 44
@@ -23,7 +23,7 @@ pub fn lower(text: str) -> str {
     out
 }
 
-pub fn quoted_end(text: str, open: u64) -> u64 {
+fn quoted_end(text: str, open: u64) -> u64 {
     let quote = text.byte(open)
     let i = open + 1
     while i < text.len() {
@@ -63,7 +63,7 @@ fn push_piece(mut out: Vec<str>, piece: str, separator: u8) {
 
 pub struct Call { name: str, args: str }
 
-pub fn call_of(text: str) -> Option<Call> {
+fn call_of(text: str) -> Option<Call> {
     if !text.ends_with(")") { return .None }
     let open = text.find("(") catch { NotFound => return .None }
     if open == 0 || closing_paren(text, open) != text.len() - 1 { return .None }

@@ -202,7 +202,7 @@ fn color_args(args: str) -> Vec<str> {
 
 fn hex_channel(hex: u32, shift: u32) -> f64 { ((hex >> shift) & 255).to_f64() / 255.0 }
 
-pub fn color(text: str, current: web.style.Rgba) -> Option<web.style.Rgba> {
+fn color(text: str, current: web.style.Rgba) -> Option<web.style.Rgba> {
     if text.starts_with("#") { return from_hex(text[1..text.len()]) }
     if call_of(text) is .Some(call) {
         let parts = color_args(call.args)

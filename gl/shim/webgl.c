@@ -329,15 +329,13 @@ static int prop_int(JSContext *ctx, JSValueConst o, const char *key) {
 #define E2(js, name) FN(js) { p_##name(I(c, 0), I(c, 1)); DONE; }
 #define E3(js, name) FN(js) { p_##name(I(c, 0), I(c, 1), I(c, 2)); DONE; }
 #define E4(js, name) FN(js) { p_##name(I(c, 0), I(c, 1), I(c, 2), I(c, 3)); DONE; }
-#define E5(js, name) FN(js) { p_##name(I(c, 0), I(c, 1), I(c, 2), I(c, 3), I(c, 4)); DONE; }
-#define E6(js, name) FN(js) { p_##name(I(c, 0), I(c, 1), I(c, 2), I(c, 3), I(c, 4), I(c, 5)); DONE; }
 
 E1(activeTexture, ActiveTexture) E1(blendEquation, BlendEquation) E2(blendEquationSeparate, BlendEquationSeparate)
 E2(blendFunc, BlendFunc) E4(blendFuncSeparate, BlendFuncSeparate) E1(clearStencil, ClearStencil)
 E1(cullFace, CullFace) E1(depthFunc, DepthFunc) E1(disable, Disable) E1(disableVertexAttribArray, DisableVertexAttribArray)
 E1(enable, Enable)
 E1(enableVertexAttribArray, EnableVertexAttribArray) E0(finish, Finish) E0(flush, Flush) E1(frontFace, FrontFace)
-E1(generateMipmap, GenerateMipmap) 
+E1(generateMipmap, GenerateMipmap)
 E4(scissor, Scissor) E3(stencilFunc, StencilFunc)
 E4(stencilFuncSeparate, StencilFuncSeparate) E1(stencilMask, StencilMask) E2(stencilMaskSeparate, StencilMaskSeparate)
 E3(stencilOp, StencilOp) E4(stencilOpSeparate, StencilOpSeparate) E3(texParameteri, TexParameteri)

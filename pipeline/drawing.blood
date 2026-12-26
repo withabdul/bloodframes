@@ -1,0 +1,43 @@
+namespace pipeline
+
+const FRAMES_PER_BATCH: u64 = 24
+
+pub trait Drawing {
+    fn frame(drawing: Self, t: f64) -> canvas.Image;
+}
+
+fn draw_batch<F: Drawing + std.Shareable>(first: u64, film: Encode, drawing: F) -> Vec<Vec<u8>> needs { std.tasks.Tasks } {
+    let last = std.num.min(first + FRAMES_PER_BATCH, film.frames)
+    if first >= last { return [] }
+    let times = [frame.to_f64() / film.fps.to_f64() for frame in first..last]
+    std.tasks.par_map_dynamic(times, 1, { t =>
+        let img = Drawing.frame(drawing, t)
+        canvas.nv12(img.px, img.w, img.h)
+    })
+}
+
+pub fn write_batch(mut encoder: std.sys.PipeChild, frames: Vec<Vec<u8>>) needs { std.sys.Process } fails { std.sys.IoError } {
+    for frame in frames { encoder.write_all(frame.view_of())? }
+}
+
+fn send_frames<F: Drawing + std.Shareable>(mut encoder: std.sys.PipeChild, film: Encode, drawing: F) needs { std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError } {
+    let ready = draw_batch(0, film, drawing)
+    let next = FRAMES_PER_BATCH
+    while !ready.is_empty() {
+        let (drawn, sent) = scope {
+            let task = fork { draw_batch(next, film, drawing) }
+            let sent = try write_batch(mut encoder, ready)
+            (task.join_ok(), sent)
+        }
+        sent?
+        ready = move drawn
+        next += FRAMES_PER_BATCH
+    }
+}
+
+pub fn render_drawing<F: Drawing + std.Shareable>(film: Encode, drawing: F) needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, RenderError } {
+    let encoder = open_encoder(film)?
+    let sent = try send_frames(mut encoder, film, drawing)
+    finish_encoder(move encoder)?
+    sent?
+}

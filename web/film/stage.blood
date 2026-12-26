@@ -1,0 +1,84 @@
+namespace web.film
+
+const STAGE_BATCH: u64 = 12
+const CANVAS_MEMORY: u64 = 268435456
+const COPIES_PER_FRAME: u64 = 4
+
+pub shareable service Painter {
+    fn paint(batch: media.video.Batch, shots: [script.Shot], first: u64, frame: u64) -> canvas.Image;
+}
+
+fn paint_stage(batch: media.video.Batch, shots: [script.Shot], first: u64, count: u64) -> Vec<Vec<u8>> needs { std.tasks.Tasks, Painter } {
+    let frames = [first + i for i in 0..count]
+    std.tasks.par_map_dynamic(frames, 1, { frame =>
+        let img = Painter.paint(batch, shots, first, frame)
+        canvas.nv12(img.px, img.w, img.h)
+    })
+}
+
+fn load_shots(mut scripted: Vec<script.Scripted>, film: pipeline.Encode, first: u64, size: u64) -> Vec<script.Shot> needs { text.Shaper, script.ScriptHost } {
+    let out: Vec<script.Shot> = []
+    for s in mut scripted {
+        for i in 0..stage_count(film, first, size) { out.push(s.shoot((first + i).to_f64() / film.fps.to_f64())) }
+        s.settle()
+    }
+    out
+}
+
+fn load_batch(mut reel: media.video.Reel, film: pipeline.Encode, first: u64, size: u64) -> media.video.Batch needs { std.sys.Process } fails { media.Failure } {
+    if first >= film.frames { return media.video.Batch.empty() }
+    reel.load(first, stage_count(film, first, size))?
+}
+
+fn stage_count(film: pipeline.Encode, first: u64, size: u64) -> u64 {
+    if first >= film.frames { 0 } else { std.num.min(size, film.frames - first) }
+}
+
+pub fn stage_size(scripted: Vec<script.Scripted>) -> u64 needs { script.ScriptHost } {
+    let bytes: u64 = 0
+    for s in scripted { bytes += script.ScriptHost.canvas_bytes(s.engine.handle) }
+    if bytes == 0 { STAGE_BATCH } else { std.num.clamp(CANVAS_MEMORY / (bytes * COPIES_PER_FRAME), 1, STAGE_BATCH) }
+}
+
+fn send_stage(mut encoder: std.sys.PipeChild, film: pipeline.Encode, mut reel: media.video.Reel, mut scripted: Vec<script.Scripted>) needs { std.sys.Process, std.tasks.Tasks, Painter, text.Shaper, script.ScriptHost } fails { std.sys.IoError, media.Failure } {
+    let ready: Vec<Vec<u8>> = []
+    let first: u64 = 0
+    let size = stage_size(scripted)
+    let batch = load_batch(mut reel, film, first, size)?
+    let shots = load_shots(mut scripted, film, first, size)
+    while first < film.frames || !ready.is_empty() {
+        let next = first + size
+        let (painted, sent, loaded, following) = scope {
+            let task = fork { paint_stage(batch, shots, first, stage_count(film, first, size)) }
+            let sent = try pipeline.write_batch(mut encoder, ready)
+            let loaded = try load_batch(mut reel, film, next, size)
+            let following = load_shots(mut scripted, film, next, size)
+            (task.join_ok(), sent, loaded, following)
+        }
+        sent?
+        ready = move painted
+        batch = loaded?
+        for s in scripted { s.release(shots) }
+        shots = move following
+        first = next
+    }
+}
+
+pub fn render_stage(film: pipeline.Encode, move clips: Vec<media.video.Clip>, mut scripted: Vec<script.Scripted>) needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, Painter, text.Shaper, script.ScriptHost } fails { std.sys.IoError, pipeline.RenderError, media.Failure } {
+    media.check_tools()?
+    let reel = media.video.Reel.new(move clips, film.fps)?
+    defer reel.close()
+    let encoder = pipeline.open_encoder(film)?
+    let sent = try {
+        send_stage(mut encoder, film, mut reel, mut scripted)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+        media.Failure { source, reason } => {
+            encoder.abort()
+            fail media.Failure { source, reason }
+        }
+    }
+    pipeline.finish_encoder(move encoder)?
+    if !sent { fail pipeline.RenderError.Encoder }
+}

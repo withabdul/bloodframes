@@ -1,25 +1,6 @@
-namespace bloodframes
+namespace command
 
-pub fn output_and_sound(args: [str], output: str, sound: Sound) -> (str, Sound) {
-    let chosen = if args.len() > 0 { args[0].clone() } else { output.clone() }
-    let path = if args.len() > 1 { args[1].clone() } else { sound.path.clone() }
-    (chosen, Sound { path, fade_out: sound.fade_out })
-}
-
-pub fn report(error: RenderError) -> u8 needs { std.sys.Stdio } {
-    match error {
-        .Surface => {
-            std.sys.Stdio.eprintln("GPU offscreen surface failed")
-            2
-        }
-        .Encoder => {
-            std.sys.Stdio.eprintln("ffmpeg failed")
-            3
-        }
-    }
-}
-
-pub const USAGE: str = r#"bloodframes turns HTML and CSS into video.
+const USAGE: str = r#"bloodframes turns HTML and CSS into video.
 
   bloodframes render film.html -o film.mp4 [--fps 30]
   bloodframes snapshot film.html --at 2.5 -o frame.png   (repeat --at for more frames)
@@ -107,7 +88,7 @@ fn without_extension(path: str) -> str {
     path.clone()
 }
 
-pub fn read_command(args: [str]) -> Command {
+fn read_command(args: [str]) -> Command {
     if args.is_empty() { return .Help }
     let verb = match args[0] {
         "help" | "--help" | "-h" => return .Help
@@ -140,7 +121,7 @@ pub fn read_command(args: [str]) -> Command {
     .Film(job)
 }
 
-pub fn Job.snapshot_path(job: Job, index: u64) -> str {
+fn Job.snapshot_path(job: Job, index: u64) -> str {
     if job.times.len() == 1 { return job.output.clone() }
     let stem = without_extension(job.output)
     let ending = job.output[stem.len()..job.output.len()].clone()

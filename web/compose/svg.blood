@@ -23,30 +23,32 @@ fn measure(d: web.dom.Document, node: u64, name: str, whole: f64) -> f64 {
     web.css.pixels(text.trim(), web.css.Units {}) ?? 0.0
 }
 
-fn view_matrix(d: web.dom.Document, node: u64, area: web.picture.Rect, view_box: web.picture.Rect) -> canvas.Affine {
-    let kx = area.w / view_box.w
-    let ky = area.h / view_box.h
+fn view_matrix(d: web.dom.Document, node: u64, area: web.picture.Rect, box: web.picture.Rect) -> canvas.Affine {
+    let kx = area.w / box.w
+    let ky = area.h / box.h
     let rule = d.attr(node, "preserveaspectratio") ?? "xMidYMid meet"
-    if rule.contains("none") { return canvas.Affine { a: kx, d: ky, e: area.x - view_box.x * kx, f: area.y - view_box.y * ky } }
+    if rule.contains("none") { return canvas.Affine { a: kx, d: ky, e: area.x - box.x * kx, f: area.y - box.y * ky } }
     let k = if rule.contains("slice") { std.f64.max(kx, ky) } else { std.f64.min(kx, ky) }
     let across = if rule.contains("xMin") { 0.0 } else if rule.contains("xMax") { 1.0 } else { 0.5 }
     let down = if rule.contains("YMin") { 0.0 } else if rule.contains("YMax") { 1.0 } else { 0.5 }
     canvas.Affine {
         a: k, d: k
-        e: area.x + (area.w - view_box.w * k) * across - view_box.x * k
-        f: area.y + (area.h - view_box.h * k) * down - view_box.y * k
+        e: area.x + (area.w - box.w * k) * across - box.x * k
+        f: area.y + (area.h - box.h * k) * down - box.y * k
     }
+}
+
+fn view_box(d: web.dom.Document, node: u64) -> Option<web.picture.Rect> {
+    let v = numbers(d.attr(node, "viewbox") ?? "")
+    if v.len() == 4 && v[2] > 0.0 && v[3] > 0.0 { .Some(web.picture.Rect { x: v[0], y: v[1], w: v[2], h: v[3] }) } else { .None }
 }
 
 fn paint_svg(s: Scene, mut w: Work, node: u64, area: web.picture.Rect) {
     let frame = web.picture.Rect { x: 0.0, y: 0.0, w: area.w, h: area.h }
     let m = canvas.Affine { e: area.x, f: area.y }
-    if s.document.attr(node, "viewbox") is .Some(text) {
-        let v = numbers(text)
-        if v.len() == 4 && v[2] > 0.0 && v[3] > 0.0 {
-            frame = web.picture.Rect { x: v[0], y: v[1], w: v[2], h: v[3] }
-            m = view_matrix(s.document, node, area, frame)
-        }
+    if view_box(s.document, node) is .Some(box) {
+        frame = box
+        m = view_matrix(s.document, node, area, box)
     }
     if s.styles[node].clip { w.open(web.picture.Layer { clip: rect_steps(area) }) }
     w.open(web.picture.Layer { transform: m })
@@ -69,33 +71,47 @@ fn paint_shape(s: Scene, mut w: Work, node: u64, frame: web.picture.Rect) {
     if layered { w.close() }
 }
 
-pub fn shape_steps(d: web.dom.Document, node: u64, frame: web.picture.Rect) -> Vec<web.picture.Step> {
-    let span = std.f64.sqrt((frame.w * frame.w + frame.h * frame.h) * 0.5)
+fn ellipse_steps(x: f64, y: f64, rx: f64, ry: f64) -> Vec<web.picture.Step> {
+    let bx = rx * BEND
+    let by = ry * BEND
+    [
+        .Move { x: x + rx, y }
+        .Cubic { ax: x + rx, ay: y + by, bx: x + bx, by: y + ry, x, y: y + ry }
+        .Cubic { ax: x - bx, ay: y + ry, bx: x - rx, by: y + by, x: x - rx, y }
+        .Cubic { ax: x - rx, ay: y - by, bx: x - bx, by: y - ry, x, y: y - ry }
+        .Cubic { ax: x + bx, ay: y - ry, bx: x + rx, by: y - by, x: x + rx, y }
+        .Close
+    ]
+}
+
+pub fn shape_frame(d: web.dom.Document, node: u64) -> web.picture.Rect {
+    let above = Option.Some(node)
+    while above is .Some(at) {
+        if d.tag(at) == "svg" {
+            if view_box(d, at) is .Some(box) { return box }
+            return web.picture.Rect { x: 0.0, y: 0.0, w: measure(d, at, "width", 0.0), h: measure(d, at, "height", 0.0) }
+        }
+        above = d.nodes[at].parent
+    }
+    web.picture.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+}
+
+pub fn shape_steps(d: web.dom.Document, node: u64, frame: web.picture.Rect) -> Vec<web.picture.Step> fails { web.svg_path.PathError } {
     match d.tag(node) {
-        "path" => web.svg_path.parse(d.attr(node, "d") ?? "") ?? []
+        "path" => web.svg_path.parse(d.attr(node, "d") ?? "")?
         "rect" => {
-            let r = web.picture.Rect { x: measure(d, node, "x", frame.w), y: measure(d, node, "y", frame.h), w: measure(d, node, "width", frame.w), h: measure(d, node, "height", frame.h) }
-            if is_empty(r) { return [] }
+            let r = web.picture.Rect { x: measure(d, node, "x", frame.w), y: measure(d, node, "y", frame.h), w: std.f64.max(measure(d, node, "width", frame.w), 0.0), h: std.f64.max(measure(d, node, "height", frame.h), 0.0) }
             let rx = measure(d, node, if d.has_attr(node, "rx") { "rx" } else { "ry" }, frame.w)
             let ry = measure(d, node, if d.has_attr(node, "ry") { "ry" } else { "rx" }, frame.h)
             let corner = canvas.pt(std.f64.min(rx, r.w * 0.5), std.f64.min(ry, r.h * 0.5))
             rounded(r, Radii { tl: corner, tr: corner, br: corner, bl: corner })
         }
         "circle" => {
-            let r = measure(d, node, "r", span)
-            if r <= 0.0 { return [] }
-            oval(measure(d, node, "cx", frame.w), measure(d, node, "cy", frame.h), r, r)
+            let r = std.f64.max(measure(d, node, "r", std.f64.sqrt((frame.w * frame.w + frame.h * frame.h) * 0.5)), 0.0)
+            ellipse_steps(measure(d, node, "cx", frame.w), measure(d, node, "cy", frame.h), r, r)
         }
-        "ellipse" => {
-            let rx = measure(d, node, "rx", frame.w)
-            let ry = measure(d, node, "ry", frame.h)
-            if rx <= 0.0 || ry <= 0.0 { return [] }
-            oval(measure(d, node, "cx", frame.w), measure(d, node, "cy", frame.h), rx, ry)
-        }
-        "line" => [
-            .Move { x: measure(d, node, "x1", frame.w), y: measure(d, node, "y1", frame.h) }
-            .Line { x: measure(d, node, "x2", frame.w), y: measure(d, node, "y2", frame.h) }
-        ]
+        "ellipse" => ellipse_steps(measure(d, node, "cx", frame.w), measure(d, node, "cy", frame.h), std.f64.max(measure(d, node, "rx", frame.w), 0.0), std.f64.max(measure(d, node, "ry", frame.h), 0.0))
+        "line" => [.Move { x: measure(d, node, "x1", frame.w), y: measure(d, node, "y1", frame.h) }, .Line { x: measure(d, node, "x2", frame.w), y: measure(d, node, "y2", frame.h) }]
         "polyline" | "polygon" => {
             let v = numbers(d.attr(node, "points") ?? "")
             let out: Vec<web.picture.Step> = []
@@ -107,8 +123,18 @@ pub fn shape_steps(d: web.dom.Document, node: u64, frame: web.picture.Rect) -> V
     }
 }
 
+fn has_no_area(d: web.dom.Document, node: u64, frame: web.picture.Rect) -> bool {
+    match d.tag(node) {
+        "rect" => measure(d, node, "width", frame.w) <= 0.0 || measure(d, node, "height", frame.h) <= 0.0
+        "circle" => measure(d, node, "r", 1.0) <= 0.0
+        "ellipse" => measure(d, node, "rx", frame.w) <= 0.0 || measure(d, node, "ry", frame.h) <= 0.0
+        _ => false
+    }
+}
+
 fn ink_shape(s: Scene, mut w: Work, node: u64, style: web.style.Style, frame: web.picture.Rect) {
-    let path = shape_steps(s.document, node, frame)
+    if has_no_area(s.document, node, frame) { return }
+    let path = shape_steps(s.document, node, frame) ?? []
     if path.is_empty() { return }
     if style.svg_fill is .Some(color) && color.a > 0.0 && s.document.tag(node) != "line" {
         w.marks.push(.Fill { path: path.clone(), paint: .Color(color), even_odd: style.svg_even_odd })
@@ -175,7 +201,7 @@ fn flat_lines(path: [web.picture.Step]) -> Vec<Vec<canvas.Pt>> {
     out
 }
 
-pub fn dashed(path: [web.picture.Step], dashes: [f64], offset: f64, given_length: Option<f64>) -> Vec<web.picture.Step> {
+fn dashed(path: [web.picture.Step], dashes: [f64], offset: f64, given_length: Option<f64>) -> Vec<web.picture.Step> {
     let total = 0.0
     for d in dashes { total += std.f64.max(d, 0.0) }
     if !(total > 0.0) { return path.to_vec() }

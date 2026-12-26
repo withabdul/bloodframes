@@ -10,8 +10,6 @@ pub struct Outlines { priv known: Map<OutlineKey, Vec<web.picture.Step>> }
 
 pub fn Outlines.new() -> Outlines { Outlines { known: Map.new<OutlineKey, Vec<web.picture.Step>>() } }
 
-pub fn Outlines.len(cache: Outlines) -> u64 { cache.known.len() }
-
 fn read_rows(set: FontSet, look: Look, glyph: u32) -> Vec<f32> needs { Shaper } {
     let handle = set.face(look).handle
     let rows = Vec.filled<f32>(ROW * 96, 0.0)

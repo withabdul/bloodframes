@@ -1,12 +1,12 @@
-namespace bloodframes
+namespace intro
 
 fn ms(value: u64) -> u64 { value * 1_000_000 }
 
-fn enter(clock: Clock, start_ms: u64) -> f32 {
+fn enter(clock: pipeline.Clock, start_ms: u64) -> f32 {
     motion.snap_window(clock.t_ns, ms(start_ms), ms(700))
 }
 
-fn leave(clock: Clock, start_ms: u64) -> f32 {
+fn leave(clock: pipeline.Clock, start_ms: u64) -> f32 {
     1.0 - motion.whip_window(clock.t_ns, ms(start_ms), ms(500))
 }
 
@@ -22,7 +22,7 @@ fn rising_text(mut v: ui.View<u64>, key: str, text: str, size_pt: f32, face: u8,
     }
 }
 
-pub fn intro(clock: Clock, mut v: ui.View<u64>) {
+pub fn draw(clock: pipeline.Clock, mut v: ui.View<u64>) {
     let ink = ui.Color.srgb(250, 244, 240, 1.0)
     let muted = ui.Color.srgb(176, 160, 160, 1.0)
     let blood = ui.Color.srgb(225, 29, 52, 1.0)

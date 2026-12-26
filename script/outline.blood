@@ -18,11 +18,11 @@ fn cubic(a: f64, b: f64, c: f64, d: f64, k: f64) -> f64 {
     between(between(ab, bc, k), between(bc, cd, k), k)
 }
 
-fn outline_of(d: str) -> Outline fails { web.svg_path.PathError } {
+fn outline_of(steps: [web.picture.Step]) -> Outline {
     let o = Outline { points: [], starts: [] }
     let at = canvas.Pt { x: 0.0, y: 0.0 }
     let first = at
-    for step in web.svg_path.parse(d)? {
+    for step in steps {
         match step {
             .Move { x, y } => {
                 let p = canvas.Pt { x, y }

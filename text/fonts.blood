@@ -1,8 +1,8 @@
 namespace text
 
-pub const SANS: str = "Inter"
-pub const SERIF: str = "Source Serif 4"
-pub const MONO: str = "JetBrains Mono"
+const SANS: str = "Inter"
+const SERIF: str = "Source Serif 4"
+const MONO: str = "JetBrains Mono"
 
 const WEIGHT_AXIS: u32 = 0x77676874
 const OPTICAL_AXIS: u32 = 0x6f70737a
@@ -39,8 +39,6 @@ pub struct Look { face: u32, weight: i32, optical: i32, flags: i32 }
 pub struct Metrics { ascent: f64, descent: f64, line_gap: f64, x_height: f64, cap_height: f64, underline_offset: f64, underline_size: f64 }
 
 pub struct Choice { looks: Vec<Look>, missing: Vec<str> }
-
-pub fn Metrics.line_height(m: Metrics) -> f64 { m.ascent + m.descent + m.line_gap }
 
 fn new_face(source: FaceSource, handle: u64) -> Face needs { Shaper } {
     let range = [0.0f32, 0.0, 0.0]
@@ -90,14 +88,8 @@ pub fn FontSet.close(move set: FontSet) needs { Shaper } {
 
 pub fn FontSet.face(set: FontSet, look: Look) -> view Face { set.faces[look.face.to_u64()] }
 
-fn lower(name: str) -> str {
-    let out = std.bytes.Bytes.with_capacity(name.len())
-    for b in std.bytes.of_str(name) { out.push_byte(if b >= 65 && b <= 90 { b + 32 } else { b }) }
-    out.to_str() ?? name.clone()
-}
-
 fn generic_family(name: str) -> Option<str> {
-    match lower(name) {
+    match web.css.lower(name) {
         "sans-serif" | "system-ui" | "ui-sans-serif" | "-apple-system" | "blinkmacsystemfont" => .Some(SANS.clone())
         "serif" | "ui-serif" => .Some(SERIF.clone())
         "monospace" | "ui-monospace" => .Some(MONO.clone())
@@ -134,13 +126,13 @@ fn look_at(face: Face, index: u64, style: TextStyle) -> Look {
 }
 
 fn FontSet.collect(set: FontSet, family: str, style: TextStyle, mut looks: Vec<Look>) -> bool {
-    let name = lower(family)
+    let name = web.css.lower(family)
     let best = std.u64.MAX
-    for face in set.faces { if lower(face.family) == name { best = std.num.min(best, face_distance(face, style)) } }
+    for face in set.faces { if web.css.lower(face.family) == name { best = std.num.min(best, face_distance(face, style)) } }
     if best == std.u64.MAX { return false }
     let index: u64 = 0
     for face in set.faces {
-        if lower(face.family) == name && face_distance(face, style) == best {
+        if web.css.lower(face.family) == name && face_distance(face, style) == best {
             let look = look_at(face, index, style)
             if !looks.contains(look) { looks.push(look) }
         }

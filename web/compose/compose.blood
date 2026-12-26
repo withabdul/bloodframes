@@ -76,7 +76,7 @@ fn gather(s: Scene, w: Work, at: u64, mut out: Vec<Lifted>) {
     }
 }
 
-fn matrix(style: web.style.Style, r: web.picture.Rect, base: web.picture.Rect) -> canvas.Affine {
+pub fn matrix(style: web.style.Style, r: web.picture.Rect, base: web.picture.Rect) -> canvas.Affine {
     let ox = base.x + resolve(style.origin_x, r.w)
     let oy = base.y + resolve(style.origin_y, r.h)
     let m = canvas.Affine { e: ox, f: oy }
