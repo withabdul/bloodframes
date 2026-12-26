@@ -12,7 +12,8 @@ test "commands read their options in any order" {
     let .Some(shots) = job_of("snapshot f.html --at 0.5 --at 2 -o s.png") else { fail std.NotFound {} }
     assert shots.snapshot_path(0) == "s-0.5s.png" && shots.snapshot_path(1) != shots.snapshot_path(0)
     let .Some(plain) = job_of("render dir.v1/film.html") else { fail std.NotFound {} }
-    assert plain.output == "dir.v1/film.mp4"
+    assert plain.output.is_empty() && plain.output_beside(plain.film) == "dir.v1/film.mp4" && plain.output_beside("dir.v1/index.html") == "dir.v1/index.mp4"
+    assert job.output_beside("a/film.html") == "out/x.mp4" && (Job { output: "", ..shots.clone() }).output_beside("a/f.html") == "a/f.png"
     let .Some(open) = job_of("render f.html --allow-script-network") else { fail std.NotFound {} }
     assert open.script_network && !open.allow_outside && !plain.script_network
     let .Some(small) = job_of("lint f.html --memory-limit 900") else { fail std.NotFound {} }

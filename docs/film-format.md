@@ -90,7 +90,7 @@ There are no tracks. `data-track-index` is accepted and has no effect. Clips can
 - Scripts cannot control media. `play()` has no effect, and setting `currentTime` is an error. Reading `currentTime` gives the time in the source file, with `data-media-start`, speed and `loop`.
 - `data-color-grading` and `data-hf-audio-fx` give an error.
 
-Paths are relative to the HTML file. A film can use only files in its own folder. See [network.md](network.md).
+Paths are relative to the HTML file. A film can use only files in its own folder. If you render a folder, its `index.html` is the film, and this folder is the limit. See [network.md](network.md).
 
 ### Speed ramps
 

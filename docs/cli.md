@@ -6,6 +6,8 @@ bloodframes snapshot film.html --at 2.5 -o frame.png
 bloodframes render film.html -o film.mp4 [--fps 30]
 ```
 
+The film is an HTML file or a folder. For a folder, the program uses the `index.html` in it. Without `index.html`, the command stops and tells you what to do.
+
 ## Commands
 
 | Command | Work |
@@ -21,7 +23,7 @@ bloodframes render film.html -o film.mp4 [--fps 30]
 
 | Option | For | Meaning |
 | --- | --- | --- |
-| `-o`, `--output` | `snapshot`, `render` | Output file. Without it, the name of the film with `.png` or `.mp4` |
+| `-o`, `--output` | `snapshot`, `render` | Output file. Without it, the name of the film with `.png` or `.mp4`, beside the film. For the folder `intro`, this is `intro/index.mp4` |
 | `--at` | `snapshot` | Time in seconds. Write it again for more frames |
 | `--fps` | all | Frames per second, a whole number from 1 to 240. The default is 30 |
 | `--json` | `lint` | Prints the findings as JSON |

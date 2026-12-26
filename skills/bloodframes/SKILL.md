@@ -30,6 +30,8 @@ One HTML file is one film. The engine is **not a browser**: `lint` is the judge 
 
 `lint` cannot see a bad layout or a wrong time. Only your eyes find them.
 
+A folder also works in place of `film.html`: the engine takes its `index.html`.
+
 Options: `--fps 60` (normal is 30), `--offline` (use only files that are already downloaded). `bloodframes help` shows all.
 
 ## Skeleton

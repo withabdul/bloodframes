@@ -2,10 +2,10 @@
 
 bloodframes reads the same kind of film as HyperFrames: one HTML file with `data-composition-id`, `data-start` and `data-duration`. It is a different program with a different engine, and it does not use a browser. Many films work without a change, but not all.
 
-Do this first:
+Do this first. As in HyperFrames, a project folder means its `index.html`:
 
 ```sh
-bloodframes lint film.html
+bloodframes lint my-project
 ```
 
 If `lint` gives no findings, look at some snapshots before the render. The pictures are close to those of a browser, but not equal in each pixel.

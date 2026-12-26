@@ -1,0 +1,27 @@
+namespace web.film
+
+const ENTRY: str = "index.html"
+
+fn kind_of(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } {
+    let real = std.sys.Fs.resolve(path) catch { _ => return .None }
+    let found = std.sys.Fs.stat(real) catch { _ => return .None }
+    .Some(found.kind)
+}
+
+fn first_film(folder: str) -> Option<str> needs { std.sys.Fs } {
+    for entry in std.sys.Fs.list(folder) ?? [] {
+        if entry.kind == .File && (entry.name.ends_with(".html") || entry.name.ends_with(".htm")) { return .Some(entry.name.clone()) }
+    }
+    .None
+}
+
+pub fn entry_file(path: str) -> str needs { std.sys.Fs } fails { media.Failure } {
+    let .Some(given) = kind_of(path) else { fail media.Failure { source: path.clone(), reason: "there is no such file or folder" } }
+    if given != .Dir { return path.clone() }
+    let entry = std.path.join_in(std.path.host_flavor(), path, ENTRY)
+    if kind_of(entry) is .Some(kind) && kind != .Dir { return entry }
+    let advice = if first_film(path) is .Some(name) {
+        "Rename the main film to `$ENTRY`, or give one file, such as `${std.path.join_in(std.path.host_flavor(), path, name)}`"
+    } else { "Put the film in this folder as `$ENTRY`, or give the path of an HTML file" }
+    fail media.Failure { source: path.clone(), reason: "this folder has no `$ENTRY`. $advice" }
+}

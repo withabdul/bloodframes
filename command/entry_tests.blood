@@ -1,0 +1,39 @@
+namespace command
+
+fn refusal(path: str) -> str needs { std.sys.Fs } { if (try web.film.entry_file(path)) is .Err(failure) { failure.text() } else { "" } }
+
+test "a folder is a film when it has index.html" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bffolder")?
+        defer dir.close_quiet()
+        std.sys.Fs.make_dir_all(dir.join("film.v1")?)?
+        std.sys.Fs.make_dir_all(dir.join("empty")?)?
+        std.sys.Fs.make_dir_all(dir.join("other/index.html")?)?
+        std.sys.write_text(dir.join("film.v1/index.html")?, film_page("0.2", ""))?
+        std.sys.write_text(dir.join("other/card.html")?, film_page("0.2", ""))?
+        for folder in [dir.join("film.v1")?, dir.join("film.v1/")?] {
+            let (bad, text) = told(Job { verb: .Render, film: folder.clone() })
+            assert !bad && text.contains("index.mp4") && std.sys.Fs.exists(dir.join("film.v1/index.mp4")?)?
+            assert !told(Job { verb: .Snapshot, film: folder.clone(), times: [0.0] }).0 && std.sys.Fs.exists(dir.join("film.v1/index.png")?)?
+            assert !failed(Job { verb: .Lint, film: folder.clone() })
+        }
+        assert failed(Job { verb: .Render, film: dir.join("empty")? }) && failed(Job { verb: .Lint, film: dir.join("other")? })
+        assert refusal(dir.join("empty")?).contains("empty: this folder has no `index.html`. Put the film in this folder")
+        let other = refusal(dir.join("other")?)
+        assert other.contains("this folder has no `index.html`. Rename") && other.contains("card.html")
+        assert refusal(dir.join("gone.html")?).contains("there is no such file or folder")
+        std.r#test.assert_eq("files left", std.sys.Fs.list(dir.join("empty")?)?.len(), 0)
+    }
+}
+
+test "a film in a folder keeps the limit of that folder" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bflimit")?
+        defer dir.close_quiet()
+        std.sys.Fs.make_dir_all(dir.join("film")?)?
+        let _ = media.run_tool("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=red:s=16x16", "-frames:v", "1", dir.join("near.png")?], 30, "test media")?
+        std.sys.write_text(dir.join("film/index.html")?, film_page("0.2", "<img src=\"../near.png\">"))?
+        let lint = Job { verb: .Lint, film: dir.join("film")? }
+        assert failed(lint) && !failed(Job { allow_outside: true, ..lint.clone() })
+    }
+}

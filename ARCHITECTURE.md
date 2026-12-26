@@ -27,7 +27,7 @@ A namespace has the same name as its folder. Large folders under `web/` have the
 
 ## From HTML to MP4
 
-1. `command` reads the arguments and calls `web.film.Film.open`.
+1. `command` reads the arguments. `web.film.entry_file` changes a folder to its `index.html`. Then `command` calls `web.film.Film.open`.
 2. `web.markup` makes a document tree. `media.assets` finds each file or download.
 3. If the page has scripts, `script.Scripted.open` runs them until the page is ready. If not, `web.cascade` calculates the styles directly.
 4. `Film.sample` tests some frames and collects findings. It also finds out if the scripts keep a state. If there is an error, the render stops here.
