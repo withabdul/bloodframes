@@ -1,0 +1,224 @@
+namespace web.paint
+
+const RED: web.style.Rgba = web.style.Rgba { r: 1.0, g: 0.0, b: 0.0, a: 1.0 }
+const BLUE: web.style.Rgba = web.style.Rgba { r: 0.0, g: 0.0, b: 1.0, a: 1.0 }
+const WHITE: web.style.Rgba = web.style.Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
+const BLACK: web.style.Rgba = web.style.Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }
+
+fn box_steps(x: f64, y: f64, w: f64, h: f64) -> Vec<web.picture.Step> {
+    [.Move { x, y }, .Line { x: x + w, y }, .Line { x: x + w, y: y + h }, .Line { x, y: y + h }, .Close]
+}
+
+fn block(x: f64, y: f64, w: f64, h: f64, color: web.style.Rgba) -> web.picture.Mark {
+    .Fill { path: box_steps(x, y, w, h), paint: .Color(color), even_odd: false }
+}
+
+fn show(w: u64, h: u64, move marks: Vec<web.picture.Mark>) -> canvas.Image {
+    paint(web.picture.Picture { width: w, height: h, marks: move marks }, [])
+}
+
+fn pixel(img: canvas.Image, x: u64, y: u64) -> u32 { std.bytes.load_u32_le(img.px, (y * img.w + x) * 4) }
+
+fn alpha(img: canvas.Image, x: u64, y: u64) -> i64 { (pixel(img, x, y) >> 24).to_i64() }
+
+fn near_to(a: i64, b: i64, by: i64) -> bool { a - b <= by && b - a <= by }
+
+fn fade(color: web.style.Rgba, a: f64) -> web.style.Rgba { web.style.Rgba { a, ..color } }
+
+test "fills are premultiplied and leave the rest transparent" {
+    let img = show(4, 2, [block(1.0, 0.0, 1.5, 1.0, RED), block(0.0, 1.0, 1.0, 1.0, fade(WHITE, 0.5))])
+    assert pixel(img, 0, 0) == 0
+    assert pixel(img, 1, 0) == 0xffff0000
+    assert pixel(img, 2, 0) == 0x80800000
+    assert pixel(img, 3, 0) == 0
+    assert pixel(img, 0, 1) == 0x80808080
+}
+
+test "even odd leaves a hole and nonzero does not" {
+    for even_odd in [true, false] {
+        let path = box_steps(0.0, 0.0, 6.0, 6.0)
+        for step in box_steps(2.0, 2.0, 2.0, 2.0) { path.push(step) }
+        let img = show(6, 6, [.Fill { path: move path, paint: .Color(RED), even_odd }])
+        assert pixel(img, 0, 0) == 0xffff0000
+        assert (pixel(img, 2, 2) == 0) == even_odd
+    }
+}
+
+test "gradients hit their stops and keep hard edges" {
+    let soft: web.picture.Paint = .Linear { x0: 0.0, y0: 0.0, x1: 100.0, y1: 0.0, stops: [
+        web.style.Stop { at: 0.0, color: BLACK }, web.style.Stop { at: 1.0, color: WHITE },
+    ] }
+    let hard: web.picture.Paint = .Linear { x0: 0.0, y0: 0.0, x1: 100.0, y1: 0.0, stops: [
+        web.style.Stop { at: 0.5, color: RED }, web.style.Stop { at: 0.5, color: BLUE },
+    ] }
+    let round: web.picture.Paint = .Radial { x: 50.0, y: 2.5, rx: 50.0, ry: 50.0, stops: [
+        web.style.Stop { at: 0.0, color: WHITE }, web.style.Stop { at: 1.0, color: fade(WHITE, 0.0) },
+    ] }
+    let img = show(100, 15, [
+        .Fill { path: box_steps(0.0, 0.0, 100.0, 5.0), paint: move soft, even_odd: false }
+        .Fill { path: box_steps(0.0, 5.0, 100.0, 5.0), paint: move hard, even_odd: false }
+        .Open(web.picture.Layer { transform: canvas.Affine { f: 10.0 } })
+        .Fill { path: box_steps(0.0, 0.0, 100.0, 5.0), paint: move round, even_odd: false }
+        .Close
+    ])
+    for x in [0u64, 25, 50, 99] {
+        assert near_to((pixel(img, x, 2) & 255).to_i64(), ((x.to_f64() + 0.5) * 2.55).to_i64(), 1)
+    }
+    assert pixel(img, 49, 7) == 0xffff0000 && pixel(img, 50, 7) == 0xff0000ff
+    assert near_to(alpha(img, 50, 12), 253, 2)
+    assert near_to(alpha(img, 75, 12), 125, 3)
+}
+
+test "group opacity does not show overlaps" {
+    let img = show(6, 1, [
+        .Open(web.picture.Layer { opacity: 0.5 })
+        block(0.0, 0.0, 4.0, 1.0, RED)
+        block(2.0, 0.0, 4.0, 1.0, RED)
+        .Close
+    ])
+    for x in 0..6u64 { assert pixel(img, x, 0) == 0x80800000 }
+}
+
+test "clips nest and follow transforms" {
+    let img = show(10, 10, [
+        .Open(web.picture.Layer { transform: canvas.Affine { e: 2.0, f: 2.0 }, clip: box_steps(0.0, 0.0, 6.0, 6.0) })
+        .Open(web.picture.Layer { clip: box_steps(3.0, -5.0, 20.0, 20.0) })
+        block(-20.0, -20.0, 60.0, 60.0, BLUE)
+        .Close
+        .Close
+        block(0.0, 0.0, 1.0, 1.0, RED)
+    ])
+    assert pixel(img, 0, 0) == 0xffff0000
+    assert pixel(img, 4, 4) == 0
+    assert pixel(img, 5, 2) == 0xff0000ff
+    assert pixel(img, 7, 7) == 0xff0000ff
+    assert pixel(img, 8, 7) == 0
+}
+
+fn blurred_edge(sigma: f64) -> canvas.Image {
+    show(400, 3, [
+        .Open(web.picture.Layer { filter: [.Blur(sigma)] })
+        block(200.0, -400.0, 1000.0, 800.0, WHITE)
+        .Close
+    ])
+}
+
+fn bell_share(z: f64) -> f64 {
+    let sum: f64 = 0.0
+    let step = 0.01
+    let at = -6.0
+    while at < z {
+        sum += std.f64.exp(-0.5 * at * at) * step
+        at += step
+    }
+    sum / std.f64.sqrt(2.0 * std.f64.PI)
+}
+
+test "blur follows a gaussian edge at every working size" {
+    for sigma in [1.5f64, 4.9, 5.1, 12.0, 25.0, 40.0] {
+        let img = blurred_edge(sigma)
+        for step in [-2.0f64, -1.0, 0.0, 1.0, 2.0] {
+            let x = std.f64.round(200.0 + step * sigma)
+            let want = bell_share((x + 0.5 - 200.0) / sigma) * 255.0
+            assert near_to(alpha(img, x.to_u64(), 1), want.to_i64(), 6)
+        }
+    }
+}
+
+test "content outside the frame still feeds a blur" {
+    let img = show(20, 20, [
+        .Open(web.picture.Layer { filter: [.Blur(4.0)] })
+        block(-50.0, -50.0, 50.0, 200.0, RED)
+        .Close
+    ])
+    assert alpha(img, 0, 10) > 90
+    assert alpha(img, 19, 10) == 0
+}
+
+test "outer shadows stay outside the box and inset shadows inside" {
+    let img = show(60, 60, [
+        .Shadow { path: box_steps(20.0, 24.0, 20.0, 20.0), edge: box_steps(20.0, 20.0, 20.0, 20.0), blur: 8.0, color: BLACK, inset: false }
+    ])
+    assert alpha(img, 30, 30) == 0
+    assert alpha(img, 30, 41) > 150
+    assert alpha(img, 30, 52) > 0 && alpha(img, 30, 52) < 40
+    assert alpha(img, 30, 59) == 0
+    let inner = show(60, 60, [
+        .Shadow { path: box_steps(10.0, 10.0, 40.0, 40.0), edge: box_steps(10.0, 10.0, 40.0, 40.0), blur: 8.0, color: BLACK, inset: true }
+    ])
+    assert alpha(inner, 9, 30) == 0
+    assert near_to(alpha(inner, 10, 30), 115, 15)
+    assert alpha(inner, 30, 30) == 0
+}
+
+test "a sharp shadow equals its path" {
+    let img = show(8, 8, [.Shadow { path: box_steps(2.0, 2.0, 3.0, 3.0), edge: [], blur: 0.0, color: RED, inset: false }])
+    assert pixel(img, 2, 2) == 0xffff0000 && pixel(img, 4, 4) == 0xffff0000
+    assert pixel(img, 1, 2) == 0 && pixel(img, 5, 4) == 0
+}
+
+fn checker(size: u64) -> canvas.Image {
+    let img = canvas.Image.blank(size, size)
+    for y in 0..size {
+        for x in 0..size { img.px.put_u32_le((y * size + x) * 4, if (x + y) % 2 == 0 { 0xffffffff } else { 0xff000000 }) }
+    }
+    img
+}
+
+fn picture_of(w: u64, h: u64, from: web.picture.Rect, to: web.picture.Rect) -> web.picture.Picture {
+    web.picture.Picture { width: w, height: h, marks: [.Image { source: 0, from, to }] }
+}
+
+test "images copy exactly at whole offsets and average when small" {
+    let all = web.picture.Rect { x: 0.0, y: 0.0, w: 64.0, h: 64.0 }
+    let sources: Vec<Source> = []
+    sources.push(Source.new(checker(64)))
+    let same = paint(picture_of(70, 70, all, web.picture.Rect { x: 3.0, y: 2.0, w: 64.0, h: 64.0 }), sources)
+    assert pixel(same, 3, 2) == 0xffffffff && pixel(same, 4, 2) == 0xff000000
+    assert pixel(same, 66, 65) == 0xffffffff && pixel(same, 67, 65) == 0
+    let small = paint(picture_of(8, 8, all, web.picture.Rect { x: 0.0, y: 0.0, w: 7.0, h: 7.0 }), sources)
+    for i in 0..7u64 { assert near_to((pixel(small, i, i) & 255).to_i64(), 128, 3) }
+}
+
+test "a crop does not bleed its neighbours" {
+    let img = canvas.Image.blank(4, 1)
+    for x in 0..4u64 { img.px.put_u32_le(x * 4, if x < 2 { 0xffff0000 } else { 0xff0000ff }) }
+    let sources: Vec<Source> = []
+    sources.push(Source.new(move img))
+    let out = paint(picture_of(20, 1, web.picture.Rect { x: 0.0, y: 0.0, w: 2.0, h: 1.0 }, web.picture.Rect { x: 0.0, y: 0.0, w: 20.0, h: 1.0 }), sources)
+    for x in 0..20u64 { assert pixel(out, x, 0) == 0xffff0000 }
+}
+
+test "blend modes use the backdrop and isolation hides it" {
+    let gray = web.style.Rgba { r: 0.5, g: 0.5, b: 0.5, a: 1.0 }
+    for isolate in [false, true] {
+        let img = show(1, 1, [
+            block(0.0, 0.0, 1.0, 1.0, gray)
+            .Open(web.picture.Layer { isolate })
+            .Open(web.picture.Layer { blend: .Multiply })
+            block(0.0, 0.0, 1.0, 1.0, gray)
+            .Close
+            .Close
+        ])
+        assert near_to((pixel(img, 0, 0) & 255).to_i64(), if isolate { 128 } else { 64 }, 1)
+    }
+}
+
+test "color filters respect alpha" {
+    let img = show(3, 1, [
+        .Open(web.picture.Layer { filter: [.Grayscale(1.0)] }), block(0.0, 0.0, 1.0, 1.0, RED), .Close
+        .Open(web.picture.Layer { filter: [.Brightness(4.0)] }), block(1.0, 0.0, 1.0, 1.0, fade(RED, 0.5)), .Close
+        .Open(web.picture.Layer { filter: [.Contrast(0.0)] }), block(2.0, 0.0, 1.0, 1.0, WHITE), .Close
+    ])
+    assert pixel(img, 0, 0) == 0xff363636
+    assert pixel(img, 1, 0) == 0x80800000
+    assert pixel(img, 2, 0) == 0xff808080
+}
+
+test "a closed stroke joins its corner" {
+    let img = show(20, 20, [.Stroke { path: box_steps(5.0, 5.0, 10.0, 10.0), paint: .Color(RED), width: 4.0, round: false }])
+    assert alpha(img, 4, 4) > 200
+    assert alpha(img, 10, 10) == 0
+    let line = show(20, 20, [.Stroke { path: [.Move { x: 5.0, y: 10.0 }, .Line { x: 15.0, y: 10.0 }], paint: .Color(RED), width: 4.0, round: false }])
+    assert alpha(line, 4, 10) == 0 && alpha(line, 5, 10) == 255
+}

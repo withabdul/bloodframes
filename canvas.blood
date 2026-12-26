@@ -12,14 +12,14 @@ pub struct Affine { a: f64 = 1.0, b: f64 = 0.0, c: f64 = 0.0, d: f64 = 1.0, e: f
 pub struct Image { w: u64, h: u64, px: Vec<u8>, top: u64 = 0, solid: u64 = 0 }
 
 @derive(Copy)
-struct Region { x0: u64, y0: u64, x1: u64, y1: u64 }
+pub struct Region { x0: u64, y0: u64, x1: u64, y1: u64 }
 
 struct Mask { area: Region, cov: Vec<u8> }
 
 @derive(Copy)
 struct State { m: Affine = Affine {}, alpha: f64 = 1.0, soft: bool = false, clip: u64 = 0, clip_count: u64 = 0 }
 
-struct Path { pts: Vec<Pt>, starts: Vec<u64> }
+pub struct Path { pts: Vec<Pt>, starts: Vec<u64> }
 
 pub struct Canvas {
     img: Image
@@ -51,7 +51,7 @@ pub fn Affine.apply(m: Affine, p: Pt) -> Pt {
     Pt { x: m.a * p.x + m.c * p.y + m.e, y: m.b * p.x + m.d * p.y + m.f }
 }
 
-fn Affine.inverse(m: Affine) -> Affine {
+pub fn Affine.inverse(m: Affine) -> Affine {
     let det = m.a * m.d - m.b * m.c
     Affine {
         a: m.d / det
@@ -63,14 +63,14 @@ fn Affine.inverse(m: Affine) -> Affine {
     }
 }
 
-fn Path.new() -> Path { Path { pts: [], starts: [] } }
+pub fn Path.new() -> Path { Path { pts: [], starts: [] } }
 
 fn Path.clear(mut p: Path) {
     p.pts.clear()
     p.starts.clear()
 }
 
-fn Path.start(mut p: Path, at: Pt) {
+pub fn Path.start(mut p: Path, at: Pt) {
     p.starts.push(p.pts.len())
     p.pts.push(at)
 }
@@ -152,30 +152,29 @@ fn bend(a: Pt, b: Pt, d: Pt) -> f64 {
     std.f64.sqrt(x * x + y * y)
 }
 
-pub fn Canvas.quad_to(mut c: Canvas, cx: f64, cy: f64, x: f64, y: f64) {
-    let n = c.path.pts.len()
-    if n == 0 { c.move_to(cx, cy); n = 1 }
-    let from = c.path.pts[n - 1]
-    let mid = c.state.m.apply(pt(cx, cy))
-    let to = c.state.m.apply(pt(x, y))
+pub fn Path.quad(mut p: Path, mid: Pt, to: Pt) {
+    if p.pts.is_empty() { p.start(mid) }
+    let from = p.pts[p.pts.len() - 1]
     let steps = curve_steps(bend(from, mid, to) * 0.25)
     for i in 1..=steps {
         let t = i.to_f64() / steps.to_f64()
         let u = 1.0 - t
-        c.path.pts.push(pt(
+        p.pts.push(pt(
             u * u * from.x + 2.0 * u * t * mid.x + t * t * to.x,
             u * u * from.y + 2.0 * u * t * mid.y + t * t * to.y,
         ))
     }
 }
 
-pub fn Canvas.cubic_to(mut c: Canvas, ax: f64, ay: f64, bx: f64, by: f64, x: f64, y: f64) {
-    let n = c.path.pts.len()
-    if n == 0 { c.move_to(ax, ay); n = 1 }
-    let p = c.path.pts[n - 1]
-    let a = c.state.m.apply(pt(ax, ay))
-    let b = c.state.m.apply(pt(bx, by))
+pub fn Canvas.quad_to(mut c: Canvas, cx: f64, cy: f64, x: f64, y: f64) {
+    let mid = c.state.m.apply(pt(cx, cy))
     let to = c.state.m.apply(pt(x, y))
+    c.path.quad(mid, to)
+}
+
+pub fn Path.cubic(mut path: Path, a: Pt, b: Pt, to: Pt) {
+    if path.pts.is_empty() { path.start(a) }
+    let p = path.pts[path.pts.len() - 1]
     let steps = curve_steps(std.f64.max(bend(p, a, b), bend(a, b, to)) * 0.75)
     for i in 1..=steps {
         let t = i.to_f64() / steps.to_f64()
@@ -184,11 +183,18 @@ pub fn Canvas.cubic_to(mut c: Canvas, ax: f64, ay: f64, bx: f64, by: f64, x: f64
         let k1 = 3.0 * u * u * t
         let k2 = 3.0 * u * t * t
         let k3 = t * t * t
-        c.path.pts.push(pt(
+        path.pts.push(pt(
             k0 * p.x + k1 * a.x + k2 * b.x + k3 * to.x,
             k0 * p.y + k1 * a.y + k2 * b.y + k3 * to.y,
         ))
     }
+}
+
+pub fn Canvas.cubic_to(mut c: Canvas, ax: f64, ay: f64, bx: f64, by: f64, x: f64, y: f64) {
+    let a = c.state.m.apply(pt(ax, ay))
+    let b = c.state.m.apply(pt(bx, by))
+    let to = c.state.m.apply(pt(x, y))
+    c.path.cubic(a, b, to)
 }
 
 pub fn Canvas.close(mut c: Canvas) {
@@ -198,7 +204,7 @@ pub fn Canvas.close(mut c: Canvas) {
     c.path.pts.push(first)
 }
 
-fn Affine.size(m: Affine) -> f64 { std.f64.sqrt(std.f64.abs(m.a * m.d - m.b * m.c)) }
+pub fn Affine.size(m: Affine) -> f64 { std.f64.sqrt(std.f64.abs(m.a * m.d - m.b * m.c)) }
 
 pub fn Canvas.ellipse(mut c: Canvas, x: f64, y: f64, rx: f64, ry: f64, turn: f64, from: f64, to: f64) {
     let radius = std.f64.max(rx, ry) * c.state.m.size()
@@ -262,7 +268,7 @@ fn Canvas.bounds(c: Canvas) -> Region {
 
 fn to_edge(v: f64, lo: u64, hi: u64) -> u64 { std.f64.clamp(v, lo.to_f64(), hi.to_f64()).to_u64() }
 
-fn path_region(path: Path, limit: Region) -> Option<Region> {
+pub fn path_region(path: Path, limit: Region) -> Option<Region> {
     if path.pts.is_empty() { return .None }
     let first = path.pts[0]
     let x0 = first.x
@@ -341,7 +347,7 @@ fn accumulate_line(mut acc: [f32], r: Region, a: Pt, b: Pt) {
     }
 }
 
-fn accumulate_path(mut acc: Vec<f32>, r: Region, path: Path) {
+pub fn accumulate_path(mut acc: Vec<f32>, r: Region, path: Path) {
     let need = (r.x1 - r.x0 + 2) * (r.y1 - r.y0)
     if acc.len() < need {
         acc.reserve(need - acc.len())
@@ -354,6 +360,28 @@ fn accumulate_path(mut acc: Vec<f32>, r: Region, path: Path) {
         for i in from..(to - 1) { accumulate_line(mut acc, r, path.pts[i], path.pts[i + 1]) }
         accumulate_line(mut acc, r, path.pts[to - 1], path.pts[from])
     }
+}
+
+pub fn resolve_row(mut acc: [f32], even_odd: bool, mut cov: [u8]) {
+    let n = cov.len()
+    let sum: f32 = 0.0
+    let level: u8 = 0
+    for x in 0..n {
+        let d = acc[x]
+        if d != 0.0 {
+            acc[x] = 0.0
+            sum += d
+            let cover = if sum < 0.0 { -sum } else { sum }
+            if even_odd {
+                cover = cover - 2.0 * std.f32.floor(cover * 0.5)
+                if cover > 1.0 { cover = 2.0 - cover }
+            }
+            level = (std.f32.min(cover, 1.0) * 255.0 + 0.5).to_u8()
+        }
+        cov[x] = level
+    }
+    acc[n] = 0.0
+    acc[n + 1] = 0.0
 }
 
 @overflow(wrap)
@@ -543,7 +571,21 @@ fn add_join(mut out: Path, at: Pt, before: f64, after: f64, radius: f64) {
     out.pts.push(pt(at.x + std.f64.sin(second) * side, at.y - std.f64.cos(second) * side))
 }
 
-fn outline_stroke(path: Path, radius: f64, round: bool) -> Path {
+fn is_loop(path: Path, from: u64, to: u64) -> bool {
+    let a = path.pts[from]
+    let b = path.pts[to - 1]
+    to - from > 2 && std.f64.abs(a.x - b.x) + std.f64.abs(a.y - b.y) < 0.0001
+}
+
+pub fn outline_stroke(path: Path, radius: f64, round: bool) -> Path {
+    outline(path, radius, round, false)
+}
+
+pub fn outline_shape(path: Path, radius: f64, round: bool) -> Path {
+    outline(path, radius, round, true)
+}
+
+fn outline(path: Path, radius: f64, round: bool, join_loops: bool) -> Path {
     let out = Path.new()
     let quarter = std.f64.PI * 0.5
     for s in 0..path.starts.len() {
@@ -572,6 +614,10 @@ fn outline_stroke(path: Path, radius: f64, round: bool) -> Path {
             tip = b
         }
         if started && round { add_cap(mut out, tip, previous - quarter, radius) }
+        if started && !round && join_loops && is_loop(path, from, to) {
+            add_cap(mut out, tip, previous + quarter, radius)
+            add_cap(mut out, tip, previous - quarter, radius)
+        }
     }
     out
 }
@@ -638,7 +684,7 @@ fn scale_lanes(v: u64, k: u64) -> u64 { ((v * k + 0x0080008000800080) >> 8) & LA
 
 @inline(always)
 @overflow(wrap)
-fn blend_pixel(p00: u32, p10: u32, p01: u32, p11: u32, fx: u64, fy: u64) -> u32 {
+pub fn blend_pixel(p00: u32, p10: u32, p01: u32, p11: u32, fx: u64, fy: u64) -> u32 {
     if p00 == p10 && p00 == p01 && p00 == p11 { return p00 }
     let w11 = (fx * fy) >> 8
     let sum = spread(p00) * (256 - fx - fy + w11) + spread(p10) * (fx - w11) + spread(p01) * (fy - w11) + spread(p11) * w11
@@ -647,7 +693,7 @@ fn blend_pixel(p00: u32, p10: u32, p01: u32, p11: u32, fx: u64, fy: u64) -> u32 
 
 @inline(always)
 @overflow(wrap)
-fn over(src: u32, dst: u32, alpha: u64) -> u32 {
+pub fn over(src: u32, dst: u32, alpha: u64) -> u32 {
     if alpha == 256 && src >= 0xff000000 { return src }
     let s = scale_lanes(spread(src), alpha)
     let cover = s >> 48

@@ -1,0 +1,160 @@
+namespace web.paint_sample
+
+const WIDTH: u64 = 1920
+const HEIGHT: u64 = 1080
+
+fn color(hex: u32, a: f64) -> web.style.Rgba {
+    let c = canvas.rgb(hex)
+    web.style.Rgba { r: c.r.to_f64() / 255.0, g: c.g.to_f64() / 255.0, b: c.b.to_f64() / 255.0, a }
+}
+
+fn rounded(x: f64, y: f64, w: f64, h: f64, r: f64) -> Vec<web.picture.Step> {
+    let k = r * 0.4477
+    [
+        .Move { x: x + r, y }, .Line { x: x + w - r, y }
+        .Cubic { ax: x + w - k, ay: y, bx: x + w, by: y + k, x: x + w, y: y + r }, .Line { x: x + w, y: y + h - r }
+        .Cubic { ax: x + w, ay: y + h - k, bx: x + w - k, by: y + h, x: x + w - r, y: y + h }, .Line { x: x + r, y: y + h }
+        .Cubic { ax: x + k, ay: y + h, bx: x, by: y + h - k, x, y: y + h - r }, .Line { x, y: y + r }
+        .Cubic { ax: x, ay: y + k, bx: x + k, by: y, x: x + r, y }, .Close
+    ]
+}
+
+fn glyph(x: f64, y: f64, size: f64) -> Vec<web.picture.Step> {
+    let out = rounded(x, y, size * 0.7, size, size * 0.34)
+    for step in rounded(x + size * 0.18, y + size * 0.18, size * 0.34, size * 0.64, size * 0.16) { out.push(step) }
+    out
+}
+
+fn photo(w: u64, h: u64, seed: f64) -> canvas.Image {
+    let img = canvas.Image.blank(w, h)
+    for y in 0..h {
+        for x in 0..w {
+            let u = x.to_f64() / w.to_f64()
+            let v = y.to_f64() / h.to_f64()
+            let r = (std.f64.sin(u * 30.0 + seed) * 60.0 + 150.0).to_u32()
+            let g = (std.f64.cos(v * 22.0 + seed * 2.0) * 60.0 + 130.0).to_u32()
+            let b = (u * v * 200.0 + 40.0).to_u32()
+            img.px.put_u32_le((y * w + x) * 4, 0xff000000 | (r << 16) | (g << 8) | b)
+        }
+    }
+    img
+}
+
+pub fn sources() -> Vec<web.paint.Source> {
+    let out: Vec<web.paint.Source> = []
+    for i in 0..3u64 { out.push(web.paint.Source.new(photo(1200, 800, i.to_f64()))) }
+    out
+}
+
+pub fn picture(t: f64) -> web.picture.Picture {
+    let marks: Vec<web.picture.Mark> = []
+    marks.push(.Fill { path: rounded(0.0, 0.0, 1920.0, 1080.0, 0.0), even_odd: false, paint: .Linear { x0: 0.0, y0: 0.0, x1: 1920.0, y1: 1080.0, stops: [
+        web.style.Stop { at: 0.0, color: color(0x1b1035, 1.0) }, web.style.Stop { at: 0.5, color: color(0x3a1c5c, 1.0) }, web.style.Stop { at: 1.0, color: color(0x0b3b5a, 1.0) },
+    ] } })
+    marks.push(.Open(web.picture.Layer { filter: [.Blur(40.0)], opacity: 0.8 }))
+    marks.push(.Fill { path: rounded(300.0 + t * 90.0, 200.0, 620.0, 520.0, 260.0), even_odd: false, paint: .Color(color(0xff5f8f, 1.0)) })
+    marks.push(.Fill { path: rounded(1000.0 - t * 60.0, 420.0, 560.0, 460.0, 230.0), even_odd: false, paint: .Color(color(0x4fd1ff, 1.0)) })
+    marks.push(.Close)
+    for i in 0..30u64 {
+        let x = 60.0 + (i % 6).to_f64() * 305.0
+        let y = 50.0 + (i / 6).to_f64() * 200.0 + std.f64.sin(t * 2.0 + i.to_f64()) * 8.0
+        marks.push(.Shadow { path: rounded(x, y + 10.0, 275.0, 165.0, 18.0), edge: rounded(x, y, 275.0, 165.0, 18.0), blur: 30.0, color: color(0x000000, 0.45), inset: false })
+        marks.push(.Fill { path: rounded(x, y, 275.0, 165.0, 18.0), even_odd: false, paint: .Color(color(if i % 2 == 0 { 0xf6f2ff } else { 0x2a2145 }, if i % 5 == 0 { 0.6 } else { 1.0 })) })
+    }
+    for i in 0..3u64 {
+        let turn = (i.to_f64() - 1.0) * 0.12 + t * 0.05
+        let cos = std.f64.cos(turn)
+        let sin = std.f64.sin(turn)
+        marks.push(.Open(web.picture.Layer {
+            transform: canvas.Affine { a: cos, b: sin, c: -sin, d: cos, e: 330.0 + i.to_f64() * 620.0, f: 560.0 }
+            clip: rounded(-210.0, -140.0, 420.0, 280.0, 24.0)
+        }))
+        marks.push(.Image { source: i, from: web.picture.Rect { x: 0.0, y: 0.0, w: 1200.0, h: 800.0 }, to: web.picture.Rect { x: -210.0, y: -140.0, w: 420.0, h: 280.0 } })
+        marks.push(.Close)
+    }
+    for i in 0..200u64 {
+        let x = 90.0 + (i % 50).to_f64() * 35.0
+        let y = 90.0 + (i / 50).to_f64() * 250.0
+        marks.push(.Fill { path: glyph(x, y, 34.0), even_odd: true, paint: .Color(color(0xffc857, 1.0)) })
+    }
+    web.picture.Picture { width: WIDTH, height: HEIGHT, marks: move marks }
+}
+
+fn arc_shape(text: str) -> Vec<web.picture.Step> { (try web.svg_path.parse(text)).ok() ?? [] }
+
+pub fn effects() -> web.picture.Picture {
+    let marks: Vec<web.picture.Mark> = []
+    let filters: [web.style.Filter; 6] = [.Blur(6.0), .Brightness(1.5), .Contrast(0.4), .Saturate(2.5), .Grayscale(1.0), .Blur(0.0)]
+    let blends: [web.style.Blend; 6] = [.Normal, .Multiply, .Screen, .Overlay, .SoftLight, .PlusLighter]
+    marks.push(.Fill { path: rounded(0.0, 0.0, 1920.0, 1080.0, 0.0), even_odd: false, paint: .Color(color(0xe9e4d8, 1.0)) })
+    for i in 0..6u64 {
+        let x = 40.0 + i.to_f64() * 312.0
+        marks.push(.Open(web.picture.Layer { filter: [filters[i]], clip: if i == 0 { [] } else { rounded(x, 40.0, 280.0, 190.0, 30.0) } }))
+        marks.push(.Image { source: i % 3, from: web.picture.Rect { x: 0.0, y: 0.0, w: 1200.0, h: 800.0 }, to: web.picture.Rect { x, y: 40.0, w: 280.0, h: 190.0 } })
+        marks.push(.Close)
+        marks.push(.Image { source: 1, from: web.picture.Rect { x: 100.0, y: 100.0, w: 300.0, h: 200.0 }, to: web.picture.Rect { x, y: 270.0, w: 280.0, h: 190.0 } })
+        marks.push(.Open(web.picture.Layer { blend: blends[i], opacity: 0.9 }))
+        marks.push(.Fill { path: arc_shape("M${x + 40.0} 365a100 70 0 11200 0a100 70 0 11-200 0z"), even_odd: false, paint: .Linear { x0: x, y0: 0.0, x1: x + 280.0, y1: 0.0, stops: [
+            web.style.Stop { at: 0.0, color: color(0xff8800, 1.0) }, web.style.Stop { at: 1.0, color: color(0x0044ff, 1.0) },
+        ] } })
+        marks.push(.Close)
+    }
+    marks.push(.Fill { path: rounded(60.0, 520.0, 400.0, 220.0, 40.0), even_odd: false, paint: .Color(color(0xffffff, 1.0)) })
+    marks.push(.Shadow { path: rounded(60.0, 532.0, 400.0, 220.0, 40.0), edge: rounded(60.0, 520.0, 400.0, 220.0, 40.0), blur: 40.0, color: color(0x7a1030, 0.8), inset: true })
+    marks.push(.Shadow { path: rounded(540.0, 540.0, 400.0, 220.0, 40.0), edge: rounded(540.0, 520.0, 400.0, 220.0, 40.0), blur: 60.0, color: color(0x102060, 0.7), inset: false })
+    marks.push(.Fill { path: rounded(1020.0, 520.0, 400.0, 220.0, 40.0), even_odd: false, paint: .Radial { x: 1220.0, y: 630.0, rx: 200.0, ry: 110.0, stops: [
+        web.style.Stop { at: 0.0, color: color(0xfff3a0, 1.0) }, web.style.Stop { at: 0.6, color: color(0xff5f3f, 1.0) }, web.style.Stop { at: 1.0, color: color(0x401050, 0.0) },
+    ] } })
+    marks.push(.Stroke { path: rounded(1500.0, 530.0, 340.0, 200.0, 0.0), paint: .Color(color(0x222222, 1.0)), width: 16.0, round: false })
+    marks.push(.Stroke { path: arc_shape("M80 900q80-120 160 0t160 0 160 0"), paint: .Color(color(0x0a7d5a, 1.0)), width: 22.0, round: true })
+    marks.push(.Open(web.picture.Layer { opacity: 0.5, transform: canvas.Affine { a: 0.94, b: 0.34, c: -0.34, d: 0.94, e: 1000.0, f: 800.0 } }))
+    marks.push(.Fill { path: rounded(0.0, 0.0, 260.0, 160.0, 20.0), even_odd: false, paint: .Color(color(0xd02040, 1.0)) })
+    marks.push(.Fill { path: rounded(120.0, 60.0, 260.0, 160.0, 20.0), even_odd: false, paint: .Color(color(0x2040d0, 1.0)) })
+    marks.push(.Close)
+    web.picture.Picture { width: WIDTH, height: HEIGHT, marks: move marks }
+}
+
+fn ms_since(from: u64) -> f64 { (std.perf.now_ns() - from).to_f64() / 1000000.0 }
+
+fn part(name: str, from: u64, to: u64, picture: web.picture.Picture, images: [web.paint.Source]) needs { std.sys.Stdio } {
+    let marks = picture.marks[from..to].to_vec()
+    let one = web.picture.Picture { width: WIDTH, height: HEIGHT, marks: move marks }
+    let best: f64 = 1000000.0
+    for _ in 0..5u64 {
+        let start = std.perf.now_ns()
+        let img = web.paint.paint(one, images)
+        best = std.f64.min(best, ms_since(start))
+        let _ = img.px.len().black_box()
+    }
+    std.sys.Stdio.eprintln("$name $best ms")
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let args = std.os.args()
+        let images = sources()
+        let still = picture(0.4)
+        if args.len() > 0 { std.sys.Fs.write(args[0], web.paint.paint(still, images).px)? }
+        if args.len() > 1 { std.sys.Fs.write(args[1], web.paint.paint(effects(), images).px)? }
+        part("empty", 0, 0, still, images)
+        part("background", 0, 1, still, images)
+        part("blur 40", 1, 5, still, images)
+        part("cards", 5, 65, still, images)
+        let shadows = web.picture.Picture { width: WIDTH, height: HEIGHT, marks: [still.marks[i].clone() for i in 5..65 if still.marks[i] is .Shadow { .. }] }
+        part("shadows only", 0, 30, shadows, images)
+        part("images", 65, 74, still, images)
+        part("glyphs", 74, 274, still, images)
+        part("all", 0, 274, still, images)
+        let count: u64 = 120
+        let start = std.perf.now_ns()
+        let times = [i.to_f64() / 30.0 for i in 0..count]
+        let sums = std.tasks.par_map_dynamic(times, 1, { t =>
+            let img = web.paint.paint(picture(t), images)
+            canvas.nv12(img.px, img.w, img.h)[1000].to_u64()
+        })
+        let total = ms_since(start)
+        let each = total / count.to_f64()
+        std.sys.Stdio.eprintln("parallel $count frames: $total ms, $each ms per frame, ${sums.len()} done")
+        0
+    }
+}
