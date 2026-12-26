@@ -48,7 +48,7 @@ fn cut_steps(cut: web.style.Cut, r: web.picture.Rect) -> Vec<web.picture.Step> {
 }
 
 fn corner_radii_in(c: web.style.Corners, inner: web.picture.Rect, outer: web.picture.Rect) -> Radii {
-    let raw = Radii { tl: bend(c.top_left, outer), tr: bend(c.top_right, outer), br: bend(c.bottom_right, outer), bl: bend(c.bottom_left, outer) }
+    let raw = Radii { tl: bend(c, 0, outer), tr: bend(c, 1, outer), br: bend(c, 2, outer), bl: bend(c, 3, outer) }
     let wide = std.f64.min(fit_pair(inner.w, raw.tl.x, raw.tr.x), fit_pair(inner.w, raw.bl.x, raw.br.x))
     let tall = std.f64.min(fit_pair(inner.h, raw.tl.y, raw.bl.y), fit_pair(inner.h, raw.tr.y, raw.br.y))
     raw.scaled(std.f64.min(wide, tall))

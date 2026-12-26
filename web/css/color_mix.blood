@@ -150,8 +150,8 @@ fn share(text: str, current: web.style.Rgba) -> Option<Share> {
     for word in split_top(text, SPACE) {
         let percent = if word.ends_with("%") || word.starts_with("calc(") { fraction(word) } else { Option.None<f64> }
         if percent is .Some(v) && part.is_none() {
-            if v < 0.0 || v > 1.0 { return .None }
-            part = .Some(v)
+            if word.ends_with("%") && (v < 0.0 || v > 1.0) { return .None }
+            part = .Some(std.f64.clamp(v, 0.0, 1.0))
         } else if tint.is_none() { tint = color(word, current) } else { return .None }
     }
     let .Some(found) = tint else { return .None }

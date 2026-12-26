@@ -17,6 +17,11 @@ fn digits(v: f64) -> str {
 fn length(v: web.style.Length) -> str {
     match v {
         .Auto => "auto"
+        .Content(fit) => match fit {
+            .Min => "min-content"
+            .Max => "max-content"
+            .Room => "fit-content"
+        }
         .Px(n) => px(n)
         .Percent(n) => "${short(n)}%"
         .Calc { px: n, percent } => "calc(${short(percent)}% + ${px(n)})"
@@ -287,7 +292,18 @@ fn same_four(parts: [str; 4]) -> str {
 }
 
 fn edges(e: web.style.Edges) -> str { same_four([length(e.top), length(e.right), length(e.bottom), length(e.left)]) }
-fn corners(c: web.style.Corners) -> str { same_four([length(c.top_left), length(c.top_right), length(c.bottom_right), length(c.bottom_left)]) }
+fn tall_corner(c: web.style.Corners, i: u64) -> str { length(if c.tall[i] is .Auto { web.css.corner(c, i) } else { c.tall[i] }) }
+
+fn corners(c: web.style.Corners) -> str {
+    let wide = same_four([length(c.top_left), length(c.top_right), length(c.bottom_right), length(c.bottom_left)])
+    let tall = same_four([tall_corner(c, 0), tall_corner(c, 1), tall_corner(c, 2), tall_corner(c, 3)])
+    if wide == tall { wide } else { "$wide / $tall" }
+}
+
+fn one_corner(c: web.style.Corners, i: u64) -> str {
+    let wide = length(web.css.corner(c, i))
+    if c.tall[i] is .Auto { wide } else { "$wide ${length(c.tall[i])}" }
+}
 
 fn needs_box(name: str) -> bool {
     match name {
@@ -443,6 +459,7 @@ fn plain_value(name: str, s: web.style.Style) -> str {
             .Break => "break-word"
             .Anywhere => "anywhere"
         }
+        "font-variant-ligatures" => if s.split_letters { "none" } else { "normal" }
         "font-variant-numeric" => if s.even_digits { "tabular-nums" } else { "normal" }
         "tab-size" => short(s.tab)
         "text-wrap" => if s.balanced { "balance" } else { "wrap" }
@@ -459,13 +476,13 @@ fn plain_value(name: str, s: web.style.Style) -> str {
         "grid-column-start" => grid_line_text(s.spot.column_start)
         "grid-column-end" => grid_line_text(s.spot.column_end)
         "background-size" | "background-position" | "background-repeat" | "background-origin" | "background-position-x" | "background-position-y" => layers_text(name[11..name.len()], s.background)
-        "mask-image" => if s.svg_mask.is_empty() { images(s.mask) } else { "url(\"#${s.svg_mask}\")" }
+        "mask" | "mask-image" => if s.svg_mask.is_empty() { images(s.mask) } else { "url(\"#${s.svg_mask}\")" }
         "mask-size" | "mask-position" | "mask-repeat" | "mask-origin" | "mask-clip" => layers_text(name[5..name.len()], s.mask)
         "border-radius" => corners(s.radius)
-        "border-top-left-radius" => length(s.radius.top_left)
-        "border-top-right-radius" => length(s.radius.top_right)
-        "border-bottom-right-radius" => length(s.radius.bottom_right)
-        "border-bottom-left-radius" => length(s.radius.bottom_left)
+        "border-top-left-radius" => one_corner(s.radius, 0)
+        "border-top-right-radius" => one_corner(s.radius, 1)
+        "border-bottom-right-radius" => one_corner(s.radius, 2)
+        "border-bottom-left-radius" => one_corner(s.radius, 3)
         "overflow" | "overflow-x" | "overflow-y" => if s.clip { "hidden" } else { "visible" }
         "flex-direction" => match s.direction {
             .Row => "row"

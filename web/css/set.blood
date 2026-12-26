@@ -21,7 +21,8 @@ pub fn Draft.set(mut d: Draft, name: str, value: str, units: Units) -> Outcome {
         "-moz-osx-font-smoothing" | "contain" | "scroll-behavior" | "shape-rendering" | "content-visibility" => .NoEffect
         "touch-action" | "-webkit-tap-highlight-color" | "caret-color" | "color-scheme" | "resize" | "appearance" | "accent-color" => .NoEffect
         "transition" | "transition-property" | "transition-duration" | "transition-delay" | "transition-timing-function" | "transition-behavior" => if lower(value) == "none" { .Applied } else { .NotTimed }
-        _ => .UnknownProperty
+        "behavior" | "-webkit-user-drag" => .NoEffect
+        _ => if name.starts_with("-moz-") || name.starts_with("-ms-") || name.starts_with("-o-") { .NoEffect } else { .UnknownProperty }
     }
 }
 

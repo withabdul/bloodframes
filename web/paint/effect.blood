@@ -165,7 +165,7 @@ fn lay_under(mut top: canvas.Image, img: canvas.Image, filters: [web.style.Filte
     if no_area(area) { return }
     let wide = area.x1 - area.x0
     let high = area.y1 - area.y0
-    let reach = filter_reach(filters, m.size()).to_u64()
+    let reach = soft_reach(filters, m.size()).to_u64()
     let back = canvas.Image.blank(wide + reach * 2, high + reach * 2)
     for row in 0..back.h {
         let from = (area.y0 + mirrored(row.to_i64() - reach.to_i64(), high.to_i64())) * img.w + area.x0

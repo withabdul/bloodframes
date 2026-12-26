@@ -4,7 +4,10 @@ namespace web.style
 pub struct Rgba { r: f64 = 0.0, g: f64 = 0.0, b: f64 = 0.0, a: f64 = 0.0 }
 
 @derive(Copy)
-pub enum Length { Auto, Px(f64), Percent(f64), Calc { px: f64, percent: f64 } }
+pub enum Fit { Min, Max, Room }
+
+@derive(Copy)
+pub enum Length { Auto, Px(f64), Percent(f64), Calc { px: f64, percent: f64 }, Content(Fit) }
 
 @derive(Copy, Eq, Show)
 pub enum Display { None, Block, Inline, InlineBlock, Flex, Grid }
@@ -43,7 +46,13 @@ pub struct Edges { top: Length = .Px(0.0), right: Length = .Px(0.0), bottom: Len
 pub struct EdgeColors { top: Rgba = Rgba {}, right: Rgba = Rgba {}, bottom: Rgba = Rgba {}, left: Rgba = Rgba {} }
 
 @derive(Copy)
-pub struct Corners { top_left: Length = .Px(0.0), top_right: Length = .Px(0.0), bottom_right: Length = .Px(0.0), bottom_left: Length = .Px(0.0) }
+pub struct Corners {
+    top_left: Length = .Px(0.0)
+    top_right: Length = .Px(0.0)
+    bottom_right: Length = .Px(0.0)
+    bottom_left: Length = .Px(0.0)
+    tall: [Length; 4] = [.Auto, .Auto, .Auto, .Auto]
+}
 
 @derive(Copy)
 pub struct Stop { at: f64, color: Rgba, px: f64 = 0.0 }
@@ -250,6 +259,7 @@ pub struct Style {
     balanced: bool = false
     tab: f64 = 8.0
     even_digits: bool = false
+    split_letters: bool = false
     ink_width: f64 = 0.0
     ink_color: Option<Rgba> = .None
     text_case: TextCase = .AsWritten

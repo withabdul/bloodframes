@@ -6,10 +6,19 @@ fn put_length(mut target: web.style.Length, value: str, units: Units, can_auto: 
     match v {
         .Auto => { if !can_auto { return false } }
         .Px(n) | .Percent(n) => { if n < 0.0 && !can_shrink { return false } }
-        .Calc { .. } => {}
+        .Calc { .. } | .Content(_) => {}
     }
     target = v
     true
+}
+
+fn content_fit(value: str) -> Option<web.style.Fit> {
+    match lower(value) {
+        "min-content" => .Some(.Min)
+        "max-content" | "-webkit-max-content" => .Some(.Max)
+        "fit-content" | "-webkit-fit-content" => .Some(.Room)
+        _ => .None
+    }
 }
 
 fn Draft.set_box(mut d: Draft, name: str, value: str, units: Units) -> Option<bool> {
@@ -32,10 +41,15 @@ fn Draft.set_box(mut d: Draft, name: str, value: str, units: Units) -> Option<bo
         return .Some(ok)
     }
     if corner_of(name) is .Some(i) {
-        let v = web.style.Length.Auto
-        let ok = put_length(mut v, value, units, false, false)
-        if ok { put_corner(mut d.style.radius, i, v) }
-        return .Some(ok)
+        let words = split_top(value, SPACE)
+        if words.is_empty() || words.len() > 2 { return .Some(false) }
+        let wide = web.style.Length.Auto
+        if !put_length(mut wide, words[0], units, false, false) { return .Some(false) }
+        let tall = web.style.Length.Auto
+        if words.len() == 2 && !put_length(mut tall, words[1], units, false, false) { return .Some(false) }
+        put_corner(mut d.style.radius, i, wide)
+        d.style.radius.tall[i] = tall
+        return .Some(true)
     }
     if side_of(name, "border-", "-width") is .Some(i) {
         let .Some(v) = border_width(lower(value), units) else { return .Some(false) }
@@ -56,6 +70,10 @@ fn Draft.set_box(mut d: Draft, name: str, value: str, units: Units) -> Option<bo
         let .Some(tint) = color(value, d.style.color) else { return .Some(false) }
         put_edge_color(mut d.style.border_colors, i, tint)
         d.border_colored[i] = true
+        return .Some(true)
+    }
+    if (name == "width" || name == "height") && content_fit(value) is .Some(fit) {
+        if name == "width" { d.style.width = .Content(fit) } else { d.style.height = .Auto }
         return .Some(true)
     }
     match name {

@@ -12,7 +12,7 @@ fn Limits.fit(l: Limits, v: f64) -> f64 { more(l.low, less(l.high, v)) }
 
 fn px(length: web.style.Length, base: Option<f64>) -> Option<f64> {
     match length {
-        .Auto => .None
+        .Auto | .Content(_) => .None
         .Px(v) => .Some(v)
         .Percent(p) => if base is .Some(b) { .Some(b * p / 100.0) } else { .None }
         .Calc { px: v, percent } => if percent == 0.0 { .Some(v) } else if base is .Some(b) { .Some(v + b * percent / 100.0) } else { .None }
@@ -25,6 +25,14 @@ fn is_relative(length: web.style.Length) -> bool {
         .Calc { percent, .. } => percent != 0.0
         _ => false
     }
+}
+
+fn Widths.by(own: Widths, length: web.style.Length, room: f64) -> Option<f64> {
+    if length is .Content(fit) { .Some(match fit {
+        .Min => own.min
+        .Max => own.max
+        .Room => more(own.min, less(own.max, room))
+    }) } else { .None }
 }
 
 fn is_auto(length: web.style.Length) -> bool { length is .Auto }
@@ -176,6 +184,13 @@ fn Work.find_widths(mut w: Work, scene: Scene, node: u64) -> Widths needs { text
         return Widths { min: width, max: width }
     }
     let inner = w.content_widths(scene, node)
+    if s.width is .Content(fit) {
+        match fit {
+            .Min => { inner.max = inner.min }
+            .Max => { inner.min = inner.max }
+            .Room => {}
+        }
+    }
     Widths { min: bounds.fit(inner.min + edges), max: bounds.fit(inner.max + edges) }
 }
 

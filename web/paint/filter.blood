@@ -247,15 +247,24 @@ fn apply_filter(mut img: canvas.Image, filter: web.style.Filter, m: canvas.Affin
     }
 }
 
-fn filter_reach(filters: [web.style.Filter], scale: f64) -> f64 {
+fn soft_reach(filters: [web.style.Filter], scale: f64) -> f64 {
     let square: f64 = 0.0
-    let shift: f64 = 0.0
     for filter in filters {
         if filter is .Blur(sigma) { square += sigma * sigma }
+        if filter is .Shadow(shadow) { square += shadow.blur * shadow.blur * 0.25 }
+    }
+    std.f64.ceil(std.f64.min(std.f64.sqrt(square) * scale, MOST_SIGMA) * 3.0)
+}
+
+const MOST_SHIFT: f64 = 8192.0
+const MOST_LAYER_AREA: f64 = 64000000.0
+
+fn filter_reach(filters: [web.style.Filter], scale: f64) -> f64 {
+    let shift: f64 = 0.0
+    for filter in filters {
         if filter is .Shadow(shadow) {
-            square += shadow.blur * shadow.blur * 0.25
             shift += std.f64.max(std.f64.abs(shadow.x), std.f64.abs(shadow.y)) * 1.4143 * scale + 1.0
         }
     }
-    std.f64.ceil(std.f64.min(std.f64.sqrt(square) * scale, MOST_SIGMA) * 3.0 + std.f64.min(shift, 8192.0))
+    soft_reach(filters, scale) + std.f64.ceil(std.f64.min(shift, MOST_SHIFT))
 }

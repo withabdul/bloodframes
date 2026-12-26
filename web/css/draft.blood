@@ -82,6 +82,7 @@ pub fn Draft.child(parent: Draft) -> Draft {
     d.style.balanced = from.balanced
     d.style.tab = from.tab
     d.style.even_digits = from.even_digits
+    d.style.split_letters = from.split_letters
     d.style.ink_width = from.ink_width
     d.style.ink_color = from.ink_color
     d.line_factor = parent.line_factor
@@ -95,7 +96,7 @@ pub fn inherits(name: str) -> bool {
         "letter-spacing" | "text-align" | "white-space" | "text-transform" | "text-shadow" | "list-style" => true
         "list-style-type" | "fill" | "stroke" | "stroke-width" | "stroke-dasharray" | "stroke-dashoffset" | "fill-rule" | "stroke-linecap" => true
         "stroke-linejoin" | "stroke-miterlimit" | "fill-opacity" | "stroke-opacity" | "paint-order" | "text-anchor" | "clip-rule" => true
-        "overflow-wrap" | "word-wrap" | "word-break" | "tab-size" | "font-variant-numeric" | "font-feature-settings" | "-webkit-text-stroke-width" | "-webkit-text-stroke-color" => true
+        "overflow-wrap" | "word-wrap" | "word-break" | "tab-size" | "font-variant-numeric" | "font-variant-ligatures" | "font-feature-settings" | "-webkit-text-stroke-width" | "-webkit-text-stroke-color" => true
         "text-wrap" | "text-wrap-style" | "text-wrap-mode" => true
         _ => false
     }
@@ -142,7 +143,7 @@ fn put_edge_color(mut e: web.style.EdgeColors, i: u64, v: web.style.Rgba) {
     if i == 0 { e.top = v } else if i == 1 { e.right = v } else if i == 2 { e.bottom = v } else { e.left = v }
 }
 
-fn corner(c: web.style.Corners, i: u64) -> web.style.Length {
+pub fn corner(c: web.style.Corners, i: u64) -> web.style.Length {
     if i == 0 { c.top_left } else if i == 1 { c.top_right } else if i == 2 { c.bottom_right } else { c.bottom_left }
 }
 

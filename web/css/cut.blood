@@ -31,15 +31,9 @@ fn round_cut(args: str, circle: bool, units: Units) -> Option<web.style.Cut> {
     .Some(.Round { circle, rx: sizes[0], ry: sizes[sizes.len() - 1], x, y })
 }
 
-fn corners_of(parts: [str], units: Units) -> Option<web.style.Corners> {
-    let .Some(words) = four(parts) else { return .None }
-    let out = web.style.Corners {}
-    for i in 0..4u64 {
-        let .Some(v) = length(words[i], units) else { return .None }
-        if v is .Auto || is_below_zero(v) { return .None }
-        put_corner(mut out, i, v)
-    }
-    .Some(out)
+fn corners_of(text: str, units: Units) -> Option<web.style.Corners> {
+    let d = Draft.new()
+    if d.set("border-radius", text, units) == .Applied { .Some(d.style.radius) } else { .None }
 }
 
 fn inset_cut(args: str, units: Units) -> Option<web.style.Cut> {
@@ -53,7 +47,7 @@ fn inset_cut(args: str, units: Units) -> Option<web.style.Cut> {
         put_edge(mut edges, i, v)
     }
     if at >= words.len() { return .Some(.Inset { edges, radius: web.style.Corners {} }) }
-    let .Some(radius) = corners_of(words[at + 1..words.len()], units) else { return .None }
+    let .Some(radius) = corners_of(std.text.join(words[at + 1..words.len()].to_vec(), " "), units) else { return .None }
     .Some(.Inset { edges, radius })
 }
 
@@ -114,7 +108,10 @@ fn mix_reach(a: web.style.Reach, b: web.style.Reach, k: f64) -> Option<web.style
 
 fn mix_corners(a: web.style.Corners, b: web.style.Corners, k: f64) -> web.style.Corners {
     let out = web.style.Corners {}
-    for i in 0..4u64 { put_corner(mut out, i, mix_size(corner(a, i), corner(b, i), k)) }
+    for i in 0..4u64 {
+        put_corner(mut out, i, mix_size(corner(a, i), corner(b, i), k))
+        out.tall[i] = mix_tall(a, b, i, k)
+    }
     out
 }
 

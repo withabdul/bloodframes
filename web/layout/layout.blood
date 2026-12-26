@@ -146,7 +146,7 @@ fn Work.fit_box(mut w: Work, scene: Scene, node: u64, sp: Space, f: Frag) -> Fit
     let tall = limits(s, s.min_height, s.max_height, sp.cb_h, eh)
     let by_height: Option<f64> = if s.ratio.is_none() || sp.auto_h { .None } else if sp.h is .Some(v) { from_height(s, v, ew, eh) } else if px(s.height, sp.cb_h) is .Some(v) { from_height(s, tall.fit(outer(s, v, eh)), ew, eh) } else { .None }
     let room = more((sp.room ?? sp.cb_w) - across(f.margin), 0.0)
-    let width = if sp.w is .Some(v) { v } else if px(s.width, .Some(sp.cb_w)) is .Some(v) { wide.fit(outer(s, v, ew)) } else if by_height is .Some(v) { wide.fit(v) } else if sp.fit {
+    let width = if sp.w is .Some(v) { v } else if px(s.width, .Some(sp.cb_w)) is .Some(v) { wide.fit(outer(s, v, ew)) } else if s.width is .Content(_) { wide.fit(w.widths(scene, node).by(s.width, room) ?? room) } else if by_height is .Some(v) { wide.fit(v) } else if sp.fit {
         let own = w.widths(scene, node)
         wide.fit(more(own.min, less(own.max, room)))
     } else { wide.fit(room) }

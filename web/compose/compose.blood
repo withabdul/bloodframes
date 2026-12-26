@@ -108,7 +108,8 @@ fn Work.open(mut w: Work, move layer: web.picture.Layer) { w.marks.push(.Open(mo
 
 fn Work.close(mut w: Work) {
     let last = w.marks.len() - 1
-    if w.marks[last] is .Open(_) { w.marks.truncate(last) } else { w.marks.push(.Close) }
+    let is_blank = if w.marks[last] is .Open(layer) { layer.effects.is_empty() } else { false }
+    if is_blank { w.marks.truncate(last) } else { w.marks.push(.Close) }
 }
 
 fn Scene.padding_rect(s: Scene, at: u64) -> web.picture.Rect { inset(s.box(at).border_box, s.box(at).border) }

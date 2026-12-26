@@ -24,7 +24,15 @@ fn Draft.set_each(mut d: Draft, names: [str], values: [str], units: Units) -> Ou
 fn Draft.set_split(mut d: Draft, name: str, value: str, units: Units) -> Option<Outcome> {
     let parts = split_top(value, SPACE)
     match name {
-        "margin" | "padding" | "inset" | "border-width" | "border-style" | "border-color" | "border-radius" => {
+        "border-radius" => {
+            let halves = split_top(value, SLASH)
+            if halves.is_empty() || halves.len() > 2 { return .Some(.BadValue) }
+            let .Some(wide) = four(split_top(halves[0], SPACE)) else { return .Some(.BadValue) }
+            if halves.len() == 1 { return .Some(d.set_each(longhands(name), wide, units)) }
+            let .Some(tall) = four(split_top(halves[1], SPACE)) else { return .Some(.BadValue) }
+            .Some(d.set_each(longhands(name), ["${wide[i]} ${tall[i]}" for i in 0..4u64], units))
+        }
+        "margin" | "padding" | "inset" | "border-width" | "border-style" | "border-color" => {
             let .Some(sides) = four(parts) else { return .Some(.BadValue) }
             .Some(d.set_each(longhands(name), sides, units))
         }

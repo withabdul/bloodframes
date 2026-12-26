@@ -15,7 +15,7 @@ fn mix_color(a: web.style.Rgba, b: web.style.Rgba, k: f64) -> web.style.Rgba {
 
 fn length_parts(v: web.style.Length) -> Option<(f64, f64)> {
     match v {
-        .Auto => .None
+        .Auto | .Content(_) => .None
         .Px(px) => .Some((px, 0.0))
         .Percent(percent) => .Some((0.0, percent))
         .Calc { px, percent } => .Some((px, percent))
@@ -36,6 +36,11 @@ fn mix_size(a: web.style.Length, b: web.style.Length, k: f64) -> web.style.Lengt
         .Percent(v) => .Percent(std.f64.max(v, 0.0))
         other => other
     }
+}
+
+fn mix_tall(a: web.style.Corners, b: web.style.Corners, i: u64, k: f64) -> web.style.Length {
+    if a.tall[i] is .Auto && b.tall[i] is .Auto { return .Auto }
+    mix_size(if a.tall[i] is .Auto { corner(a, i) } else { a.tall[i] }, if b.tall[i] is .Auto { corner(b, i) } else { b.tall[i] }, k)
 }
 
 fn leading(d: Draft) -> Option<f64> { if d.line_factor is .Some(factor) { .Some(factor * d.style.font_size) } else { d.style.line_height } }
@@ -340,6 +345,7 @@ fn Draft.mix_box(mut d: Draft, a: Draft, b: Draft, name: str, k: f64) -> bool {
     }
     if corner_of(name) is .Some(i) {
         put_corner(mut d.style.radius, i, mix_size(corner(a.style.radius, i), corner(b.style.radius, i), k))
+        d.style.radius.tall[i] = mix_tall(a.style.radius, b.style.radius, i, k)
         return true
     }
     let x = a.style
@@ -552,6 +558,7 @@ fn Draft.copy_choice(mut d: Draft, from: Draft, name: str) {
         "overflow-wrap" | "word-break" => { d.style.wrapping = s.wrapping }
         "tab-size" => { d.style.tab = s.tab }
         "text-wrap" | "text-wrap-style" => { d.style.balanced = s.balanced }
+        "font-variant-ligatures" => { d.style.split_letters = s.split_letters }
         "font-variant-numeric" | "font-feature-settings" => { d.style.even_digits = s.even_digits }
         "grid-template-columns" => { d.style.grid.columns = s.grid.columns.clone() }
         "grid-template-rows" => { d.style.grid.rows = s.grid.rows.clone() }

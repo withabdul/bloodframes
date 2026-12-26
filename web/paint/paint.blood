@@ -447,10 +447,17 @@ fn paint_layer(mut img: canvas.Image, marks: [web.picture.Mark], layer: web.pict
         return
     }
     let reach = filter_reach(layer.filter, m.size())
-    let content = plan.boxes[at].moved(-origin.x, -origin.y).grown(reach)
+    let soft = soft_reach(layer.filter, m.size())
+    let raw = plan.boxes[at].moved(-origin.x, -origin.y)
+    let content = raw.grown(reach)
     let behind = backdrop_edge(layer)
     if !behind.is_empty() { content = content.join(steps_box(behind, m)) }
     content = content.meet(box_of(clip.area).grown(reach))
+    if reach > soft && !raw.is_empty() {
+        let seen = raw.meet(box_of(clip.area).grown(reach)).join(raw.grown(reach).meet(box_of(clip.area)))
+        content = content.meet(seen.grown(soft + 1.0))
+        if (content.x1 - content.x0) * (content.y1 - content.y0) > MOST_LAYER_AREA { content = content.meet(box_of(clip.area).grown(soft)) }
+    }
     if content.is_empty() { return }
     let x = std.f64.floor(content.x0)
     let y = std.f64.floor(content.y0)

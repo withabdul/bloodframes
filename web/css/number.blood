@@ -4,7 +4,7 @@ namespace web.css
 pub struct Units { em: f64 = 16.0, rem: f64 = 16.0, vw: f64 = 19.2, vh: f64 = 10.8, cqw: f64 = 19.2, cqh: f64 = 10.8 }
 
 @derive(Copy)
-struct Term { px: f64 = 0.0, percent: f64 = 0.0, number: bool = false }
+struct Term { px: f64 = 0.0, percent: f64 = 0.0, number: bool = false, angle: bool = false }
 
 struct Reader { text: str, at: u64 = 0, units: Units }
 
@@ -62,16 +62,23 @@ fn fraction(text: str) -> Option<f64> {
     if !text.ends_with(")") { return number(text) }
     let .Some(term) = single(text, Units {}) else { return .None }
     if term.number { return .Some(term.px) }
-    if term.px == 0.0 { .Some(term.percent / 100.0) } else { .None }
+    if term.px == 0.0 && !term.angle { .Some(term.percent / 100.0) } else { .None }
+}
+
+fn angle_unit(unit: str) -> Option<f64> {
+    match unit {
+        "deg" => .Some(1.0)
+        "grad" => .Some(0.9)
+        "rad" => .Some(180.0 / std.f64.PI)
+        "turn" => .Some(360.0)
+        _ => .None
+    }
 }
 
 fn degrees(text: str) -> Option<f64> {
     if text == "0" { return .Some(0.0) }
-    if number_with(text, "deg") is .Some(v) { return .Some(v) }
-    if number_with(text, "grad") is .Some(v) { return .Some(v * 0.9) }
-    if number_with(text, "rad") is .Some(v) { return .Some(v * 180.0 / std.f64.PI) }
-    if number_with(text, "turn") is .Some(v) { return .Some(v * 360.0) }
-    .None
+    let .Some(term) = single(text, Units {}) else { return .None }
+    if term.angle { .Some(term.px) } else { .None }
 }
 
 fn seconds(text: str) -> Option<f64> {
@@ -119,6 +126,7 @@ fn Reader.atom(mut r: Reader) -> Option<Term> {
         r.at = stop
         if unit.is_empty() { return .Some(Term { px: value, number: true }) }
         if unit == "%" { return .Some(Term { percent: value }) }
+        if angle_unit(unit) is .Some(turn) { return .Some(Term { px: value * turn, angle: true }) }
         let .Some(scale) = unit_px(unit, r.units) else { return .None }
         return .Some(Term { px: value * scale })
     }
@@ -144,7 +152,7 @@ fn function_term(name: str, args: str, units: Units) -> Option<Term> {
     if terms.is_empty() { return .None }
     let in_percent = terms[0].percent != 0.0
     for term in terms {
-        if term.number != terms[0].number { return .None }
+        if term.number != terms[0].number || term.angle != terms[0].angle { return .None }
         if in_percent && term.px != 0.0 { return .None }
         if !in_percent && term.percent != 0.0 { return .None }
     }
@@ -156,7 +164,7 @@ fn function_term(name: str, args: str, units: Units) -> Option<Term> {
     } else {
         for v in values { best = if name == "min" { std.f64.min(best, v) } else { std.f64.max(best, v) } }
     }
-    .Some(if in_percent { Term { percent: best } } else { Term { px: best, number: terms[0].number } })
+    .Some(if in_percent { Term { percent: best } } else { Term { px: best, ..terms[0] } })
 }
 
 fn Reader.product(mut r: Reader) -> Option<Term> {
@@ -169,11 +177,11 @@ fn Reader.product(mut r: Reader) -> Option<Term> {
         let .Some(right) = r.atom() else { return .None }
         if op == 47 {
             if !right.number || right.px == 0.0 { return .None }
-            left = Term { px: left.px / right.px, percent: left.percent / right.px, number: left.number }
+            left = Term { px: left.px / right.px, percent: left.percent / right.px, ..left }
         } else if right.number {
-            left = Term { px: left.px * right.px, percent: left.percent * right.px, number: left.number }
+            left = Term { px: left.px * right.px, percent: left.percent * right.px, ..left }
         } else if left.number {
-            left = Term { px: right.px * left.px, percent: right.percent * left.px }
+            left = Term { px: right.px * left.px, percent: right.percent * left.px, ..right }
         } else { return .None }
     }
     .None
@@ -187,9 +195,9 @@ fn Reader.sum(mut r: Reader) -> Option<Term> {
         if op != 43 && op != 45 { return .Some(left) }
         r.at += 1
         let .Some(right) = r.product() else { return .None }
-        if right.number != left.number { return .None }
+        if right.number != left.number || right.angle != left.angle { return .None }
         let sign = if op == 45 { -1.0 } else { 1.0 }
-        left = Term { px: left.px + right.px * sign, percent: left.percent + right.percent * sign, number: left.number }
+        left = Term { px: left.px + right.px * sign, percent: left.percent + right.percent * sign, ..left }
     }
     .None
 }
@@ -207,12 +215,13 @@ fn single(text: str, units: Units) -> Option<Term> {
     let .Some(term) = reader.atom() else { return .None }
     if reader.at != text.len() { return .None }
     let most = if term.number { MOST_NUMBER } else { MOST_LENGTH }
-    .Some(Term { px: held(term.px, most), percent: held(term.percent, most), number: term.number })
+    .Some(Term { px: held(term.px, most), percent: held(term.percent, most), ..term })
 }
 
 fn length(text: str, units: Units) -> Option<web.style.Length> {
     if text == "auto" { return .Some(.Auto) }
     let .Some(term) = single(text, units) else { return .None }
+    if term.angle { return .None }
     if term.number { return if term.px == 0.0 { .Some(.Px(0.0)) } else { .None } }
     if term.percent == 0.0 { return if text.ends_with("%") { .Some(.Percent(0.0)) } else { .Some(.Px(term.px)) } }
     .Some(if term.px == 0.0 { .Percent(term.percent) } else { .Calc { px: term.px, percent: term.percent } })
@@ -220,7 +229,7 @@ fn length(text: str, units: Units) -> Option<web.style.Length> {
 
 pub fn pixels(text: str, units: Units) -> Option<f64> {
     let .Some(term) = single(text, units) else { return .None }
-    if term.percent != 0.0 || (term.number && term.px != 0.0) || text.ends_with("%") { return .None }
+    if term.angle || term.percent != 0.0 || (term.number && term.px != 0.0) || text.ends_with("%") { return .None }
     .Some(term.px)
 }
 

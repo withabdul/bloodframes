@@ -290,3 +290,23 @@ const loose = document.createElementNS('http://www.w3.org/2000/svg', 'path'); lo
         s.close()
     }
 }
+
+test "gsap animates clip paths, 3D turns, grid tracks and masks" {
+    provide { std.sys.Host, text.Shaper, ScriptHost } {
+        let body = "<style>#a { clip-path: inset(0px 100% 0px 0px); border-radius: 10px }</style><div id=a class=b></div><div id=p style=\"perspective: 800px\"><div id=b class=b></div></div><div id=c style=\"display: grid; width: 300px; grid-template-columns: 1fr 1fr\"><i id=i>x</i><i>y</i></div><div id=d class=b></div>"
+        let s = open_film(stage(body, "tl.to('#a', { clipPath: 'inset(0px 0% 0px 0px)', borderRadius: '30px', duration: 2, ease: 'none' }, 0).to('#b', { rotationY: 90, z: 40, duration: 2, ease: 'none' }, 0).to('#c', { gridTemplateColumns: '3fr 1fr', duration: 2, ease: 'none' }, 0).fromTo('#d', { maskImage: 'linear-gradient(90deg, #000 0%, transparent 0%)', aspectRatio: '1 / 1' }, { maskImage: 'linear-gradient(90deg, #000 100%, transparent 100%)', duration: 2, ease: 'none' }, 0);"))
+        defer s.close()
+        assert list(s) == CLEAN
+        let shot = s.at(1.0)
+        assert shot.styles[node_of(shot, "a")].cut is .Some(cut) && cut is .Inset { edges, .. } && edges.right is .Percent(v) && near(v, 50.0)
+        let round = shot.styles[node_of(shot, "a")].radius
+        assert round.top_left is .Px(v) && near(v, 20.0)
+        let plane = web.compose.space(shot.styles[node_of(shot, "b")], web.picture.Rect { x: 0.0, y: 0.0, w: 50.0, h: 40.0 }).plane()
+        assert near(plane.apply(canvas.pt(50.0, 20.0)).x, 25.0 + 25.0 * std.f64.sqrt(0.5))
+        let grid = shot.styles[node_of(shot, "c")].grid.columns
+        assert grid.len() == 2 && grid[0] is .Size(first) && first.high is .Share(v) && near(v, 2.0)
+        let mask = shot.styles[node_of(shot, "d")].mask
+        assert mask.len() == 1 && mask[0].fill is .Linear { stops, .. } && near(stops[0].at, 0.5)
+        assert list(s) == CLEAN
+    }
+}

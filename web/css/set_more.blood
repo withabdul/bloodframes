@@ -193,6 +193,10 @@ fn Draft.set_more(mut d: Draft, name: str, value: str, units: Units) -> Option<b
             if word != "normal" && word != "break-word" { return .Some(false) }
             if word == "break-word" { d.style.wrapping = .Anywhere }
         }
+        "font-variant-ligatures" => {
+            if word != "normal" && word != "none" { return .Some(false) }
+            d.style.split_letters = word == "none"
+        }
         "font-variant-numeric" => {
             if word != "normal" && word != "tabular-nums" { return .Some(false) }
             d.style.even_digits = word == "tabular-nums"
@@ -256,7 +260,7 @@ fn Draft.set_more(mut d: Draft, name: str, value: str, units: Units) -> Option<b
                     .Px(n) => .Some(n)
                     .Percent(n) => .Some(n * units.em / 100.0)
                     .Calc { px, percent } => .Some(px + percent * units.em / 100.0)
-                    .Auto => .None
+                    .Auto | .Content(_) => .None
                 }
             }
             if name == "text-underline-offset" { d.style.line_offset = size } else { d.style.line_size = size }
@@ -279,7 +283,7 @@ fn is_normal_only(name: str, word: str) -> Option<bool> {
         "font-kerning" | "font-optical-sizing" | "image-rendering" => word == "auto" || word == "normal"
         "font-synthesis" => word == "weight style" || word == "weight style small-caps"
         "font-stretch" | "font-width" => word == "normal" || word == "100%"
-        "font-variant" | "font-variant-caps" | "font-variant-ligatures" | "line-break" => word == "normal"
+        "font-variant" | "font-variant-caps" | "line-break" => word == "normal"
         "text-indent" => word == "0" || word == "0px"
         "text-align-last" | "background-attachment" => word == "auto" || word == "scroll"
         "columns" | "column-count" | "column-width" => word == "auto" || word == "auto auto"

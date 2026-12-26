@@ -8,7 +8,7 @@ struct Radii { tl: canvas.Pt, tr: canvas.Pt, br: canvas.Pt, bl: canvas.Pt }
 
 pub fn resolve(length: web.style.Length, whole: f64) -> f64 {
     match length {
-        .Auto => 0.0
+        .Auto | .Content(_) => 0.0
         .Px(v) => v
         .Percent(p) => whole * p / 100.0
         .Calc { px, percent } => px + whole * percent / 100.0
@@ -32,10 +32,13 @@ fn is_empty(r: web.picture.Rect) -> bool { !(r.w > 0.0 && r.h > 0.0) }
 
 fn fit_pair(room: f64, a: f64, b: f64) -> f64 { if a + b > room && a + b > 0.0 { room / (a + b) } else { 1.0 } }
 
-fn bend(l: web.style.Length, r: web.picture.Rect) -> canvas.Pt { canvas.pt(std.f64.max(resolve(l, r.w), 0.0), std.f64.max(resolve(l, r.h), 0.0)) }
+fn bend(c: web.style.Corners, i: u64, r: web.picture.Rect) -> canvas.Pt {
+    let wide = web.css.corner(c, i)
+    canvas.pt(std.f64.max(resolve(wide, r.w), 0.0), std.f64.max(resolve(if c.tall[i] is .Auto { wide } else { c.tall[i] }, r.h), 0.0))
+}
 
 fn corner_radii(c: web.style.Corners, r: web.picture.Rect) -> Radii {
-    let raw = Radii { tl: bend(c.top_left, r), tr: bend(c.top_right, r), br: bend(c.bottom_right, r), bl: bend(c.bottom_left, r) }
+    let raw = Radii { tl: bend(c, 0, r), tr: bend(c, 1, r), br: bend(c, 2, r), bl: bend(c, 3, r) }
     let wide = std.f64.min(fit_pair(r.w, raw.tl.x, raw.tr.x), fit_pair(r.w, raw.bl.x, raw.br.x))
     let tall = std.f64.min(fit_pair(r.h, raw.tl.y, raw.bl.y), fit_pair(r.h, raw.tr.y, raw.br.y))
     raw.scaled(std.f64.min(wide, tall))

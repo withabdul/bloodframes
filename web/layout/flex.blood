@@ -132,7 +132,7 @@ fn Work.fit_width(mut w: Work, scene: Scene, item: Item, cw: f64, ch: Option<f64
     if px(s.width, .Some(cw)) is .Some(v) { return bounds.fit(outer(s, v, item.edges_w)) }
     if s.ratio.is_some() && px(s.height, ch) is .Some(v) { return bounds.fit(from_height(s, outer(s, v, item.edges_h), item.edges_w, item.edges_h) ?? 0.0) }
     let own = w.widths(scene, item.node)
-    bounds.fit(more(own.min, less(own.max, room)))
+    bounds.fit(own.by(s.width, room) ?? more(own.min, less(own.max, room)))
 }
 
 @inline(never)

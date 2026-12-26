@@ -1,0 +1,92 @@
+namespace web.layout
+
+const FOUR: str = "<div id=a></div><div id=b></div><div id=c></div><div id=d></div>"
+
+test "grid tracks share free space" {
+    provide { text.Shaper } {
+        expect("#g { display: grid; width: 600px; grid-template-columns: 1fr 2fr; gap: 30px } #g div { height: 40px }", "<div id=g>$FOUR</div>", "a b c d", "a 0 0 190 40, b 220 0 380 40, c 0 70 190 40, d 220 70 380 40")
+        expect("#g { display: grid; width: 600px; grid-template-columns: 100px repeat(2, 1fr) minmax(50px, auto) } #g div { height: 40px }", "<div id=g>$FOUR</div>", "a b c d", "a 0 0 100 40, b 100 0 225 40, c 325 0 225 40, d 550 0 50 40")
+        expect("#g { display: grid; width: 400px; grid-template-columns: 25% minmax(0, 1fr) } #g div { height: 10px }", "<div id=g>$FOUR</div>", "a b", "a 0 0 100 10, b 100 0 300 10")
+        expect("#g { display: grid; width: 300px; grid-template-columns: 0.25fr 0.25fr } #g div { height: 10px }", "<div id=g>$FOUR</div>", "a b", "a 0 0 75 10, b 75 0 75 10")
+    }
+}
+
+test "grid items span lines and fill named areas" {
+    provide { text.Shaper } {
+        expect("#g { display: grid; grid-template-columns: repeat(3, 100px); gap: 10px } #g div { height: 20px } #a { grid-column: 1 / span 2 } #c { grid-column: 2 / -1 } #d { grid-area: 3 / 3 / auto / auto }", "<div id=g>$FOUR</div>", "a b c d", "a 0 0 210 20, b 220 0 100 20, c 110 30 210 20, d 220 60 100 20")
+        expect("#g { display: grid; width: 500px; height: 300px; grid-template: \"h h\" 40px \"s m\" 1fr / 100px 1fr } #a { grid-area: h } #b { grid-area: s } #c { grid-area: m }", "<div id=g><div id=a></div><div id=b></div><div id=c></div></div>", "a b c", "a 0 0 500 40, b 0 40 100 260, c 100 40 400 260")
+        expect("#g { display: grid; grid-template-columns: [left] 50px [mid] 70px [end]; } #g div { height: 10px } #a { grid-column: mid / end } #b { grid-column: left / end }", "<div id=g><div id=a></div><div id=b></div></div>", "a b", "a 50 0 70 10, b 0 10 120 10")
+        expect("#g { display: grid; grid-auto-flow: column; grid-template-rows: 20px 30px; grid-auto-columns: 40px }", "<div id=g>$FOUR</div>", "a b c d", "a 0 0 40 20, b 0 20 40 30, c 40 0 40 20, d 40 20 40 30")
+    }
+}
+
+test "repeated tracks fill the width or collapse" {
+    provide { text.Shaper } {
+        expect("#g { display: grid; width: 350px; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)) } #g div { height: 10px }", "<div id=g><div id=a></div><div id=b></div></div>", "a b", "a 0 0 110 10, b 120 0 110 10")
+        expect("#g { display: grid; width: 350px; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)) } #g div { height: 10px }", "<div id=g><div id=a></div><div id=b></div></div>", "a b", "a 0 0 170 10, b 180 0 170 10")
+    }
+}
+
+test "grid items align in their cells" {
+    provide { text.Shaper } {
+        expect("#g { display: grid; width: 200px; height: 100px; place-items: center } #a { width: 50px; height: 20px }", "<div id=g><div id=a></div></div>", "a", "a 75 40 50 20")
+        expect("#g { display: grid; width: 200px; height: 100px; grid-template-columns: 50px 50px; justify-content: space-between; align-content: end } #g div { height: 20px } #b { justify-self: end; width: 10px }", "<div id=g><div id=a></div><div id=b></div></div>", "a b", "a 0 80 50 20, b 190 80 10 20")
+        expect("#o { width: 80px; height: 40px; position: relative; top: 5px } #g { display: inline-grid; grid-template-columns: 30px 30px } #g div { height: 10px }", "<div id=o><div id=g><div id=a></div><div id=b></div></div></div>", "b", "b 30 8 30 10")
+    }
+}
+
+test "grid tracks animate" {
+    provide { text.Shaper } {
+        let page = page_of("$BASE @keyframes k { from { grid-template-columns: 1fr 1fr } to { grid-template-columns: 3fr 1fr } } #g { display: grid; width: 300px; animation: k 10s linear } #g div { height: 10px }", "<div id=g><div id=a></div><div id=b></div></div>")
+        let fonts = text.FontSet.bundled()
+        assert show(page, arrange(page, page.at(5.0), fonts, sizes_for(page)), "a b") == "a 0 0 200 10, b 200 0 100 10"
+        fonts.close()
+    }
+}
+
+test "aspect ratio finds the missing side" {
+    provide { text.Shaper } {
+        expect("#a { width: 160px; aspect-ratio: 16 / 9 } #b { position: absolute; height: 90px; aspect-ratio: 16 / 9 } #c { width: 50px; aspect-ratio: 1; padding: 5px }", "<div id=a></div><div id=b></div><div id=c></div>", "a b c", "a 0 0 160 90, b 0 90 160 90, c 0 90 60 60")
+        expect("#a { width: 100px; aspect-ratio: 1; min-height: 150px } #b { width: 100px; aspect-ratio: 0 / 0 }", "<div id=a></div><div id=b></div>", "a b", "a 0 0 100 150, b 0 150 100 0")
+    }
+}
+
+test "container units follow the nearest container" {
+    provide { text.Shaper } {
+        let page = page_of("$BASE #c { container-type: inline-size; width: 400px } #a { width: 50cqw; height: 10cqw } #i { container-type: size; width: 25cqw; height: 60px } #b { width: 10cqw; height: 50cqh } #o { width: 10cqw; height: 10px }", "<div id=c><div id=a></div><div id=i><div id=b></div></div></div><div id=o></div>")
+        let fonts = text.FontSet.bundled()
+        settle_containers(mut page, fonts, sizes_for(page))
+        assert show(page, arrange(page, page.at(0.0), fonts, sizes_for(page)), "a i b o") == "a 0 0 200 40, i 0 40 100 60, b 0 40 10 30, o 0 100 100 10"
+        fonts.close()
+    }
+}
+
+test "fixed boxes leave positioned parents but stay in transformed ones" {
+    provide { text.Shaper } {
+        expect("#p { position: absolute; left: 100px; top: 50px; width: 200px; height: 100px } #a { position: fixed; right: 0; top: 0; width: 10px; height: 10px }", "<div id=p><div id=a></div></div>", "a", "a 990 0 10 10")
+        expect("#p { position: absolute; left: 100px; top: 50px; width: 200px; height: 100px; transform: scale(1) } #a { position: fixed; right: 0; top: 0; width: 10px; height: 10px }", "<div id=p><div id=a></div></div>", "a", "a 290 50 10 10")
+    }
+}
+
+test "hostile grids stay finite" {
+    provide { text.Shaper } {
+        let fonts = text.FontSet.bundled()
+        for css in [
+            "grid-template-columns: repeat(100000, 1fr)", "grid-template-columns: repeat(auto-fill, 0px)", "grid-template-columns: repeat(auto-fill, 0.0001px)", "grid-template-columns: 1e300fr 1e300fr"
+            "grid-template-columns: 0fr 0fr; gap: 1e30px", "grid-template-columns: -5px 1fr", "grid-template-columns: repeat(0, 1fr)", "grid-template-areas: \"a b\" \"b a\"", "grid-template-rows: minmax(1fr, 1px)"
+        ] {
+            for spot in ["1 / 99999999", "-99999999 / 5", "span 99999999", "nope / span nope 7", "0 / 0"] {
+                let page = page_of("$BASE #g { display: grid; width: 300px; $css } #a { grid-column: $spot; grid-row: $spot }", "<div id=g>$FOUR</div>")
+                for b in arrange(page, page.at(0.0), fonts, sizes_for(page)).boxes { assert std.f64.is_finite(b.border_box.x + b.border_box.y + b.border_box.w + b.border_box.h) }
+            }
+        }
+        fonts.close()
+    }
+}
+
+test "widths can follow the content" {
+    provide { text.Shaper } {
+        expect("#o { width: 100px } #o div { height: 10px } #i, #j, #k { display: inline-block; width: 150px; height: 5px } #a { width: max-content } #b { width: fit-content } #c { width: max-content; max-width: 120px }", "<div id=o><div id=a><b id=i></b></div><div id=b><b id=j></b></div><div id=c><b id=k></b></div></div>", "a b c", "a 0 0 150 10, b 0 10 150 10, c 0 20 120 10")
+        expect("#o { width: 300px; display: flex } #a { width: max-content; height: 10px } #i { display: block; width: 50px } #f { width: 200px } #b { width: fit-content; height: 10px } #j { display: block; width: 40px }", "<div id=o><div id=a><b id=i></b></div></div><div id=f><div id=b><b id=j></b></div></div>", "a b", "a 0 0 50 10, b 0 10 40 10")
+    }
+}

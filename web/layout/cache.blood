@@ -23,6 +23,7 @@ fn push_style(mut key: str, s: text.TextStyle) {
         .Break => 1
         .Anywhere => 2
     }
+    if s.split_letters { key.push("l") }
     if tears > 0 || s.even_digits || s.tab != 8.0 { key.push("$tears${s.even_digits}${std.f64.to_bits(s.tab)}|") }
     key.push("$flags,${std.f64.to_bits(s.size)},${std.f64.to_bits(s.letter_spacing)}\u{2}")
 }

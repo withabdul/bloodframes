@@ -19,7 +19,7 @@ fn font_size(value: str, units: Units) -> Option<f64> {
         .Px(v) => .Some(v)
         .Percent(p) => .Some(units.em * p / 100.0)
         .Calc { px, percent } => .Some(px + units.em * percent / 100.0)
-        .Auto => .None
+        .Auto | .Content(_) => .None
     }
 }
 

@@ -6,11 +6,11 @@ struct Mark { at: Option<Term>, color: web.style.Rgba }
 fn stop_place(word: str, units: Units, turns: bool) -> Option<Term> {
     if turns {
         if degrees(word) is .Some(v) { return .Some(Term { percent: v / 3.6 }) }
-        if number_with(word, "%") is .Some(v) { return .Some(Term { percent: v }) }
+        if single(word, units) is .Some(term) && !term.number && !term.angle && term.px == 0.0 { return .Some(Term { percent: term.percent }) }
         return .None
     }
     match length(word, units) ?? return .None {
-        .Auto => .None
+        .Auto | .Content(_) => .None
         .Px(v) => .Some(Term { px: v })
         .Percent(v) => .Some(Term { percent: v })
         .Calc { px, percent } => .Some(Term { px, percent })
@@ -100,7 +100,7 @@ fn from_far_side(v: web.style.Length) -> web.style.Length {
         .Px(n) => .Calc { px: -n, percent: 100.0 }
         .Percent(n) => .Percent(100.0 - n)
         .Calc { px, percent } => .Calc { px: -px, percent: 100.0 - percent }
-        .Auto => .Auto
+        .Auto | .Content(_) => .Auto
     }
 }
 
