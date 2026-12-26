@@ -194,7 +194,7 @@ fn Store.keep_data(store: Store, url: str) -> str needs { std.sys.Fs } fails { m
 
 fn Store.entry_is_good(path: str, note: str, url: str) -> bool needs { std.sys.Fs } {
     let text = std.sys.Fs.read_text(note) ?? ""
-    let entry = std.json.decode<Entry>(text) catch { _ => return false }
+    let .Ok(entry) = try std.json.decode<Entry>(text) else { return false }
     entry.url == url && (hash_file(path) ?? "") == entry.hash
 }
 

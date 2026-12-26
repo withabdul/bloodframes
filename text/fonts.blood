@@ -90,14 +90,8 @@ pub fn FontSet.close(move set: FontSet) needs { Shaper } {
 
 pub fn FontSet.face(set: FontSet, look: Look) -> view Face { set.faces[look.face.to_u64()] }
 
-fn lower(name: str) -> str {
-    let out = std.bytes.Bytes.with_capacity(name.len())
-    for b in std.bytes.of_str(name) { out.push_byte(if b >= 65 && b <= 90 { b + 32 } else { b }) }
-    out.to_str() ?? name.clone()
-}
-
 fn generic_family(name: str) -> Option<str> {
-    match lower(name) {
+    match web.css.lower(name) {
         "sans-serif" | "system-ui" | "ui-sans-serif" | "-apple-system" | "blinkmacsystemfont" => .Some(SANS.clone())
         "serif" | "ui-serif" => .Some(SERIF.clone())
         "monospace" | "ui-monospace" => .Some(MONO.clone())
@@ -134,13 +128,13 @@ fn look_at(face: Face, index: u64, style: TextStyle) -> Look {
 }
 
 fn FontSet.collect(set: FontSet, family: str, style: TextStyle, mut looks: Vec<Look>) -> bool {
-    let name = lower(family)
+    let name = web.css.lower(family)
     let best = std.u64.MAX
-    for face in set.faces { if lower(face.family) == name { best = std.num.min(best, face_distance(face, style)) } }
+    for face in set.faces { if web.css.lower(face.family) == name { best = std.num.min(best, face_distance(face, style)) } }
     if best == std.u64.MAX { return false }
     let index: u64 = 0
     for face in set.faces {
-        if lower(face.family) == name && face_distance(face, style) == best {
+        if web.css.lower(face.family) == name && face_distance(face, style) == best {
             let look = look_at(face, index, style)
             if !looks.contains(look) { looks.push(look) }
         }
