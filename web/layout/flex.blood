@@ -70,6 +70,36 @@ fn Scene.item(scene: Scene, node: u64, slot: u64, owner: web.style.Style, cw: f6
     }
 }
 
+struct Gathered { items: Vec<Item>, slots: Vec<Option<Frag>>, outs: Vec<(u64, u64)> }
+
+@inline(never)
+fn Scene.gather_items(scene: Scene, node: u64, s: web.style.Style, cw: f64) -> Gathered {
+    let slots: Vec<Option<Frag>> = []
+    let items: Vec<Item> = []
+    let outs: Vec<(u64, u64)> = []
+    for child in scene.page.document.nodes[node].children {
+        if scene.is_flex_item(child) {
+            items.push(scene.item(child, slots.len(), s, cw))
+            slots.push(.None)
+        } else if !scene.is_text(child) && scene.styles[child].display != .None {
+            outs.push((child, slots.len()))
+            slots.push(.None)
+        }
+    }
+    items.sort_by_key { item => (item.order, item.slot) }
+    Gathered { items, slots, outs }
+}
+
+@inline(never)
+fn filled(move slots: Vec<Option<Frag>>) -> Vec<Frag> {
+    let out: Vec<Frag> = []
+    for slot in move slots { if move slot is .Some(f) { out.push(move f) } }
+    out
+}
+
+@inline(never)
+fn hold(mut slot: Option<Frag>, node: u64, x: f64, y: f64, ax: f64, ay: f64) { slot = .Some(wait_for(node, x, y, ax, ay)) }
+
 fn Scene.auto_margins(scene: Scene, node: u64, row: bool) -> (bool, bool) {
     if scene.is_text(node) { return (false, false) }
     let m = scene.styles[node].margin
@@ -104,6 +134,7 @@ fn Work.fit_width(mut w: Work, scene: Scene, item: Item, cw: f64, ch: Option<f64
     bounds.fit(more(own.min, less(own.max, room)))
 }
 
+@inline(never)
 fn Work.size_row_item(mut w: Work, scene: Scene, mut item: Item, cw: f64, ch: Option<f64>) needs { text.Shaper } {
     let own = w.widths(scene, item.node)
     if scene.is_text(item.node) {
@@ -130,12 +161,12 @@ fn Work.size_row_item(mut w: Work, scene: Scene, mut item: Item, cw: f64, ch: Op
     } else { bounds.low }
 }
 
+@inline(never)
 fn Work.size_column_item(mut w: Work, scene: Scene, mut item: Item, cw: f64, ch: Option<f64>, wrap: bool) needs { text.Shaper } {
     item.cross = w.fit_width(scene, item, cw, ch, scene.is_stretched(item, false) && !wrap)
     if scene.is_text(item.node) {
-        let (size, _) = w.measure(scene, item.node, Space { cb_w: cw, w: .Some(item.cross) })
-        item.base = size.h
-        item.low = size.h
+        item.base = w.height_of(scene, item.node, Space { cb_w: cw, w: .Some(item.cross) })
+        item.low = item.base
         return
     }
     let s = scene.styles[item.node]
@@ -148,8 +179,7 @@ fn Work.size_column_item(mut w: Work, scene: Scene, mut item: Item, cw: f64, ch:
             let (_, tall) = w.picture_box(scene, item.node, Space { cb_w: cw, cb_h: ch, w: .Some(item.cross), auto_h: true })
             content = tall
         } else {
-            let (size, _) = w.measure(scene, item.node, Space { cb_w: cw, cb_h: ch, w: .Some(item.cross), auto_h: true })
-            content = size.h
+            content = w.height_of(scene, item.node, Space { cb_w: cw, cb_h: ch, w: .Some(item.cross), auto_h: true })
         }
     }
     item.base = if wanted is .Some(v) { outer(s, v, item.edges_h) } else { content }
@@ -158,6 +188,20 @@ fn Work.size_column_item(mut w: Work, scene: Scene, mut item: Item, cw: f64, ch:
         let set = if px(s.height, ch) is .Some(v) { less(content, outer(s, v, item.edges_h)) } else { content }
         less(set, bounds.high)
     } else { bounds.low }
+}
+
+@inline(never)
+fn Work.measure_cross(mut w: Work, scene: Scene, mut item: Item, cw: f64, ch: Option<f64>) needs { text.Shaper } {
+    let (size, f) = w.measure(scene, item.node, Space { cb_w: cw, cb_h: ch, w: .Some(item.main) })
+    item.cross = size.h
+    item.first = size.first
+    item.frag = move f
+}
+
+@inline(never)
+fn Work.height_of(mut w: Work, scene: Scene, node: u64, sp: Space) -> f64 needs { text.Shaper } {
+    let (size, _) = w.measure(scene, node, sp)
+    size.h
 }
 
 fn Item.clamped(item: Item, v: f64) -> f64 { more(item.low, less(item.high, v)) }
@@ -228,25 +272,14 @@ fn break_rows(items: [Item], room: Option<f64>, gap: f64, row: bool) -> Vec<Row>
     rows
 }
 
+@inline(never)
 fn Work.flex(mut w: Work, scene: Scene, node: u64, cw: f64, ch: Option<f64>, tall: Limits) -> Flow needs { text.Shaper } {
     let s = scene.styles[node]
     let row = is_row(s)
     let main_gap = px(if row { s.column_gap } else { s.row_gap }, if row { .Some(cw) } else { ch }) ?? 0.0
     let cross_gap = px(if row { s.row_gap } else { s.column_gap }, if row { ch } else { .Some(cw) }) ?? 0.0
     let out = Flow { empty: false }
-    let slots: Vec<Option<Frag>> = []
-    let items: Vec<Item> = []
-    let outs: Vec<(u64, u64)> = []
-    for child in scene.page.document.nodes[node].children {
-        if scene.is_flex_item(child) {
-            items.push(scene.item(child, slots.len(), s, cw))
-            slots.push(.None)
-        } else if !scene.is_text(child) && scene.styles[child].display != .None {
-            outs.push((child, slots.len()))
-            slots.push(.None)
-        }
-    }
-    items.sort_by_key { item => (item.order, item.slot) }
+    let Gathered { items, slots, outs } = scene.gather_items(node, s, cw)
     for i in 0..items.len() {
         if row { w.size_row_item(scene, mut items[i], cw, ch) } else { w.size_column_item(scene, mut items[i], cw, ch, s.wrap) }
     }
@@ -265,10 +298,7 @@ fn Work.flex(mut w: Work, scene: Scene, node: u64, cw: f64, ch: Option<f64>, tal
     let cross_room = if row { ch } else { Option.Some(cw) }
     if row {
         for i in 0..items.len() {
-            let (size, f) = w.measure(scene, items[i].node, Space { cb_w: cw, cb_h: ch, w: .Some(items[i].main) })
-            items[i].cross = size.h
-            items[i].first = size.first
-            items[i].frag = move f
+            w.measure_cross(scene, mut items[i], cw, ch)
         }
     }
     for k in 0..rows.len() {
@@ -311,9 +341,9 @@ fn Work.flex(mut w: Work, scene: Scene, node: u64, cw: f64, ch: Option<f64>, tal
         let ay = share_of(if own == .Auto { s.align_items } else { own })
         let main_share = if is_reversed(s) { 1.0 - ax } else { ax }
         let (fx, fy) = if row { (main_share, ay) } else { (ay, main_share) }
-        slots[pair.1] = .Some(wait_for(pair.0, cw * fx, more(ch ?? 0.0, tall.fit(out.height)) * fy, fx, fy))
+        hold(mut slots[pair.1], pair.0, cw * fx, more(ch ?? 0.0, tall.fit(out.height)) * fy, fx, fy)
     }
-    for slot in move slots { if move slot is .Some(f) { out.children.push(move f) } }
+    out.children = filled(move slots)
     out
 }
 
@@ -327,6 +357,7 @@ fn first_baseline(items: [Item], r: Row, slots: [Option<Frag>], row: bool) -> Op
     .None
 }
 
+@inline(never)
 fn Work.place_row(mut w: Work, scene: Scene, s: web.style.Style, mut items: Vec<Item>, r: Row, main_room: f64, gap: f64, cw: f64, ch: Option<f64>, mut slots: Vec<Option<Frag>>) needs { text.Shaper } {
     let row = is_row(s)
     let count = r.to - r.from
@@ -391,22 +422,11 @@ fn Scene.has_relative_child(scene: Scene, node: u64) -> bool {
     false
 }
 
+@inline(never)
 fn Work.grid(mut w: Work, scene: Scene, node: u64, cw: f64, ch: Option<f64>, tall: Limits) -> Flow needs { text.Shaper } {
     let s = scene.styles[node]
     let out = Flow { empty: false }
-    let slots: Vec<Option<Frag>> = []
-    let items: Vec<Item> = []
-    let outs: Vec<(u64, u64)> = []
-    for child in scene.page.document.nodes[node].children {
-        if scene.is_flex_item(child) {
-            items.push(scene.item(child, slots.len(), s, cw))
-            slots.push(.None)
-        } else if !scene.is_text(child) && scene.styles[child].display != .None {
-            outs.push((child, slots.len()))
-            slots.push(.None)
-        }
-    }
-    items.sort_by_key { item => (item.order, item.slot) }
+    let Gathered { items, slots, outs } = scene.gather_items(node, s, cw)
     let column = cw
     if s.justify != .Start && s.justify != .Stretch && !items.is_empty() {
         let own = w.content_widths(scene, node)
@@ -423,9 +443,8 @@ fn Work.grid(mut w: Work, scene: Scene, node: u64, cw: f64, ch: Option<f64>, tal
         let (a, b) = scene.auto_margins(n, true)
         let fills = side == .Stretch && !a && !b && !scene.is_picture(n) && (scene.is_text(n) || is_auto(scene.styles[n].width))
         items[i].main = w.fit_width(scene, items[i], column, .None, fills)
-        let (size, _) = w.measure(scene, n, Space { cb_w: column, w: .Some(items[i].main) })
-        items[i].cross = size.h
-        used += size.h + along(items[i].margin)
+        items[i].cross = w.height_of(scene, n, Space { cb_w: column, w: .Some(items[i].main) })
+        used += items[i].cross + along(items[i].margin)
     }
     let total = if ch is .Some(v) { v } else { tall.fit(used) }
     let extra = if s.align_content == .Stretch && total > used && !items.is_empty() { (total - used) / items.len().to_f64() } else { 0.0 }
@@ -463,8 +482,8 @@ fn Work.grid(mut w: Work, scene: Scene, node: u64, cw: f64, ch: Option<f64>, tal
         let own = scene.styles[pair.0]
         let fx = share_of(if own.justify_self == .Auto { s.justify_items } else { own.justify_self })
         let fy = share_of(if own.align_self == .Auto { s.align_items } else { own.align_self })
-        slots[pair.1] = .Some(wait_for(pair.0, cw * fx, total * fy, fx, fy))
+        hold(mut slots[pair.1], pair.0, cw * fx, total * fy, fx, fy)
     }
-    for slot in move slots { if move slot is .Some(f) { out.children.push(move f) } }
+    out.children = filled(move slots)
     out
 }

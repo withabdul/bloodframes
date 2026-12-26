@@ -187,8 +187,8 @@ fn Work.content_widths(mut w: Work, scene: Scene, node: u64) -> Widths needs { t
     let run: Vec<u64> = []
     for child in children {
         match scene.sort_of(child) {
-            .Skip | .Out => {}
-            .Inline => run.push(child)
+            .Skip => {}
+            .Inline | .Out => run.push(child)
             .Block => {
                 out = wider(out, w.run_widths(scene, run))
                 run.clear()
