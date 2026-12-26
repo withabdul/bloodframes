@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Bloodframes sample</title>
+  <style>
+    html, body { margin: 0; background: #0a1020; }
+    p, h1 { margin: 0; }
+    #film { position: relative; width: 1280px; height: 720px; overflow: hidden; color: #f7f3ea; font-family: Inter, sans-serif; }
+    canvas { position: absolute; left: 0; top: 0; }
+    .words { position: absolute; left: 96px; bottom: 96px; }
+    .title { font-family: "Source Serif 4", serif; font-size: 116px; font-weight: 600; line-height: 1; animation: rise 0.8s cubic-bezier(0.16, 1, 0.3, 1) 0.1s both; }
+    .lead { margin-top: 24px; font-size: 32px; animation: rise 0.8s cubic-bezier(0.16, 1, 0.3, 1) 0.4s both; }
+    .command { margin-top: 32px; font-family: "JetBrains Mono", monospace; font-size: 24px; color: #ffc46b; animation: rise 0.8s cubic-bezier(0.16, 1, 0.3, 1) 0.7s both; }
+    @keyframes rise { from { opacity: 0; transform: translateY(48px); } to { opacity: 1; transform: translateY(0); } }
+  </style>
+</head>
+<body>
+<div id="film" data-composition-id="sample" data-start="0" data-width="1280" data-height="720" data-duration="3">
+  <canvas id="waves" width="1280" height="720"></canvas>
+  <div class="words">
+    <h1 class="title">Made of HTML</h1>
+    <p class="lead">Text, CSS motion and a WebGL shader. No browser.</p>
+    <p class="command">bloodframes render film.html</p>
+  </div>
+</div>
+<script>
+  const gl = document.getElementById("waves").getContext("webgl2");
+
+  function compile(kind, source) {
+    const shader = gl.createShader(kind);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    return shader;
+  }
+
+  const program = gl.createProgram();
+  gl.attachShader(program, compile(gl.VERTEX_SHADER, `#version 300 es
+    void main() {
+      vec2 corner = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0);
+      gl_Position = vec4(corner, 0.0, 1.0);
+    }`));
+  gl.attachShader(program, compile(gl.FRAGMENT_SHADER, `#version 300 es
+    precision highp float;
+    uniform float time;
+    out vec4 color;
+    void main() {
+      vec2 at = gl_FragCoord.xy / vec2(1280.0, 720.0);
+      vec3 sky = mix(vec3(0.05, 0.20, 0.32), vec3(0.03, 0.05, 0.12), at.y);
+      for (int i = 0; i < 5; i++) {
+        float layer = float(i);
+        float crest = 0.72 - layer * 0.13 + 0.05 * sin(at.x * (5.0 + layer) + time * (0.8 + layer * 0.3) + layer);
+        vec3 water = mix(vec3(0.95, 0.52, 0.32), vec3(0.04, 0.10, 0.22), (layer + 1.0) / 5.0);
+        sky = mix(sky, water, smoothstep(0.004, -0.004, at.y - crest));
+      }
+      color = vec4(sky, 1.0);
+    }`));
+  gl.linkProgram(program);
+  gl.useProgram(program);
+  const time = gl.getUniformLocation(program, "time");
+
+  function draw(now) {
+    gl.uniform1f(time, now / 1000);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    requestAnimationFrame(draw);
+  }
+  requestAnimationFrame(draw);
+</script>
+</body>
+</html>

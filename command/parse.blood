@@ -6,6 +6,7 @@ const USAGE: str = r#"bloodframes turns HTML and CSS into video.
   bloodframes snapshot film.html --at 2.5 -o frame.png   (repeat --at for more frames)
   bloodframes lint film.html [--json]
   bloodframes intro [output.mp4] [sound]
+  bloodframes --version
 
 Options for render, snapshot and lint:
   --fps N           frames per second, 1 to 240 (default 30)
@@ -24,6 +25,7 @@ pub struct Job { verb: Verb, film: str, output: str = "", times: Vec<f64> = [], 
 
 pub enum Command {
     Help
+    Version
     Intro
     Film(Job)
     Wrong { message: str }
@@ -96,6 +98,7 @@ fn read_command(args: [str]) -> Command {
     if args.is_empty() { return .Help }
     let verb = match args[0] {
         "help" | "--help" | "-h" => return .Help
+        "version" | "--version" | "-V" => return .Version
         "intro" => return .Intro
         "render" => Verb.Render
         "snapshot" => Verb.Snapshot

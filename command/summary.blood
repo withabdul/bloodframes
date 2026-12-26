@@ -1,0 +1,14 @@
+namespace command
+
+fn rounded(value: f64, decimals: u8) -> str {
+    let text = ""
+    std.text.push_f64(mut text, value, decimals)
+    text
+}
+
+fn render_summary(frames: u64, nanoseconds: u64) -> str {
+    let seconds = std.num.max(nanoseconds, 1).to_f64() / 1.0e9
+    let speed = frames.to_f64() / seconds
+    let noun = if frames == 1 { "frame" } else { "frames" }
+    "rendered $frames $noun in ${rounded(seconds, if seconds < 1.0 { 2 } else { 1 })} s (${rounded(speed, if speed < 10.0 { 1 } else { 0 })} fps)"
+}

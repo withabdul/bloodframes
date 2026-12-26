@@ -52,3 +52,29 @@ test "an output name without a folder goes to the current folder" {
         }
     }
 }
+
+fn told(job: Job) -> (bool, str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, std.tasks.Tasks, text.Shaper, script.ScriptHost } {
+    provide { std.sys.Stdio.Capture } {
+        let bad = failed(job)
+        (bad, std.sys.Stdio.CaptureControl.stderr_text() ?? "")
+    }
+}
+
+test "only a finished render tells its time and speed" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfspeed")?
+        defer dir.close_quiet()
+        let film = dir.join("film.html")?
+        std.sys.write_text(film, film_page("0.5", ""))?
+        let render = Job { verb: .Render, film: film.clone(), output: dir.join("film.mp4")?, times: [] }
+        let (bad, text) = told(render)
+        assert !bad && text.contains("wrote ") && text.contains("\nrendered 15 frames in ") && text.trim().ends_with(" fps)")
+        let (snapshot_bad, snapshot_text) = told(Job { verb: .Snapshot, output: dir.join("film.png")?, times: [0.0], ..render.clone() })
+        assert !snapshot_bad && !snapshot_text.contains("rendered ")
+        let (unknown_bad, unknown_text) = told(Job { output: dir.join("film.unknown")?, ..render.clone() })
+        assert unknown_bad && !unknown_text.contains("rendered ")
+        std.sys.write_text(film, film_page("0.5", "<img src=\"missing.png\">"))?
+        let (missing_bad, missing_text) = told(render)
+        assert missing_bad && !missing_text.contains("rendered ")
+    }
+}
