@@ -76,12 +76,15 @@ fn Job.apply(mut job: Job, name: str, value: str) -> Option<str> {
     .None
 }
 
+fn Job.format(job: Job) -> Option<pipeline.Format> { if job.verb == .Render && !job.output.is_empty() { pipeline.format_of(job.output) } else { .Some(.Mp4) } }
+
 fn Job.problem(job: Job) -> Option<str> {
     let verb = verb_name(job.verb)
     if job.film.is_empty() { return .Some("`bloodframes $verb` needs an HTML file, or a folder with `index.html`") }
     if job.verb == .Lint && !job.output.is_empty() { return .Some("`lint` writes no file, so it has no `-o`") }
     if job.json && job.verb != .Lint { return .Some("`--json` works only with `lint`") }
     if job.verb != .Snapshot && !job.times.is_empty() { return .Some("`--at` works only with `snapshot`") }
+    if job.format().is_none() { return .Some("`${job.output}` has no known output format. End the name with ${pipeline.FORMATS}") }
     if job.verb == .Snapshot && job.times.is_empty() { return .Some("`snapshot` needs a time, for example `--at 2.5`") }
     .None
 }

@@ -1,0 +1,92 @@
+namespace canvas
+
+const LEAST_SOLID: u32 = 250
+const PAPER: u32 = 0xffffffff
+
+pub fn Image.lets_through(img: Image) -> bool {
+    let px = img.px.view_of()
+    for i in 0..img.w * img.h { if std.bytes.load_u32_le(px, i * 4) >> 24 < LEAST_SOLID { return true } }
+    false
+}
+
+pub fn Image.lay_on_white(mut img: Image) {
+    for i in 0..img.w * img.h {
+        let p = std.bytes.load_u32_le(img.px, i * 4)
+        if p < 0xff000000 { img.px.put_u32_le(i * 4, over(p, PAPER, 256)) }
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+fn scaled(sum: u32, by: u32, whole: u32) -> u32 { std.num.min((sum * by + whole / 2) / whole, 255) }
+
+@overflow(wrap)
+fn halved(px: [u8], w: u64, h: u64) -> Vec<u8> {
+    let wide = (w + 1) / 2
+    let high = (h + 1) / 2
+    let out = Vec.filled<u8>(wide * high * 4, 0)
+    for y in 0..high {
+        let top = y * 2 * w
+        let bottom = std.num.min(y * 2 + 1, h - 1) * w
+        for x in 0..wide {
+            let left = x * 2
+            let right = std.num.min(left + 1, w - 1)
+            let low: u32 = 0
+            let tall: u32 = 0
+            for at in [top + left, top + right, bottom + left, bottom + right] {
+                let p = std.bytes.load_u32_le(px, at * 4)
+                low += p & 0xff00ff
+                tall += (p >> 8) & 0xff00ff
+            }
+            let cover = tall >> 16
+            if cover == 0 { continue }
+            let kept = std.num.min(cover, 255)
+            let color = scaled(low & 0xffff, kept, cover) | (scaled(tall & 0xffff, kept, cover) << 8) | (scaled(low >> 16, kept, cover) << 16)
+            out.put_u32_le((y * wide + x) * 4, color | (kept << 24))
+        }
+    }
+    out
+}
+
+@overflow(wrap)
+fn plain_color(p: u32) -> u32 {
+    let cover = p >> 24
+    scaled(p & 255, 255, cover) | (scaled((p >> 8) & 255, 255, cover) << 8) | (scaled((p >> 16) & 255, 255, cover) << 16)
+}
+
+fn fill_from(mut px: [u8], w: u64, h: u64, coarse: [u8]) {
+    let wide = (w + 1) / 2
+    for y in 0..h {
+        for x in 0..w {
+            let at = (y * w + x) * 4
+            let p = std.bytes.load_u32_le(px, at)
+            if p >= 0xff000000 { continue }
+            let color = if p >> 24 == 0 { std.bytes.load_u32_le(coarse, ((y / 2) * wide + x / 2) * 4) & 0xffffff } else { plain_color(p) }
+            std.bytes.store_u32_le_slice(mut px, at, color | (p & 0xff000000))
+        }
+    }
+}
+
+pub fn Image.straighten(mut img: Image) {
+    if !img.is_partly_clear() { return }
+    let coarse = halved(img.px, img.w, img.h)
+    spread_color(mut coarse, (img.w + 1) / 2, (img.h + 1) / 2)
+    fill_from(mut img.px, img.w, img.h, coarse)
+}
+
+fn Image.is_partly_clear(img: Image) -> bool {
+    let px = img.px.view_of()
+    for i in 0..img.w * img.h { if std.bytes.load_u32_le(px, i * 4) < 0xff000000 { return true } }
+    false
+}
+
+fn spread_color(mut px: Vec<u8>, w: u64, h: u64) {
+    if w * h <= 1 {
+        let p = std.bytes.load_u32_le(px, 0)
+        if p >> 24 > 0 { px.put_u32_le(0, plain_color(p) | (p & 0xff000000)) }
+        return
+    }
+    let coarse = halved(px, w, h)
+    spread_color(mut coarse, (w + 1) / 2, (h + 1) / 2)
+    fill_from(mut px, w, h, coarse)
+}
