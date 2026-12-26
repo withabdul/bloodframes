@@ -113,6 +113,21 @@ three.js (0.170.0 and 0.188.0 are tested):
 
 `navigator.gpu`, `webgpu` canvases and `WebGPURenderer` with TSL work. Import `three` and `three/webgpu` from `build/three.webgpu.js`, and `three/tsl` from `build/three.tsl.js`. Call `await renderer.init()` in the module, and draw in `hf-seek` from `event.detail.time`. Do not use `timestamp-query` or external textures. Start from [webgpu-dust.html](../examples/webgpu-dust.html).
 
+For a glow, add `"three/addons/": "https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/"` to the import map, and draw with a pipeline:
+
+```js
+import { pass } from "three/tsl";
+import { bloom } from "three/addons/tsl/display/BloomNode.js";
+
+const pipeline = new THREE.RenderPipeline(renderer);
+const picture = pass(scene, camera).getTextureNode();
+pipeline.outputNode = picture.add(bloom(picture, 0.45, 0.5, 0.55));
+```
+
+In `hf-seek`, call `pipeline.render()` and not `renderer.render(scene, camera)`.
+
+The first run of a film with noise or bloom can need some seconds to compile its shaders. Later runs are faster. Put all `--at` times in one `snapshot` command.
+
 ## anime.js and Lottie
 
 - anime.js 4: `autoplay: false`, and `window.__hfAnime = [animation]`.
@@ -121,4 +136,4 @@ three.js (0.170.0 and 0.188.0 are tested):
 
 ## Not there
 
-Web workers, WebAssembly, WebAudio, `Intl.DateTimeFormat`, `toLocaleDateString`, and number formats other than `en-US`.
+Web workers, WebAssembly, WebAudio, `Intl.DateTimeFormat`, `toLocaleDateString`, and number formats other than `en-US`. For a point between thousands, write `value.toLocaleString("en-US").replaceAll(",", ".")`.

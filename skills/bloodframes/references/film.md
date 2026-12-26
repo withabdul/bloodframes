@@ -26,7 +26,7 @@
 ```
 
 - `data-media-start` skips the start of the file. `data-playback-rate` is the speed, 0.1 to 10. `loop` needs `data-duration`.
-- Speed ramp: a `rate` lane, with `t` in seconds from the start of the clip and `v` the speed, 0.1 to 10. It replaces `data-playback-rate`. The sound keeps its pitch. Slow motion repeats frames.
+- Speed ramp: a `rate` lane, with `t` in seconds from the start of the clip and `v` the speed, 0.1 to 10. It replaces `data-playback-rate`. The speed changes on a logarithmic scale between points (from 0.5 to 2, it is 1 in the middle). For a sudden change, use two points 0.01 s apart. Slow motion repeats frames, so use a source with a high frame rate. It also works on `<audio>`: give a separate sound the same `data-automation` and times. The sound keeps its pitch.
 
   ```html
   <video id="ramp" src="clip.mp4" muted data-start="0" data-duration="4" style="width: 100%; height: 100%" data-automation='{"version": 1, "lanes": [{"target": "rate", "points": [{"t": 0, "v": 1}, {"t": 1.5, "v": 0.3}, {"t": 3, "v": 2}]}]}'></video>

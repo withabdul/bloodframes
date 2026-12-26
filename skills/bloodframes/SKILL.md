@@ -7,6 +7,8 @@ description: Write films as HTML and render them to MP4 with the bloodframes CLI
 
 One HTML file is one film. The engine is **not a browser**: `lint` is the judge of what works, and a snapshot is the only proof of how it looks.
 
+If the command `bloodframes` is not found, use the full path of `bloodframes.exe`, or ask the user where it is.
+
 ## The loop
 
 1. **Plan.** Write down the size, the length, and the scenes with their start and end times. Done when each second of the film belongs to a scene.
@@ -26,7 +28,13 @@ One HTML file is one film. The engine is **not a browser**: `lint` is the judge 
    ffmpeg -y -i film.mp4 -vf "fps=2,scale=480:-1,tile=5x5" -frames:v 1 sheet.png
    ```
 
-   Done when the sheet has no empty or unplanned picture. 25 pictures at `fps=2` are 12 seconds: use a smaller `fps` for a longer film.
+   Done when the sheet has no empty or unplanned picture. 25 pictures at `fps=2` are 12 seconds: use a smaller `fps` for a longer film. For a shorter film, black cells after the last picture are normal. For a vertical film, use `scale=360:-1,tile=6x3`.
+
+   If the film has sound, look at its waveform too, and check that each sound starts and stops at the planned time:
+
+   ```sh
+   ffmpeg -y -i film.mp4 -filter_complex "showwavespic=s=1600x300" -frames:v 1 wave.png
+   ```
 
 `lint` cannot see a bad layout or a wrong time. Only your eyes find them.
 
@@ -59,8 +67,8 @@ Options: `--fps 60` (normal is 30), `--offline` (use only files that are already
 ## Rules
 
 - **Time is the only input.** Each picture is calculated from the film time. Write `x = speed * time`, never `x += speed`.
-- **One paused GSAP timeline** has all tweens, and is registered as `window.__timelines["main"]`, the same name as `data-composition-id`.
-- **Clips**: an element with `data-start` is on screen only from its start to its end. Give it an `id` and a `data-duration`. Times are always film times, also in a nested clip and in GSAP.
+- **One paused GSAP timeline** has all tweens of a file, and is registered as `window.__timelines["main"]`, the same name as `data-composition-id`.
+- **Clips**: an element with `data-start` is on screen only from its start to its end. Give it an `id` and a `data-duration`. Times are always film times, also in a nested clip and in GSAP. Only a nested **file** is different: it has its own timeline, and its time 0 is the start of its host.
 - **CSS `transition` does not run.** Use `@keyframes` or GSAP.
 - **Name each file in the HTML**, or load it while the page starts. A file that is first used later is an error.
 - **Pin versions** in CDN addresses: `gsap@3.15.1`, not `gsap@latest`.
@@ -76,12 +84,15 @@ Options: `--fps 60` (normal is 30), `--offline` (use only files that are already
 - [motion.md](references/motion.md): GSAP, canvas, three.js, WebGPU, anime.js and Lottie. Read it before you write a script.
 - [fixes.md](references/fixes.md): findings and pictures that are hard to understand. Read it when a hint is not enough.
 
+The release package also has a `docs` folder beside the program, with every property, attribute and finding. Read it when these files do not have the answer.
+
 ## Examples
 
 Each one passes `lint` without findings.
 
 - [title.html](examples/title.html): CSS only. Three scenes, no script.
 - [kinetic-text.html](examples/kinetic-text.html): GSAP. Words that move, a counter, and changes between scenes.
+- [nested-tickets.html](examples/nested-tickets.html): one [part](examples/parts/ticket.html) with GSAP, used three times with other variables. Vertical.
 - [chart.html](examples/chart.html): canvas 2D. A chart that draws itself from data.
 - [three-scene.html](examples/three-scene.html): three.js. A lit 3D scene with HTML text on top.
 - [liquid-title.html](examples/liquid-title.html): SVG filters with GSAP. Liquid text, drops that join, and film grain.

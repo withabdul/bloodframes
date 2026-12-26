@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Three evenings</title>
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.1/dist/gsap.min.js"></script>
+  <style>
+    body, h1 { margin: 0; }
+    #film { position: relative; width: 1080px; height: 1920px; overflow: hidden; background: #17453b; color: #fbf5e9; font-family: Inter, sans-serif; }
+    h1 { position: absolute; left: 160px; top: 200px; font-family: "Source Serif 4", serif; font-size: 170px; font-weight: 600; line-height: 0.95; letter-spacing: -0.04em; }
+    .host { position: absolute; left: 160px; width: 760px; height: 300px; }
+    #first { top: 760px; }
+    #second { top: 1100px; }
+    #third { top: 1440px; }
+  </style>
+</head>
+<body>
+<div id="film" data-composition-id="main" data-start="0" data-width="1080" data-height="1920" data-duration="5">
+  <h1>Three<br>evenings</h1>
+  <div id="first" class="host" data-composition-id="ticket" data-composition-src="parts/ticket.html" data-start="0.6" data-duration="4.4" data-variable-values='{"day": "4", "title": "Songs for a small room", "tone": "#e4572e"}'></div>
+  <div id="second" class="host" data-composition-id="ticket" data-composition-src="parts/ticket.html" data-start="1" data-duration="4" data-variable-values='{"day": "11", "title": "A piano and two chairs", "tone": "#2f6fde"}'></div>
+  <div id="third" class="host" data-composition-id="ticket" data-composition-src="parts/ticket.html" data-start="1.4" data-duration="3.6" data-variable-values='{"day": "18", "title": "Everyone sings the last one", "tone": "#b8860b"}'></div>
+</div>
+<script>
+  const tl = gsap.timeline({ paused: true });
+  tl.from("h1", { x: -60, opacity: 0, duration: 0.8, ease: "power3.out" }, 0);
+  window.__timelines = window.__timelines || {};
+  window.__timelines["main"] = tl;
+</script>
+</body>
+</html>

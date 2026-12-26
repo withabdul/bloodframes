@@ -153,7 +153,8 @@ pub fn trim_overlaps(mut acc: Vec<f32>, r: Region, path: Path) {
         groups[owner] = .Some(if groups[owner] is .Some(g) { Group { y0: std.f64.min(g.y0, own.y0), y1: std.f64.max(g.y1, own.y1) } } else { own })
     }
     for owner in 0..rings.len() {
-        let .Some(group) = groups[owner] else { continue }
+        let .Some(shared) = groups[owner] else { continue }
+        let group = Group { y0: std.f64.floor(shared.y0), y1: std.f64.ceil(shared.y1) }
         let edges: Vec<Edge> = []
         for k in 0..rings.len() { if chief(owners, k) == owner { add_edges(mut edges, path, rings[k], group) } }
         edges.sort_by_key { edge => edge.top.y }

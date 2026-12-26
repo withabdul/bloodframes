@@ -10,7 +10,7 @@
 - **Right-to-left text in the 2D canvas** always starts with `direction = "ltr"`.
 - **WebGL pictures can be a little different** on different graphics cards.
 - **The sizes of the parts are limited.** See the table in [scripts.md](scripts.md#limits). A CSS picture can have 67 million pixels, and a nested file 16 MB.
-- **Attributes that the engine does not know give no finding.** A mistake such as `data-durration` is silent, so look at your snapshots.
+- **Most attributes that the engine does not know give no finding.** `lint` finds spelling mistakes in timing attributes such as `data-durration`, but not in others, so look at your snapshots.
 
 ## Not a protected sandbox
 

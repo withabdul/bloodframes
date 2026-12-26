@@ -102,6 +102,11 @@
     flushFrames(ms);
   };
   bf.saveClock = () => ({ timers: timers.map((t) => ({ ...t })), frames: frames.slice() });
+  bf.withNewLoops = (known) => {
+    const extra = frames.length - known.length;
+    if (extra <= 0) return known;
+    return known.concat(frames.filter((f) => !known.some((k) => k.run === f.run)).slice(-extra));
+  };
   bf.loadClock = (saved) => {
     timers = saved.timers.map((t) => ({ ...t }));
     frames = saved.frames.slice();
