@@ -1,6 +1,6 @@
 # Architecture
 
-bloodframes reads one HTML file and writes one MP4 file. It does not use a browser. The program is in Blood. C files connect it to QuickJS, to WebGL, to WebGPU and to the 2D canvas.
+bloodframes reads one HTML file and writes one MP4, WebM, MOV or GIF file. It does not use a browser. The program is in Blood. C files connect it to QuickJS, to WebGL, to WebGPU and to the 2D canvas.
 
 ## Folders
 
@@ -19,23 +19,31 @@ A namespace has the same name as its folder. Large folders under `web/` have the
 | `text/` | Fonts, fallback, text direction, line breaks, shaping, glyph outlines and color glyphs |
 | `canvas/` | Pixels: paths, coverage, blur, images and NV12 |
 | `media/` | Asset rules and cache, images, video frames, sound mix, ffmpeg calls |
-| `pipeline/` | Codec choice, the ffmpeg encoder, and the frame loops for films written in Blood |
+| `pipeline/` | Output formats, codec choice, the ffmpeg encoder, and the frame loops for films written in Blood |
 | `films/` | Films written in Blood. `films/art/` has drawing helpers for them only |
 | `samples/` | HTML films |
 | `bench/` | Speed measurement of the painter |
 | `release/` | Package for Windows: build script, check script, README and sample film |
 
-## From HTML to MP4
+## From HTML to video
 
-1. `command` reads the arguments and calls `web.film.Film.open`.
+1. `command` reads the arguments. `web.film.entry_file` changes a folder to its `index.html`. Then `command` calls `web.film.Film.open`.
 2. `web.markup` makes a document tree. `media.assets` finds each file or download.
 3. If the page has scripts, `script.Scripted.open` runs them until the page is ready. If not, `web.cascade` calculates the styles directly.
 4. `Film.sample` tests some frames and collects findings. It also finds out if the scripts keep a state. If there is an error, the render stops here.
 5. For each frame, the film gets its styles at time `t`. With scripts, the script clock moves to `t` first, and the result is a `Shot`: page, styles, images and canvas frames.
 6. `web.layout` gives boxes. `web.compose` changes them to a `Picture`, a list of paint marks. `web.paint` paints the marks on an image.
-7. The image becomes NV12 and goes to ffmpeg through a pipe. ffmpeg mixes the sound tracks in the same run.
+7. The image becomes NV12, or stays BGRA for MOV, GIF and transparent video, and goes to ffmpeg through a pipe. ffmpeg mixes the sound tracks in the same run.
 
 Frames can be painted in any order, because each one has its own `Shot`.
+
+## Output formats
+
+`pipeline/format.blood` has the ffmpeg arguments of each format, and `pipeline/pack.blood` changes a painted image to the bytes for ffmpeg.
+
+- For WebM and MOV, `Film.clear` removes the white base of the picture. The first try writes an opaque file. When `pack` finds a pixel with an alpha of less than 250, it answers `NeedsAlpha`, and `render_stage` stops the encoder, starts the page again and writes all frames with alpha.
+- The painter uses premultiplied colours, and both formats need straight colours. `canvas/straight.blood` divides by the alpha. Pixels without cover take a colour from beside them, so 4:2:0 colours and compression do not make dark edges.
+- For GIF, ffmpeg makes the palette while it writes the frames without loss to a `.frames` file (FFV1). A second run of ffmpeg applies the palette. Thus the full film is never in memory. The ordered dither (Bayer) keeps still parts still, and is much faster than error diffusion.
 
 ## Films that keep a state
 
@@ -46,7 +54,7 @@ The correct picture for frame `n` is the picture after a new start of the page a
 - If it is not the same, the film counts frames, uses an old value, or keeps a canvas picture. Then `Film.go_to` steps through each frame up to the wanted one. Lint does the same.
 - For a film that keeps a state, `web/film/counting.blood` makes the same frame calls at the usual pace and at half pace. A value that changes the same way in both counts frames, and gives `counts-frames`.
 - A runtime that `Film.sample` used does not make pictures. `Scripted.restart` starts the page again with the same assets. It uses the same list of allowed web files, and only from the cache.
-- The render compares its frames with the three prints. A difference gives the finding `kept-state`: the MP4 is correct, but a snapshot can be different.
+- The render compares its frames with the three prints. A difference gives the finding `kept-state`: the video is correct, but a snapshot can be different.
 
 Timers fire at their own time during a jump, and `Math.random` gets its seed from that time.
 

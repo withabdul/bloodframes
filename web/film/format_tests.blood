@@ -1,0 +1,137 @@
+namespace web.film
+
+const OVERLAY: str = r#"<html><head><style>BASE body{margin:0} #film{position:relative;width:160px;height:80px;overflow:hidden} #a{position:absolute;left:20px;top:10px;width:40px;height:40px;border-radius:12px;background:#ffd23f} #b{position:absolute;left:90px;top:10px;width:50px;height:50px;background:rgba(255,0,0,.5)}</style></head><body>
+<div id="film" data-composition-id="film" data-start="0" data-width="160" data-height="80" data-duration="1" data-no-timeline>MORE<div id="a"></div><div id="b"></div></div></body></html>"#
+
+fn stream(path: str, kind: str, entries: str) -> str needs { std.sys.Process } fails { media.Failure } {
+    media.run_tool("ffprobe", ["-v", "error", "-select_streams", kind.clone(), "-count_frames", "-show_entries", "stream=$entries", "-of", "csv=p=0", path.clone()], 30, path)?.trim()
+}
+
+fn written(dir: std.r#test.TempDir, html: str, name: str, fps: u64) -> str needs { std.sys.Host, std.tasks.Tasks, text.Shaper, script.ScriptHost } fails { std.sys.IoError, std.Malformed, media.Failure, pipeline.RenderError } {
+    let path = dir.join("film.html")?
+    std.sys.write_text(path, html)?
+    let film = Film.open(path, Options { fps })?
+    let output = dir.join(name)?
+    assert film.render(output)?.is_empty()
+    output
+}
+
+fn worst_gap(a: canvas.Image, b: canvas.Image) -> u64 {
+    let worst: u64 = 0
+    for i in 0..a.px.len() { if i % 4 != 3 { worst = std.num.max(worst, std.num.max(a.px[i], b.px[i]).to_u64() - std.num.min(a.px[i], b.px[i]).to_u64()) } }
+    worst
+}
+
+fn mean_gap(a: canvas.Image, b: canvas.Image) -> f64 {
+    let sum: u64 = 0
+    for i in 0..a.px.len() { if i % 4 != 3 { sum += std.num.max(a.px[i], b.px[i]).to_u64() - std.num.min(a.px[i], b.px[i]).to_u64() } }
+    sum.to_f64() / (a.w * a.h * 3).to_f64()
+}
+
+fn frame_of(dir: std.r#test.TempDir, path: str, decoder: [str], over: str) -> canvas.Image needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, media.Failure } {
+    let out = dir.join("frame.png")?
+    let args: Vec<str> = decoder.to_vec()
+    let look = "select=eq(n\\,15),setpts=0,scale=in_color_matrix=bt709:flags=accurate_rnd+full_chroma_int"
+    for a in ["-i", path.clone(), "-filter_complex", if over.is_empty() { "[0:v]$look,format=rgb24" } else { "[0:v]$look,format=gbrap[f];color=black:s=160x80,format=gbrp,geq=$over[b];[b][f]overlay=format=gbrp" }, "-frames:v", "1", out.clone()] { args.push(a.clone()) }
+    make(args)?
+    media.images.decode(out)?
+}
+
+test "WebM and MOV have the codecs, the colours and the pictures of the film" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfformat")?
+        defer dir.close_quiet()
+        make(["-f", "lavfi", "-i", "sine=d=1", dir.join("tone.wav")?])?
+        let html = OVERLAY.replace("BASE", "html{background:#205080}").replace("MORE", "<audio id=\"s\" src=\"tone.wav\" data-start=\"0\"></audio>")
+        let web = written(dir, html, "a.webm", 30)?
+        let master = written(dir, html, "a.mov", 30)?
+        std.r#test.assert_eq("webm", stream(web, "v", "codec_name,pix_fmt,color_range,color_space,color_transfer,color_primaries,nb_read_frames")?, "vp9,yuv420p,tv,bt709,bt709,bt709,30")
+        std.r#test.assert_eq("mov", stream(master, "v", "codec_name,profile,pix_fmt,color_range,color_space,color_transfer,color_primaries,nb_read_frames")?, "prores,HQ,yuv422p10le,tv,bt709,bt709,bt709,30")
+        assert stream(web, "a", "codec_name")? == "opus" && stream(master, "a", "codec_name")? == "pcm_s24le"
+        let film = Film.open(dir.join("film.html")?, Options {})?
+        defer film.close()
+        let shot = film.draw_at(0.5)?
+        for path in [web, master] {
+            assert std.f64.abs(media.video.probe(path)?.duration - 1.0) < 0.05
+            let gap = mean_gap(shot, frame_of(dir, path, [], "")?)
+            assert gap < 2.0
+        }
+    }
+}
+
+test "a film without a background is transparent in WebM and MOV, with clean edges" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfclear")?
+        defer dir.close_quiet()
+        let html = OVERLAY.replace("MORE", "")
+        let web = written(dir, html.replace("BASE", ""), "a.webm", 30)?
+        let master = written(dir, html.replace("BASE", ""), "a.mov", 30)?
+        assert media.run_tool("ffprobe", ["-v", "error", "-show_entries", "stream_tags", web.clone()], 30, web)?.lower().contains("alpha_mode=1")
+        assert stream(master, "v", "profile")? == "4444" && stream(master, "v", "pix_fmt")?.starts_with("yuva444p")
+        for (color, mix) in [("#00a040", "r=0:g=160:b=64"), ("#ffffff", "r=255:g=255:b=255")] {
+            std.sys.write_text(dir.join("ref.html")?, html.replace("BASE", "html{background:$color}"))?
+            let film = Film.open(dir.join("ref.html")?, Options {})?
+            defer film.close()
+            let shot = film.draw_at(0.5)?
+            let from_master = frame_of(dir, master, [], mix)?
+            assert worst_gap(shot, from_master) <= 12 && mean_gap(shot, from_master) < 1.0
+            assert mean_gap(shot, frame_of(dir, web, ["-c:v", "libvpx-vp9"], mix)?) < 2.0
+        }
+        let plain = Film.open(dir.join("film.html")?, Options {})?
+        defer plain.close()
+        assert level(plain.draw_at(0.5)?, 5, 5) == (255, 255, 255)
+    }
+}
+
+test "a film with scripts that becomes transparent later starts again and stays correct" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bflate")?
+        defer dir.close_quiet()
+        let script = "<script>const film = document.getElementById('film'); let n = 0; window.__timelines = { film: { pause() {}, duration: () => 1, totalTime(t) { n += 1; film.style.background = t < 0.8 ? 'rgb(0,0,255)' : 'none'; document.getElementById('a').style.left = 20 + t * 30 + 'px'; } } };</script></body>"
+        let output = written(dir, OVERLAY.replace("BASE", "").replace("MORE", "").replace("</body>", script), "a.mov", 30)?
+        std.r#test.assert_eq("stream", stream(output, "v", "profile,nb_read_frames")?, "4444,30")
+        make(["-i", output, "-vf", "scale=in_color_matrix=bt709,format=rgba", dir.join("f%02d.png")?])?
+        let early = media.images.decode(dir.join("f01.png")?)?
+        let late = media.images.decode(dir.join("f30.png")?)?
+        assert early.px[3] == 255 && level(early, 5, 70).2 > 245
+        assert late.px[3] == 0
+    }
+}
+
+fn delays(path: str) -> Vec<u64> needs { std.sys.Process } fails { media.Failure } {
+    let text = media.run_tool("ffprobe", ["-v", "error", "-show_entries", "packet=duration_time", "-of", "csv=p=0", path.clone()], 30, path)?
+    [std.f64.round((std.num.parse_f64(line.trim().replace(",", "")) ?? 0.0) * 100.0).to_u64() for line in text.lines() if !line.trim().is_empty()]
+}
+
+fn loops_forever(bytes: Vec<u8>) -> bool {
+    let mark = std.bytes.of_str("NETSCAPE2.0\u{3}\u{1}\u{0}\u{0}\u{0}")
+    for at in 0..std.num.max(bytes.len(), mark.len()) - mark.len() { if bytes[at..at + mark.len()].to_vec() == mark { return true } }
+    false
+}
+
+test "a GIF keeps the length and the colours of the film, and loops forever" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfgif")?
+        defer dir.close_quiet()
+        make(["-f", "lavfi", "-i", "sine=d=1", dir.join("tone.wav")?])?
+        let html = OVERLAY.replace("BASE", "@keyframes go { to { translate: 0 20px } } #a { animation: go 1s linear } html{background:linear-gradient(#103050,#80a0c0)}").replace("MORE", "<audio id=\"s\" src=\"tone.wav\" data-start=\"0\"></audio>")
+        for (fps, least, most) in [(30u64, 3u64, 4u64), (24, 4, 5), (50, 2, 2)] {
+            let output = written(dir, html, "a$fps.gif", fps)?
+            let times = delays(output)?
+            std.r#test.assert_eq("frames", times.len(), fps)
+            let sum: u64 = 0
+            for time in times {
+                assert time >= least && time <= most
+                sum += time
+            }
+            std.r#test.assert_eq("length", sum, 100)
+            assert stream(output, "a", "codec_name")?.is_empty()
+            assert loops_forever(std.sys.Fs.read(output)?)
+        }
+        let film = Film.open(dir.join("film.html")?, Options {})?
+        defer film.close()
+        let gap = mean_gap(film.draw_at(0.5)?, frame_of(dir, dir.join("a30.gif")?, [], "")?)
+        assert gap < 4.0
+        for entry in std.sys.Fs.list(dir.join("film.html")?.replace("film.html", ""))? { assert !entry.name.ends_with(".frames") && !entry.name.ends_with(".palette") }
+    }
+}

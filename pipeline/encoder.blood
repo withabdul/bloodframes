@@ -1,28 +1,25 @@
 namespace pipeline
 
-pub struct Encode { width: u64, height: u64, fps: u64, frames: u64, output: str, tracks: Vec<media.sound.Track> = [] }
+pub struct Encode { width: u64, height: u64, fps: u64, frames: u64, output: str, tracks: Vec<media.sound.Track> = [], format: Format = .Mp4, clear: bool = false }
 
 pub fn Encode.seconds(o: Encode) -> f64 { o.frames.to_f64() / o.fps.to_f64() }
 
 fn encoder_command(o: Encode, codec: str) -> std.sys.Command {
     let cmd = std.sys.command("ffmpeg")
     let seconds = o.seconds()
-    let args: Vec<str> = [
-        "-y", "-loglevel", "error",
-        "-f", "rawvideo", "-pix_fmt", "nv12", "-color_range", "tv",
-        "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
-        "-s", "${o.width}x${o.height}", "-r", "${o.fps}", "-i", "-",
-    ]
+    let args: Vec<str> = ["-y", "-loglevel", "error"]
+    for a in input_args(o) { args.push(a.clone()) }
     if !o.tracks.is_empty() {
         for a in media.sound.input_args(o.tracks) { args.push(a.clone()) }
-        for a in ["-filter_complex", media.sound.mix_filter(o.tracks, 1), "-map", "0:v", "-map", "[mix]", "-c:a", "aac", "-b:a", "192k"] { args.push(a.clone()) }
+        for a in ["-filter_complex", media.sound.mix_filter(o.tracks, 1), "-map", "0:v", "-map", "[mix]"] { args.push(a.clone()) }
+        for a in sound_codec(o.format) { args.push(a.clone()) }
     }
-    args.push("-c:v")
-    args.push(codec.clone())
-    for a in codec_args(codec) { args.push(a.clone()) }
-    for a in [
-        "-t", "$seconds", "-movflags", "+faststart", o.output.clone(),
-    ] { args.push(a.clone()) }
+    if o.format == .Gif { for a in gather_args(o) { args.push(a.clone()) } } else {
+        for a in picture_codec(o, codec) { args.push(a.clone()) }
+        for a in ["-t", "$seconds"] { args.push(a.clone()) }
+        if o.format != .Webm { for a in ["-movflags", "+faststart"] { args.push(a.clone()) } }
+        args.push(o.output.clone())
+    }
     for a in args { std.sys.arg(mut cmd, a) }
     cmd
 }
@@ -33,7 +30,7 @@ fn start_encoder(o: Encode, codec: str) -> std.sys.PipeChild needs { std.sys.Pro
 }
 
 pub fn open_encoder(o: Encode) -> std.sys.PipeChild needs { std.sys.Env, std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
-    start_encoder(o, pick_codec())?
+    start_encoder(o, if o.format == .Mp4 { pick_codec() } else { "" })?
 }
 
 fn close_encoder(move encoder: std.sys.PipeChild) -> bool needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
@@ -43,9 +40,9 @@ fn close_encoder(move encoder: std.sys.PipeChild) -> bool needs { std.sys.Proces
     done
 }
 
-pub fn finish_encoder(move encoder: std.sys.PipeChild) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, RenderError } {
+pub fn finish_encoder(move encoder: std.sys.PipeChild, format: Format = .Mp4) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, RenderError } {
     if !close_encoder(move encoder)? {
-        forget_codec()
+        if format == .Mp4 { forget_codec() }
         fail RenderError.Encoder
     }
 }

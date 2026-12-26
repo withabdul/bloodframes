@@ -1,0 +1,32 @@
+namespace pipeline
+
+fn args_for(format: Format, clear: bool, tracks: Vec<media.sound.Track>) -> str {
+    let film = Encode { width: 32, height: 16, fps: 30, frames: 30, output: "a.out", tracks: tracks.clone(), format, clear }
+    " ${std.text.join(encoder_command(film, "libx264").args, " ")} "
+}
+
+test "the end of the output name selects the format" {
+    for (name, format) in [("a.mp4", Format.Mp4), ("b/c.WebM", Format.Webm), ("c.MOV", Format.Mov), ("d.v2.gif", Format.Gif)] { assert format_of(name) == Option.Some(format) }
+    for name in ["", "a", "mp4", "a.mkv", "a.mp4.txt", "é.é", "gif/film"] { assert format_of(name).is_none() }
+}
+
+test "each format has its codecs and its pixels" {
+    let sound: Vec<media.sound.Track> = [media.sound.Track { path: "a.wav", start: 0.0, duration: 1.0 }]
+    let web = args_for(.Webm, false, sound)
+    assert web.contains(" nv12 ") && web.contains(" libvpx-vp9 ") && web.contains(" libopus ") && web.contains(" -row-mt 1 ") && !web.contains("faststart")
+    let overlay = args_for(.Webm, true, [])
+    assert overlay.contains(" bgra ") && overlay.contains("format=yuva420p ") && overlay.contains(" -auto-alt-ref 0 ") && !overlay.contains("-c:a")
+    let master = args_for(.Mov, false, sound)
+    assert master.contains(" bgr0 ") && master.contains(" hq ") && master.contains("format=yuv422p10le ") && master.contains(" pcm_s24le ")
+    assert args_for(.Mov, true, []).contains(" 4444 ") && args_for(.Mov, true, []).contains("format=yuva444p10le ")
+    let loop_film = args_for(.Gif, false, [])
+    assert loop_film.contains(" a.out.frames ") && loop_film.contains(" a.out.palette ") && !loop_film.contains(" a.out ")
+}
+
+test "a missing encoder is known before the render" {
+    provide { std.sys.Host } {
+        assert has_encoder("libvpx-vp9") && has_encoder("libopus") && has_encoder("prores_ks") && has_encoder("ffv1") && has_encoder("gif")
+        assert !has_encoder("bf_no_such_encoder")
+        assert lacks_encoder("libopus").contains("no `libopus` encoder")
+    }
+}

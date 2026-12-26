@@ -12,7 +12,8 @@ test "commands read their options in any order" {
     let .Some(shots) = job_of("snapshot f.html --at 0.5 --at 2 -o s.png") else { fail std.NotFound {} }
     assert shots.snapshot_path(0) == "s-0.5s.png" && shots.snapshot_path(1) != shots.snapshot_path(0)
     let .Some(plain) = job_of("render dir.v1/film.html") else { fail std.NotFound {} }
-    assert plain.output == "dir.v1/film.mp4"
+    assert plain.output.is_empty() && plain.output_beside(plain.film) == "dir.v1/film.mp4" && plain.output_beside("dir.v1/index.html") == "dir.v1/index.mp4"
+    assert job.output_beside("a/film.html") == "out/x.mp4" && (Job { output: "", ..shots.clone() }).output_beside("a/f.html") == "a/f.png"
     let .Some(open) = job_of("render f.html --allow-script-network") else { fail std.NotFound {} }
     assert open.script_network && !open.allow_outside && !plain.script_network
     let .Some(small) = job_of("lint f.html --memory-limit 900") else { fail std.NotFound {} }
@@ -36,4 +37,9 @@ test "wrong commands explain what to do" {
     assert complaint("snapshot a.html").contains("--at 2.5")
     assert complaint("snapshot a.html --at soon").contains("time in seconds")
     assert complaint("lint a.html -o x").contains("no `-o`")
+}
+
+test "a render needs a known output format" {
+    for name in ["x.mp4", "x.WEBM", "x.mov", "x.gif"] { assert job_of("render a.html -o $name").is_some() }
+    for name in ["x", "x.mkv", "out/film.avi"] { assert complaint("render a.html -o $name") == "`$name` has no known output format. End the name with `.mp4`, `.webm`, `.mov` or `.gif`" }
 }

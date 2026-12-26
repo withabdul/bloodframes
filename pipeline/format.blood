@@ -1,0 +1,128 @@
+namespace pipeline
+
+@derive(Copy, Eq, Show)
+pub enum Format { Mp4, Webm, Mov, Gif }
+
+@derive(Copy, Eq, Show)
+pub enum Pixels { Nv12, Opaque, Straight }
+
+pub const FORMATS: str = "`.mp4`, `.webm`, `.mov` or `.gif`"
+pub const FASTEST_GIF: u64 = 50
+
+const TAGS: [str; 6] = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]
+const TO_VIDEO: str = "scale=in_range=pc:out_range=tv:out_color_matrix=bt709:flags=bicubic+accurate_rnd+full_chroma_int"
+const DITHER: str = "bayer:bayer_scale=4:diff_mode=rectangle"
+
+pub fn format_of(path: str) -> Option<Format> {
+    let ending = path.lower()
+    for (name, format) in [(".mp4", Format.Mp4), (".webm", Format.Webm), (".mov", Format.Mov), (".gif", Format.Gif)] {
+        if ending.ends_with(name) { return .Some(format) }
+    }
+    .None
+}
+
+pub fn Format.can_be_clear(format: Format) -> bool { format == .Webm || format == .Mov }
+
+pub fn Encode.pixels(o: Encode) -> Pixels {
+    if o.clear { return .Straight }
+    match o.format {
+        .Mp4 | .Webm => .Nv12
+        .Mov | .Gif => .Opaque
+    }
+}
+
+fn input_args(o: Encode) -> Vec<str> {
+    let args: Vec<str> = ["-f", "rawvideo", "-pix_fmt"]
+    match o.pixels() {
+        .Nv12 => {
+            for a in ["nv12", "-color_range", "tv"] { args.push(a.clone()) }
+            for a in TAGS { args.push(a.clone()) }
+        }
+        .Opaque | .Straight => {
+            for a in [if o.clear { "bgra" } else { "bgr0" }, "-color_range", "pc", "-color_primaries", "bt709", "-color_trc", "bt709"] { args.push(a.clone()) }
+        }
+    }
+    for a in ["-s", "${o.width}x${o.height}", "-r", "${o.fps}", "-i", "-"] { args.push(a.clone()) }
+    args
+}
+
+fn sound_codec(format: Format) -> Vec<str> {
+    match format {
+        .Webm => ["-c:a", "libopus", "-b:a", "128k"]
+        .Mov => ["-c:a", "pcm_s24le"]
+        _ => ["-c:a", "aac", "-b:a", "192k"]
+    }
+}
+
+fn picture_codec(o: Encode, codec: str) -> Vec<str> {
+    match o.format {
+        .Webm => {
+            let args: Vec<str> = ["-c:v", "libvpx-vp9", "-crf", "20", "-b:v", "0", "-deadline", "realtime", "-cpu-used", "5", "-row-mt", "1", "-tile-columns", "2"]
+            if o.clear { for a in ["-auto-alt-ref", "0", "-vf", "$TO_VIDEO,format=yuva420p"] { args.push(a.clone()) } } else { for a in ["-pix_fmt", "yuv420p"] { args.push(a.clone()) } }
+            args
+        }
+        .Mov => ["-c:v", "prores_ks", "-profile:v", if o.clear { "4444" } else { "hq" }, "-vendor", "apl0", "-qscale:v", "2", "-vf", "$TO_VIDEO,format=${if o.clear { "yuva444p10le" } else { "yuv422p10le" }}"]
+        _ => {
+            let args: Vec<str> = ["-c:v", codec.clone()]
+            for a in codec_args(codec) { args.push(a.clone()) }
+            args
+        }
+    }
+}
+
+fn encoders_of(o: Encode) -> Vec<str> {
+    match o.format {
+        .Mp4 => []
+        .Webm => if o.tracks.is_empty() { ["libvpx-vp9"] } else { ["libvpx-vp9", "libopus"] }
+        .Mov => ["prores_ks"]
+        .Gif => ["ffv1", "gif"]
+    }
+}
+
+fn has_encoder(name: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("ffmpeg")
+    for a in ["-hide_banner", "-h", "encoder=$name"] { std.sys.arg(mut cmd, a) }
+    let done = std.sys.Process.run(cmd) catch { std.sys.Nonzero { .. } | std.sys.IoError { .. } => return false }
+    done.stdout.contains("Encoder $name ")
+}
+
+pub fn check_encoders(o: Encode) needs { std.sys.Process, std.sys.Stdio } fails { RenderError } {
+    for name in encoders_of(o) {
+        if has_encoder(name) { continue }
+        std.sys.Stdio.eprintln(lacks_encoder(name))
+        fail RenderError.Encoder
+    }
+}
+
+fn lacks_encoder(name: str) -> str { "Your ffmpeg has no `$name` encoder, which this output format needs. Install a full build with `winget install Gyan.FFmpeg`" }
+
+fn frames_path(output: str) -> str { "$output.frames" }
+fn palette_path(output: str) -> str { "$output.palette" }
+
+pub fn discard_gif_parts(o: Encode) needs { std.sys.Fs } {
+    if o.format != .Gif { return }
+    for path in [frames_path(o.output), palette_path(o.output)] { let _ = try std.sys.Fs.remove(path) }
+}
+
+fn gather_args(o: Encode) -> Vec<str> {
+    [
+        "-filter_complex", "[0:v]split[whole][seen];[seen]palettegen=stats_mode=full:reserve_transparent=0[palette]"
+        "-map", "[whole]", "-c:v", "ffv1", "-level", "3", "-g", "1", "-slices", "16", "-f", "nut", frames_path(o.output)
+        "-map", "[palette]", "-frames:v", "1", "-update", "1", "-c:v", "png", "-f", "image2", palette_path(o.output)
+    ]
+}
+
+pub fn write_gif(o: Encode) needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, RenderError } {
+    let cmd = std.sys.command("ffmpeg")
+    for a in [
+        "-y", "-loglevel", "error", "-f", "nut", "-i", frames_path(o.output), "-f", "image2", "-c:v", "png", "-i", palette_path(o.output)
+        "-lavfi", "[0:v][1:v]paletteuse=dither=$DITHER", "-loop", "0", "-f", "gif", o.output.clone()
+    ] { std.sys.arg(mut cmd, a) }
+    let _ = std.sys.Process.run(cmd) catch {
+        std.sys.Nonzero { output } => {
+            std.sys.Stdio.eprintln(output.stderr)
+            fail RenderError.Encoder
+        }
+        _ => ?
+    }
+}

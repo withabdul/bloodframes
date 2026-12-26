@@ -36,6 +36,7 @@ One element is the composition root. It holds everything that the film shows.
 
 - Give the root the same `width` and `height` in CSS, and `position: relative`.
 - The film shows what is at the top left corner of the page. Set `body { margin: 0 }`.
+- What the film does not paint is white, or transparent in [WebM and MOV](cli.md#transparent-video).
 - The frame rate is not in the file. Use `--fps`, default 30.
 - Text in the file must be UTF-8.
 
@@ -90,7 +91,7 @@ There are no tracks. `data-track-index` is accepted and has no effect. Clips can
 - Scripts cannot control media. `play()` has no effect, and setting `currentTime` is an error. Reading `currentTime` gives the time in the source file, with `data-media-start`, speed and `loop`.
 - `data-color-grading` and `data-hf-audio-fx` give an error.
 
-Paths are relative to the HTML file. A film can use only files in its own folder. See [network.md](network.md).
+Paths are relative to the HTML file. A film can use only files in its own folder. If you render a folder, its `index.html` is the film, and this folder is the limit. See [network.md](network.md).
 
 ### Speed ramps
 

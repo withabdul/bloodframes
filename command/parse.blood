@@ -5,8 +5,15 @@ const USAGE: str = r#"bloodframes turns HTML and CSS into video.
   bloodframes render film.html -o film.mp4 [--fps 30]
   bloodframes snapshot film.html --at 2.5 -o frame.png   (repeat --at for more frames)
   bloodframes lint film.html [--json]
+  A folder in the place of film.html means the index.html in it.
   bloodframes intro [output.mp4] [sound]
   bloodframes --version
+
+The end of the -o name of render selects the format:
+  .mp4    H.264 with AAC sound
+  .webm   VP9 with Opus sound, transparent if the film has no background
+  .mov    ProRes with PCM sound, for editors, transparent in the same way
+  .gif    256 colours, 50 frames per second at most, no sound, no transparency
 
 Options for render, snapshot and lint:
   --fps N           frames per second, 1 to 240 (default 30)
@@ -75,12 +82,15 @@ fn Job.apply(mut job: Job, name: str, value: str) -> Option<str> {
     .None
 }
 
+fn Job.format(job: Job) -> Option<pipeline.Format> { if job.verb == .Render && !job.output.is_empty() { pipeline.format_of(job.output) } else { .Some(.Mp4) } }
+
 fn Job.problem(job: Job) -> Option<str> {
     let verb = verb_name(job.verb)
-    if job.film.is_empty() { return .Some("`bloodframes $verb` needs an HTML file") }
+    if job.film.is_empty() { return .Some("`bloodframes $verb` needs an HTML file, or a folder with `index.html`") }
     if job.verb == .Lint && !job.output.is_empty() { return .Some("`lint` writes no file, so it has no `-o`") }
     if job.json && job.verb != .Lint { return .Some("`--json` works only with `lint`") }
     if job.verb != .Snapshot && !job.times.is_empty() { return .Some("`--at` works only with `snapshot`") }
+    if job.format().is_none() { return .Some("`${job.output}` has no known output format. End the name with ${pipeline.FORMATS}") }
     if job.verb == .Snapshot && job.times.is_empty() { return .Some("`snapshot` needs a time, for example `--at 2.5`") }
     .None
 }
@@ -133,8 +143,12 @@ fn read_command(args: [str]) -> Command {
         if job.apply(name, value) is .Some(message) { return wrong(message) }
     }
     if job.problem() is .Some(message) { return wrong(message) }
-    if job.output.is_empty() { job.output = "${without_extension(job.film)}${if job.verb == .Snapshot { ".png" } else { ".mp4" }}" }
     .Film(job)
+}
+
+fn Job.output_beside(job: Job, entry: str) -> str {
+    if !job.output.is_empty() { return job.output.clone() }
+    "${without_extension(entry)}${if job.verb == .Snapshot { ".png" } else { ".mp4" }}"
 }
 
 fn Job.snapshot_path(job: Job, index: u64) -> str {

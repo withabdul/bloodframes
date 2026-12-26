@@ -1,0 +1,18 @@
+namespace pipeline
+
+pub enum Packed {
+    Ready(Vec<u8>)
+    NeedsAlpha
+}
+
+pub fn pack(move img: canvas.Image, film: Encode) -> Packed {
+    if film.clear {
+        img.straighten()
+        return .Ready(move img.px)
+    }
+    if film.format.can_be_clear() {
+        if img.lets_through() { return .NeedsAlpha }
+        img.lay_on_white()
+    }
+    .Ready(if film.pixels() == .Nv12 { canvas.nv12(img.px, img.w, img.h) } else { move img.px })
+}

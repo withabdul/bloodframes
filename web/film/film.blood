@@ -28,6 +28,7 @@ pub struct Film {
     height: u64
     fps: u64
     frames: u64
+    clear: bool = false
 }
 
 fn read_film(path: str) -> str needs { std.sys.Fs } fails { media.Failure } {
@@ -138,7 +139,7 @@ fn Film.measure(mut film: Film, mut report: web.sources.Report) {
     film.width = c.width
     film.height = c.height
     if c.width == 0 || c.height == 0 { return }
-    if c.width % 2 == 1 || c.height % 2 == 1 { report.add(.Error, "invalid-size", "`data-width` and `data-height` must be even numbers for MP4", file, line) }
+    if c.width % 2 == 1 || c.height % 2 == 1 { report.add(.Error, "invalid-size", "`data-width` and `data-height` must be even numbers for video", file, line) }
     if c.width > LARGEST_SIDE || c.height > LARGEST_SIDE { report.add(.Error, "invalid-size", "`data-width` and `data-height` can be $LARGEST_SIDE at most", file, line) }
     let seconds = film.length()
     if !(seconds > 0.0) { report.add(.Error, "missing-duration", "The composition root needs `data-duration` in seconds", file, line) }
@@ -305,7 +306,7 @@ pub fn Film.picture(film: Film, t: f64, mut outlines: text.Outlines) -> web.pict
 
 fn Film.compose(film: Film, page: web.cascade.Page, styles: Vec<web.style.Style>, shelf: web.compose.Shelf, mut outlines: text.Outlines) -> web.picture.Picture needs { text.Shaper } {
     let tree = web.layout.arrange_with(page, styles, film.fonts, shelf.naturals, film.shapes)
-    let scene = web.compose.Scene { document: page.document, styles, tree, fonts: film.fonts, shelf }
+    let scene = web.compose.Scene { document: page.document, styles, tree, fonts: film.fonts, shelf, clear: film.clear }
     web.compose.compose(scene, film.width, film.height, mut outlines)
 }
 
@@ -367,13 +368,20 @@ pub layer FilmPainter(move film: Film): Painter needs { text.Shaper, script.Scri
     }
 }
 
+fn close_all(scripted: Vec<script.Scripted>) needs { script.ScriptHost } { for s in scripted { s.close() } }
+
 pub fn Film.render(move film: Film, output: str) -> Vec<web.dom.Finding> needs { std.sys.Dns, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, text.Shaper, script.ScriptHost } fails { std.sys.IoError, pipeline.RenderError, media.Failure } {
     if film.pace.spent || film.pace.next > 0 { film.restart(true) }
+    let format = pipeline.format_of(output) ?? .Mp4
     let heard = media.sound.audible(film.tracks.clone(), film.seconds())?
+    if format == .Gif && !heard.is_empty() {
+        std.sys.Stdio.eprintln("The film has sound, but a GIF cannot have sound")
+        heard = []
+    }
     let temporary = media.stretch.paths_for(heard, output)
     defer media.stretch.discard(temporary)
     let tracks = media.stretch.flatten(move heard, output)?
-    let target = pipeline.Encode { width: film.width, height: film.height, fps: film.fps, frames: film.frames, output: output.clone(), tracks: move tracks }
+    let target = pipeline.Encode { width: film.width, height: film.height, fps: film.fps, frames: film.frames, output: output.clone(), tracks: move tracks, format }
     let clips = film.clips.clone()
     let fonts = film.fonts.clone()
     defer fonts.close()
@@ -381,10 +389,10 @@ pub fn Film.render(move film: Film, output: str) -> Vec<web.dom.Finding> needs {
     let all = web.sources.Report { file: film.page.file.clone(), findings: film.findings.clone() }
     let scripted = std.mem.take(mut film.scripted)
     let nodes = film.page.document.nodes.len()
-    let handle: u64 = if scripted.is_empty() { 0 } else { scripted[0].engine.handle }
-    defer { if handle != 0 { script.ScriptHost.close(handle) } }
+    defer close_all(scripted)
     let marks = film.pace.marks.clone()
     let files = film.files.clone()
+    film.clear = format.can_be_clear()
     provide { FilmPainter(move film) } { render_stage(target, move clips, mut scripted, marks, nodes)? }
     for s in scripted { all.add_all(web.nest.located(files, s.report.findings)) }
     all.findings[known..all.findings.len()].to_vec()

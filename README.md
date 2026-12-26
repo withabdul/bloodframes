@@ -1,6 +1,6 @@
 # bloodframes
 
-bloodframes turns HTML into video. You write a film as one HTML file with CSS, JavaScript, GSAP, three.js or canvas, and the program writes an MP4. It does not use a browser: layout, text, painting, WebGL and WebGPU are in one program, written in the [Blood](https://github.com/anomalyco/blood) language. ffmpeg reads and writes the video and the sound.
+bloodframes turns HTML into video. You write a film as one HTML file with CSS, JavaScript, GSAP, three.js or canvas, and the program writes an MP4, WebM, MOV or GIF. It does not use a browser: layout, text, painting, WebGL and WebGPU are in one program, written in the [Blood](https://github.com/anomalyco/blood) language. ffmpeg reads and writes the video and the sound.
 
 The film format is the one of HyperFrames, so many of its films work here. See [Moving from HyperFrames](docs/hyperframes.md).
 
@@ -55,7 +55,7 @@ bloodframes snapshot film.html --at 2 -o frame.png
 bloodframes render film.html -o film.mp4
 ```
 
-`lint` finds problems and writes nothing. `snapshot` writes one picture. `render` writes the film. All options are in the [CLI reference](docs/cli.md).
+`lint` finds problems and writes nothing. `snapshot` writes one picture. `render` writes the film: end the name with `.webm`, `.mov` or `.gif` for another format. All options are in the [CLI reference](docs/cli.md).
 
 More films are in [`skills/bloodframes/examples`](skills/bloodframes/examples) and [`samples`](samples).
 
@@ -71,7 +71,7 @@ More films are in [`skills/bloodframes/examples`](skills/bloodframes/examples) a
 | Canvas | 2D, WebGL 1, WebGL 2 and WebGPU with compute shaders |
 | Media | Pictures, video with transparency, sound with volume and fades, speed ramps |
 | Parts | Nested HTML files with variables |
-| Output | H.264 MP4 with AAC sound, 1 to 240 frames per second |
+| Output | MP4 (H.264), WebM (VP9), MOV (ProRes) and GIF, 1 to 240 frames per second. WebM and MOV can be transparent |
 
 ## Documents
 
