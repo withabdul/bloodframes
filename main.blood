@@ -1,0 +1,24 @@
+namespace bloodframes
+
+pub const DEFAULT_OUTPUT: str = "out/intro.mp4"
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host, ui.WindowHost, std.tasks.PoolTasks } {
+        let args = std.os.args()
+        let output = if args.len() > 0 { args[0].clone() } else { DEFAULT_OUTPUT.clone() }
+        let spec = Spec { width_pt: 960.0, height_pt: 540.0, fps: 30, frames: 180 }
+        render(spec, output, intro) catch {
+            RenderError.Surface => {
+                std.sys.Stdio.eprintln("GPU offscreen surface failed")
+                return 2
+            }
+            RenderError.Encoder => {
+                std.sys.Stdio.eprintln("ffmpeg failed")
+                return 3
+            }
+            _ => ?
+        }
+        std.sys.Stdio.eprintln("wrote $output")
+        0
+    }
+}

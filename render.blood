@@ -1,0 +1,97 @@
+namespace bloodframes
+
+@derive(Copy)
+pub struct Spec { width_pt: f32, height_pt: f32, fps: u64, frames: u64 }
+
+@derive(Copy)
+pub struct Clock { t_ns: u64 }
+
+@derive(Copy, Eq, Show)
+pub enum RenderError { Surface, Encoder }
+
+pub fn frame_time_ns(frame: u64, fps: u64) -> u64 { frame * 1_000_000_000 / fps }
+
+const FRAMES_IN_FLIGHT: u64 = 3
+
+fn write_frame(mut encoder: std.sys.PipeChild, pixels: Vec<u8>, width: u64, height: u64) -> bool needs { std.sys.Process, std.tasks.Tasks } {
+    for band in canvas.nv12_bands(pixels, width, height) {
+        if (try encoder.write_all(band.view_of())) is .Err(_) { return false }
+    }
+    true
+}
+
+fn write_frames(
+    target: Encode,
+    codec: str,
+    drawn: std.sync.Channel<Vec<u8>>,
+    spare: std.sync.Channel<Vec<u8>>,
+) -> bool needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+    defer {
+        drawn.close()
+        spare.close()
+    }
+    let encoder = start_encoder(target, codec)?
+    while (try drawn.recv()) is .Ok(pixels) {
+        if !write_frame(mut encoder, pixels, target.width, target.height) { break }
+        let _ = spare.send(move pixels)
+    }
+    close_encoder(move encoder)?
+}
+
+fn draw_frames(
+    mut window: ui.Window,
+    spec: Spec,
+    draw: |Clock, mut ui.View<u64>| -> (),
+    drawn: std.sync.Channel<Vec<u8>>,
+    spare: std.sync.Channel<Vec<u8>>,
+) needs { ui.WindowHost } fails { RenderError } {
+    let scene = ui.Scene.open<u64>(256, spec.width_pt, spec.height_pt)
+    scene.prefer(.Instant)
+    let size = window.pixel_size().byte_len()
+    for frame in 0..spec.frames {
+        let pixels = if frame < FRAMES_IN_FLIGHT { Vec.filled<u8>(size, 0) } else {
+            spare.recv() catch { _ => fail RenderError.Encoder }
+        }
+        let clock = Clock { t_ns: frame_time_ns(frame, spec.fps) }
+        scene.pending = .Rebuild(.Msg)
+        let kind = scene.step_host_with(clock, mut window, draw)
+        let _ = window.present_offscreen(mut scene, kind, false)
+        if window.read_pixels(mut pixels) != size { fail RenderError.Surface }
+        if drawn.send(move pixels) is .Err(_) { fail RenderError.Encoder }
+    }
+}
+
+pub fn render(
+    spec: Spec,
+    output: str,
+    draw: |Clock, mut ui.View<u64>| -> (),
+) needs { ui.WindowHost, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, RenderError } {
+    let window = ui.Window.open(spec.width_pt, spec.height_pt, "bloodframes", .Dark, .Headless {})
+    defer window.close()
+    if !window.is_open() { fail RenderError.Surface }
+    let blank = ui.Scene.open<u64>(256, spec.width_pt, spec.height_pt)
+    let kind = blank.step_host_with(Clock { t_ns: 0 }, mut window, draw)
+    let _ = window.present_offscreen(mut blank, kind, false)
+    let px = window.pixel_size()
+    if px.is_empty() { fail RenderError.Surface }
+
+    let target = Encode {
+        width: px.w.to_u64(), height: px.h.to_u64(), fps: spec.fps, frames: spec.frames, output: output.clone()
+    }
+    let codec = pick_codec()
+    let drawn = std.sync.Channel.new<Vec<u8>>(FRAMES_IN_FLIGHT)
+    defer drawn.release()
+    let spare = std.sync.Channel.new<Vec<u8>>(FRAMES_IN_FLIGHT)
+    defer spare.release()
+    let (written, outcome) = scope {
+        let writer = fork { try write_frames(target, codec, drawn, spare) }
+        let outcome = try draw_frames(mut window, spec, draw, drawn, spare)
+        drawn.close()
+        (writer.join_ok(), outcome)
+    }
+    if !written? {
+        forget_codec()
+        fail RenderError.Encoder
+    }
+    outcome?
+}

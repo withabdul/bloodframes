@@ -1,0 +1,52 @@
+namespace bloodframes
+
+pub struct Encode { width: u64, height: u64, fps: u64, frames: u64, output: str, audio: str = "", fade_out: f64 = 0.3 }
+
+pub fn encoder_command(o: Encode, codec: str) -> std.sys.Command {
+    let cmd = std.sys.command("ffmpeg")
+    let seconds = o.frames.to_f64() / o.fps.to_f64()
+    let args: Vec<str> = [
+        "-y", "-loglevel", "error",
+        "-f", "rawvideo", "-pix_fmt", "nv12", "-color_range", "tv", "-colorspace", "bt709",
+        "-s", "${o.width}x${o.height}", "-r", "${o.fps}", "-i", "-",
+    ]
+    if !o.audio.is_empty() {
+        let fade = seconds - o.fade_out
+        for a in ["-i", o.audio.clone(), "-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "192k"] { args.push(a.clone()) }
+        args.push("-af")
+        args.push("afade=t=in:d=0.15,afade=t=out:st=$fade:d=${o.fade_out}")
+    }
+    args.push("-c:v")
+    args.push(codec.clone())
+    for a in codec_args(codec) { args.push(a.clone()) }
+    for a in [
+        "-t", "$seconds",
+        "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+        "-movflags", "+faststart", o.output.clone(),
+    ] { args.push(a.clone()) }
+    for a in args { std.sys.arg(mut cmd, a) }
+    cmd
+}
+
+pub fn start_encoder(o: Encode, codec: str) -> std.sys.PipeChild needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
+    if (try std.path.parent(o.output)) is .Ok(folder) { std.sys.Fs.make_dir_all(folder)? }
+    std.sys.spawn_stdin(encoder_command(o, codec))?
+}
+
+pub fn open_encoder(o: Encode) -> std.sys.PipeChild needs { std.sys.Env, std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
+    start_encoder(o, pick_codec())?
+}
+
+pub fn close_encoder(move encoder: std.sys.PipeChild) -> bool needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let result = encoder.close()?
+    let done = result.status is .Code { code: 0 }
+    if !done { std.sys.Stdio.eprintln(result.stderr) }
+    done
+}
+
+pub fn finish_encoder(move encoder: std.sys.PipeChild) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, RenderError } {
+    if !close_encoder(move encoder)? {
+        forget_codec()
+        fail RenderError.Encoder
+    }
+}

@@ -1,0 +1,54 @@
+namespace bloodframes
+
+const CPU_CODEC: str = "libx264"
+const GPU_CODECS: [str; 3] = ["h264_nvenc", "h264_qsv", "h264_amf"]
+
+fn is_known_codec(name: str) -> bool {
+    if name == CPU_CODEC { return true }
+    for codec in GPU_CODECS { if name == codec { return true } }
+    false
+}
+
+fn codec_works(name: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("ffmpeg")
+    for a in ["-loglevel", "error", "-f", "lavfi", "-i", "color=s=320x240:d=0.04:r=25", "-c:v", name.clone(), "-f", "null", "-"] {
+        std.sys.arg(mut cmd, a)
+    }
+    let done: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    done.is_some()
+}
+
+fn detect_codec() -> str needs { std.sys.Process } {
+    for codec in GPU_CODECS { if codec_works(codec) { return codec.clone() } }
+    CPU_CODEC.clone()
+}
+
+fn codec_cache() -> str needs { std.sys.Env } {
+    let base = std.sys.Env.var("LOCALAPPDATA") ?? std.sys.Env.var("HOME") ?? "."
+    std.path.join(std.path.join(base, "bloodframes"), "codec")
+}
+
+pub fn pick_codec() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if std.sys.Env.var("BLOODFRAMES_CODEC") is .Some(chosen) && is_known_codec(chosen) { return chosen.clone() }
+    let cache = codec_cache()
+    if (try std.sys.Fs.read_text(cache)).ok() is .Some(saved) && is_known_codec(saved) { return saved.clone() }
+    let found = detect_codec()
+    if (try std.path.parent(cache)) is .Ok(folder) {
+        let _ = try std.sys.Fs.make_dir_all(folder)
+        let _ = try std.sys.write_text(cache, found)
+    }
+    found
+}
+
+pub fn forget_codec() needs { std.sys.Env, std.sys.Fs } {
+    let _ = try std.sys.Fs.remove(codec_cache())
+}
+
+pub fn codec_args(codec: str) -> Vec<str> {
+    match codec {
+        "h264_qsv" => ["-preset", "veryfast", "-low_power", "1", "-global_quality", "20"]
+        "h264_nvenc" => ["-preset", "p4", "-cq", "20"]
+        "h264_amf" => ["-quality", "speed", "-rc", "cqp", "-qp_i", "20", "-qp_p", "22"]
+        _ => ["-preset", "veryfast", "-crf", "18"]
+    }
+}

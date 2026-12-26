@@ -1,0 +1,178 @@
+namespace canvas
+
+const WHITE: Color = Color { r: 255, g: 255, b: 255 }
+
+fn alpha_at(img: Image, x: u64, y: u64) -> u8 { img.px[(y * img.w + x) * 4 + 3] }
+
+fn square(mut c: Canvas, x: f64, y: f64, size: f64) {
+    c.begin()
+    c.move_to(x, y)
+    c.line_to(x + size, y)
+    c.line_to(x + size, y + size)
+    c.line_to(x, y + size)
+    c.close()
+}
+
+test "fill covers whole and half pixels" {
+    let c = Canvas.new(8, 8)
+    square(mut c, 2.5, 2.0, 3.0)
+    c.fill(WHITE)
+    let img = c.into_image()
+    assert alpha_at(img, 1, 3) == 0
+    assert alpha_at(img, 2, 3) == 128
+    assert alpha_at(img, 3, 3) == 255
+    assert alpha_at(img, 5, 3) == 128
+    assert alpha_at(img, 3, 5) == 0
+}
+
+test "clip limits later fills until restore" {
+    let c = Canvas.new(8, 8)
+    c.save()
+    square(mut c, 0.0, 0.0, 4.0)
+    c.clip()
+    square(mut c, 2.0, 2.0, 4.0)
+    c.fill(WHITE)
+    c.restore()
+    square(mut c, 6.0, 6.0, 1.0)
+    c.fill(WHITE)
+    let img = c.into_image()
+    assert alpha_at(img, 3, 3) == 255
+    assert alpha_at(img, 5, 5) == 0
+    assert alpha_at(img, 6, 6) == 255
+}
+
+test "a path that leaves the canvas still fills the inside" {
+    let c = Canvas.new(8, 8)
+    square(mut c, -20.0, -20.0, 60.0)
+    c.fill(WHITE)
+    let img = c.into_image()
+    assert alpha_at(img, 0, 0) == 255
+    assert alpha_at(img, 7, 7) == 255
+}
+
+test "stroke is centered on its line" {
+    let c = Canvas.new(12, 12)
+    c.begin()
+    c.move_to(3.0, 6.0)
+    c.line_to(9.0, 6.0)
+    c.stroke(WHITE, 2.0)
+    let img = c.into_image()
+    assert alpha_at(img, 6, 5) == 255
+    assert alpha_at(img, 6, 6) == 255
+    assert alpha_at(img, 6, 8) == 0
+}
+
+test "draw_image keeps pixels at whole offsets" {
+    let source = Canvas.new(2, 2)
+    square(mut source, 0.0, 0.0, 1.0)
+    source.fill(WHITE)
+    let img = source.into_image()
+    let c = Canvas.new(6, 6)
+    c.draw_image(img, 3.0, 2.0)
+    let out = c.into_image()
+    assert alpha_at(out, 3, 2) == 255
+    assert alpha_at(out, 4, 2) == 0
+    assert alpha_at(out, 2, 2) == 0
+}
+
+test "a wide curved stroke has no gaps at its joins" {
+    for flip in [1.0f64, -1.0] {
+        let c = Canvas.new(120, 120)
+        c.begin()
+        for i in 0..=20u64 {
+            let a = i.to_f64() * 0.05 * flip
+            c.line_to(60.0 + std.f64.cos(a) * 40.0, 60.0 + std.f64.sin(a) * 40.0)
+        }
+        c.stroke(WHITE, 20.0)
+        let img = c.into_image()
+        for i in 1..100u64 {
+            let a = i.to_f64() * 0.01 * flip
+            let x = 60.0 + std.f64.cos(a) * 48.0
+            let y = 60.0 + std.f64.sin(a) * 48.0
+            assert alpha_at(img, x.to_u64(), y.to_u64()) >= 254
+        }
+    }
+}
+
+test "nv12 uses limited range bt709 levels and bands match the whole frame" {
+    let c = Canvas.new(16, 16)
+    c.vertical_gradient(c.img.h.to_f64(), [(0.0, WHITE), (1.0, WHITE)])
+    let white = nv12(c.img.px, 16, 16)
+    assert white[0] == 235 && white[256] == 128 && white[257] == 128
+    let black = nv12(Canvas.new(16, 16).img.px, 16, 16)
+    assert black[0] == 16 && black[256] == 128 && black[257] == 128
+    let red = Color { r: 255, g: 0, b: 0 }
+    c.vertical_gradient(c.img.h.to_f64(), [(0.0, red), (1.0, red)])
+    let solid = nv12(c.img.px, 16, 16)
+    assert solid[0] >= 62 && solid[0] <= 63
+    assert solid[256] >= 102 && solid[256] <= 103
+    assert solid[257] == 240
+    c.vertical_gradient(c.img.h.to_f64(), [(0.0, red), (1.0, Color { r: 0, g: 40, b: 255 })])
+    let whole = nv12(c.img.px, 16, 16)
+    let joined: Vec<u8> = []
+    provide { std.tasks.PoolTasks } {
+        for band in nv12_bands(c.img.px, 16, 16) { for b in band { joined.push(b) } }
+    }
+    assert joined == whole
+}
+
+test "draw_image blends half transparent images" {
+    let layer = Canvas.new(4, 4)
+    square(mut layer, 0.0, 0.0, 4.0)
+    layer.set_alpha(0.5)
+    layer.fill(WHITE)
+    let img = layer.into_image()
+    let c = Canvas.new(4, 4)
+    square(mut c, 0.0, 0.0, 4.0)
+    c.fill(Color { r: 0, g: 0, b: 0 })
+    c.draw_image(img, 0.0, 0.0)
+    let out = c.into_image()
+    assert alpha_at(out, 1, 1) >= 254
+    assert out.px[20] >= 126 && out.px[20] <= 129
+}
+
+test "soft light keeps black and white and moves midtones toward the source" {
+    assert soft_light(0.0, 1.0) == 0.0
+    assert soft_light(1.0, 0.0) == 1.0
+    assert soft_light(0.5, 0.5) == 0.5
+    let c = Canvas.new(4, 4)
+    c.fill_rect(Color { r: 128, g: 128, b: 128 }, 0.0, 0.0, 4.0, 4.0)
+    c.set_soft_light(true)
+    c.fill_rect(WHITE, 0.0, 0.0, 2.0, 4.0)
+    let img = c.into_image()
+    assert img.px[0] > 170
+    assert img.px[12] == 128
+    assert img.px[3] == 255
+}
+
+test "glow fades from its center and stays inside its rectangle" {
+    let c = Canvas.new(16, 4)
+    c.fill_rect(Color { r: 0, g: 0, b: 0 }, 0.0, 0.0, 16.0, 4.0)
+    c.glow(Glow { x: 0.0, y: 2.0, from: 0.0, to: 12.0, inner: WHITE, inner_alpha: 1.0, outer: WHITE, outer_alpha: 0.0 }, 0.0, 0.0, 8.0, 4.0)
+    let img = c.into_image()
+    assert img.px[0] == 222
+    assert img.px[0] > img.px[16]
+    assert img.px[28] > 0
+    assert img.px[32] == 0
+}
+
+test "flat strokes end at the line and images respect the clip" {
+    let c = Canvas.new(12, 12)
+    c.begin()
+    c.move_to(4.0, 6.0)
+    c.line_to(8.0, 6.0)
+    c.stroke_flat(WHITE, 4.0)
+    assert alpha_at(c.img, 5, 6) == 255
+    assert alpha_at(c.img, 3, 6) == 0
+    let full = Canvas.new(12, 12)
+    full.fill_rect(WHITE, 0.0, 0.0, 12.0, 12.0)
+    let stamp = full.into_image()
+    let d = Canvas.new(12, 12)
+    d.begin()
+    d.rect(2.0, 2.0, 4.0, 4.0)
+    d.clip()
+    d.draw_image(stamp, 0.0, 0.0)
+    assert alpha_at(d.img, 3, 3) == 255
+    assert alpha_at(d.img, 8, 3) == 0
+    assert alpha_at(d.img, 3, 8) == 0
+}
