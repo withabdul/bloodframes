@@ -89,39 +89,37 @@
     return undefined;
   };
 
-  let shaped = false;
-  const shape = () => {
-    const proto = bf.webgl2Prototype();
-    if (shaped) return proto;
-    shaped = true;
+  const NAMES = { webgl: "WebGLRenderingContext", webgl2: "WebGL2RenderingContext" };
+  const shapes = {};
+  const shapeOf = (kind) => {
+    if (shapes[kind]) return shapes[kind];
+    const proto = (shapes[kind] = bf.webglPrototype(kind === "webgl"));
     Object.defineProperties(proto, {
       drawingBufferWidth: { get() { return this.canvas.width; }, configurable: true },
       drawingBufferHeight: { get() { return this.canvas.height; }, configurable: true },
     });
     proto.drawingBufferColorSpace = "srgb";
     proto.unpackColorSpace = "srgb";
-    const type = function WebGL2RenderingContext() { throw new TypeError("Illegal constructor"); };
+    const type = { [NAMES[kind]]: function () { throw new TypeError("Illegal constructor"); } }[NAMES[kind]];
     type.prototype = proto;
     proto.constructor = type;
     for (const name of Object.getOwnPropertyNames(proto)) if (/^[A-Z][A-Z0-9_]+$/.test(name)) type[name] = proto[name];
     return proto;
   };
-  Object.defineProperty(globalThis, "WebGL2RenderingContext", { get: () => shape().constructor, configurable: true });
+  for (const [kind, name] of Object.entries(NAMES)) Object.defineProperty(globalThis, name, { get: () => shapeOf(kind).constructor, configurable: true });
   Object.assign(globalThis, { ImageData, ImageBitmap });
 
-  const refused = (kind, hint) => {
+  const refused = (kind) => {
     const error = bf.unsupported(`\`canvas.getContext("${kind}")\``);
-    error.message += hint;
     error.bfCode = "unsupported-canvas";
     return error;
   };
   bf.context = (canvas, kind, options) => {
     if (kind === "2d") return bf.context2d(canvas, options);
-    if (kind === "webgl" || kind === "experimental-webgl") throw refused(kind, ". Use \"webgl2\"");
-    if (kind !== "webgl2") throw refused(kind, "");
-    shape();
+    if (!Object.hasOwn(NAMES, kind)) throw refused(kind);
+    shapeOf(kind);
     let gl;
-    try { gl = bf.createWebGL2(canvas.width, canvas.height, canvas._id, options); } catch (error) {
+    try { gl = bf.createWebGL(canvas.width, canvas.height, canvas._id, options, kind === "webgl"); } catch (error) {
       bf.report("error", /^WebGL needs/.test(error.message) ? "webgl-missing" : "webgl-error", error.message);
       error.bfReported = true;
       throw error;
