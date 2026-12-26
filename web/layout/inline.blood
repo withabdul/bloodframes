@@ -64,7 +64,7 @@ fn leaded(up: f64, down: f64, height: f64) -> Rise {
 }
 
 fn Work.rise(mut w: Work, scene: Scene, node: u64) -> Rise needs { text.Shaper } {
-    let s = scene.styles[node]
+    let s = scene.style(node)
     let i = w.ink(scene, s)
     let k = w.inks[i]
     leaded(k.ascent, k.descent, s.line_height ?? (k.ascent + k.descent + k.gap))
@@ -72,7 +72,7 @@ fn Work.rise(mut w: Work, scene: Scene, node: u64) -> Rise needs { text.Shaper }
 
 fn Work.part_rise(mut w: Work, scene: Scene, node: u64, part: text.Part) -> Rise needs { text.Shaper } {
     let own = w.rise(scene, node)
-    let s = scene.styles[node]
+    let s = scene.style(node)
     if s.line_height.is_some() { return own }
     let i = w.ink(scene, s)
     if w.inks[i].face == part.look.face { return own }
@@ -85,9 +85,9 @@ fn Work.part_rise(mut w: Work, scene: Scene, node: u64, part: text.Part) -> Rise
 fn Rise.moved(r: Rise, by: f64) -> Rise { Rise { up: r.up - by, down: r.down + by } }
 
 fn Work.own_shift(mut w: Work, scene: Scene, node: u64, size: Rise, line: Option<Rise>) -> f64 needs { text.Shaper } {
-    let s = scene.styles[node]
+    let s = scene.style(node)
     if s.lift is .Baseline { return 0.0 }
-    let above = scene.styles[scene.page.document.nodes[node].parent ?? node]
+    let above = scene.style(scene.page.document.nodes[node].parent ?? node)
     let i = w.ink(scene, above)
     match s.lift {
         .Baseline => 0.0
@@ -109,13 +109,13 @@ fn Work.shift_of(mut w: Work, scene: Scene, node: u64, owner: u64, line: Option<
     let sum = 0.0
     let at = if scene.is_text(node) { scene.page.document.nodes[node].parent } else { Option.Some(node) }
     while at is .Some(here) && here != owner {
-        if !(scene.styles[here].lift is .Baseline) { sum += w.own_shift(scene, here, w.rise(scene, here), line) }
+        if !(scene.style(here).lift is .Baseline) { sum += w.own_shift(scene, here, w.rise(scene, here), line) }
         at = scene.page.document.nodes[here].parent
     }
     sum
 }
 
-fn Scene.hangs_on_line(scene: Scene, node: u64) -> bool { scene.styles[node].lift is .Top | .Bottom }
+fn Scene.hangs_on_line(scene: Scene, node: u64) -> bool { scene.style(node).lift is .Top | .Bottom }
 
 fn Work.atom_rise(mut w: Work, scene: Scene, f: Frag) -> Rise {
     let up = scene.atom_baseline(f) + f.margin.top
@@ -139,11 +139,11 @@ fn edge_width(s: web.style.Style, base: f64, opens: bool) -> f64 {
 fn Scene.gather(scene: Scene, node: u64, mut pieces: Vec<Piece>, mut items: Vec<text.Item>) {
     if scene.page.document.nodes[node].kind is .Text { value } {
         pieces.push(Piece { node, kind: .Text })
-        let s = scene.styles[node]
+        let s = scene.style(node)
         items.push(.Text { value: cased(value, s.text_case), style: text_style(s) })
         return
     }
-    let s = scene.styles[node]
+    let s = scene.style(node)
     if s.display == .None { return }
     if s.position == .Absolute {
         pieces.push(Piece { node, kind: .Out })
@@ -197,11 +197,11 @@ fn Work.run_widths(mut w: Work, scene: Scene, nodes: [u64]) -> Widths needs { te
         let node = run.pieces[i].node
         match run.pieces[i].kind {
             .Atom => {
-                let margin = across(sides(scene.styles[node].margin, 0.0))
+                let margin = across(sides(scene.style(node).margin, 0.0))
                 let one = w.widths(scene, node)
                 atoms.push((i, Widths { min: one.min + margin, max: one.max + margin }))
             }
-            .Open | .Close => run.paragraph.set_width(i, edge_width(scene.styles[node], 0.0, run.pieces[i].kind == .Open))
+            .Open | .Close => run.paragraph.set_width(i, edge_width(scene.style(node), 0.0, run.pieces[i].kind == .Open))
             _ => {}
         }
     }
@@ -228,7 +228,7 @@ fn attach(mut stack: Vec<Open>, mut out: Flow, move f: Frag) {
 }
 
 fn Work.open_inline(mut w: Work, scene: Scene, node: u64, x: f64, baseline: f64, cw: f64, starts: bool) -> Open needs { text.Shaper } {
-    let s = scene.styles[node]
+    let s = scene.style(node)
     let border = sides(s.border, cw)
     let padding = sides(s.padding, cw)
     let margin = sides(s.margin, cw)
@@ -253,7 +253,7 @@ fn Work.close_inline(mut w: Work, scene: Scene, mut stack: Vec<Open>, mut out: F
         f.padding.right = 0.0
     }
     f.w = more(x - (if ends { f.margin.right } else { 0.0 }) - f.x, across(f.border) + across(f.padding))
-    if f.has_waiting && scene.styles[f.node].position != .Static {
+    if f.has_waiting && scene.style(f.node).position != .Static {
         let left = f.border.left
         let above = f.border.top
         let cbw = f.w - across(f.border)
@@ -315,7 +315,7 @@ fn Work.lay_atoms(mut w: Work, scene: Scene, mut run: InlineRun, cw: f64, ch: Op
                 run.paragraph.set_width(i, f.w + across(f.margin))
                 atoms.insert(i, move f)
             }
-            .Open | .Close => run.paragraph.set_width(i, edge_width(scene.styles[node], cw, run.pieces[i].kind == .Open))
+            .Open | .Close => run.paragraph.set_width(i, edge_width(scene.style(node), cw, run.pieces[i].kind == .Open))
             _ => {}
         }
     }
@@ -325,12 +325,12 @@ fn Work.lay_atoms(mut w: Work, scene: Scene, mut run: InlineRun, cw: f64, ch: Op
 @inline(never)
 fn Work.set_lines(mut w: Work, scene: Scene, owner: u64, mut run: InlineRun, move atoms: Map<u64, Frag>, cw: f64, ch: Option<f64>) -> Flow needs { text.Shaper } {
     let out = Flow {}
-    let base = scene.styles[owner]
+    let base = scene.style(owner)
     let share = align_share(base.text_align)
     if run.paragraph.is_blank() {
         for piece in run.pieces {
             if piece.kind != .Out { continue }
-            let x = if scene.styles[piece.node].starts_inline { cw * share } else { 0.0 }
+            let x = if scene.style(piece.node).starts_inline { cw * share } else { 0.0 }
             out.children.push(wait_for(piece.node, x, 0.0, 0.0, 0.0))
         }
         return out
@@ -341,7 +341,7 @@ fn Work.set_lines(mut w: Work, scene: Scene, owner: u64, mut run: InlineRun, mov
     let shortens = (base.ellipsis && base.clip) || base.most_lines > 0
     let fitting = text.Fitting { balanced: base.balanced, most_lines: base.most_lines, ellipsis: if shortens { .Some(text_style(base)) } else { .None } }
     let lifted = false
-    for piece in run.pieces { if (piece.kind == .Open || piece.kind == .Atom) && !(scene.styles[piece.node].lift is .Baseline) { lifted = true } }
+    for piece in run.pieces { if (piece.kind == .Open || piece.kind == .Atom) && !(scene.style(piece.node).lift is .Baseline) { lifted = true } }
     for line in move (if base.balanced || shortens { run.paragraph.fitted_lines(scene.fonts, cw, fitting) } else { run.paragraph.lines(scene.fonts, cw) }) {
         let rise = strut
         for node in opened { rise = rise.with(w.rise(scene, node).moved(if lifted { w.shift_of(scene, node, owner, .None) } else { 0.0 })) }
@@ -365,7 +365,7 @@ fn Work.set_lines(mut w: Work, scene: Scene, owner: u64, mut run: InlineRun, mov
                 if run.pieces[part.item].kind != .Atom || !scene.hangs_on_line(run.pieces[part.item].node) { continue }
                 let .Some(f) = atoms.get_view(part.item) else { continue }
                 let high = f.h + along(f.margin)
-                if scene.styles[f.node].lift is .Top { rise.down = more(rise.down, high - rise.up) } else { rise.up = more(rise.up, high - rise.down) }
+                if scene.style(f.node).lift is .Top { rise.down = more(rise.down, high - rise.up) } else { rise.up = more(rise.up, high - rise.down) }
             }
         }
         let baseline = y + rise.up
@@ -397,7 +397,7 @@ fn Work.set_lines(mut w: Work, scene: Scene, owner: u64, mut run: InlineRun, mov
                     let _ = opened.pop() catch { NotFound => 0 }
                 }
                 .Out => {
-                    let inline = scene.styles[piece.node].starts_inline
+                    let inline = scene.style(piece.node).starts_inline
                     attach(mut stack, mut out, wait_for(piece.node, if inline { x } else { 0.0 }, if inline { y } else { bottom }, 0.0, 0.0))
                 }
                 .Atom => {
@@ -424,7 +424,7 @@ fn Work.set_lines(mut w: Work, scene: Scene, owner: u64, mut run: InlineRun, mov
 
 fn Scene.atom_baseline(scene: Scene, f: Frag) -> f64 {
     let floor = f.h + f.margin.bottom
-    let s = scene.styles[f.node]
+    let s = scene.style(f.node)
     if s.flows_inline { return f.first ?? floor }
     if s.clip { floor } else { f.last ?? floor }
 }

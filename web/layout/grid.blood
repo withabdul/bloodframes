@@ -387,7 +387,7 @@ fn plot(scene: Scene, s: web.style.Style, items: [Item], cw: Option<f64>, ch: Op
     for item in items {
         let pair = (Lane { start: .None, span: 1 }, Lane { start: .None, span: 1 })
         if !scene.is_text(item.node) {
-            let spot = scene.styles[item.node].spot
+            let spot = scene.style(item.node).spot
             pair = (columns.lane(spot.column_start, spot.column_end), rows.lane(spot.row_start, spot.row_end))
         }
         lanes.push(if grid.by_column { (pair.1, pair.0) } else { pair })
@@ -421,7 +421,7 @@ fn Work.column_loads(mut w: Work, scene: Scene, items: [Item], spots: [Spot]) ->
         let one = w.item_widths(scene, items[i].node, false)
         let least = one.min
         if !scene.is_text(items[i].node) {
-            let s = scene.styles[items[i].node]
+            let s = scene.style(items[i].node)
             let margin = across(items[i].margin)
             if !is_auto(s.min_width) || s.clip { if is_auto(s.width) { least = limits(s, s.min_width, s.max_width, .None, items[i].edges_w).low + margin } }
         }
@@ -438,15 +438,15 @@ fn sum_columns(columns: Axis, loads: [Load], gap: f64) -> Widths {
 
 @inline(never)
 fn Scene.grid_plan(scene: Scene, node: u64) -> (Vec<Item>, Plot) {
-    let Gathered { items, .. } = scene.gather_items(node, scene.styles[node], 0.0)
-    let plan = plot(scene, scene.styles[node], items, .None, .None)
+    let Gathered { items, .. } = scene.gather_items(node, scene.style(node), 0.0)
+    let plan = plot(scene, scene.style(node), items, .None, .None)
     (items, plan)
 }
 
 @inline(never)
 fn Work.grid_widths(mut w: Work, scene: Scene, node: u64) -> Widths needs { text.Shaper } {
     let (items, plan) = scene.grid_plan(node)
-    sum_columns(plan.columns, w.column_loads(scene, items, plan.spots), px(scene.styles[node].column_gap, .None) ?? 0.0)
+    sum_columns(plan.columns, w.column_loads(scene, items, plan.spots), px(scene.style(node).column_gap, .None) ?? 0.0)
 }
 
 struct Sheet {
@@ -467,16 +467,16 @@ struct Sheet {
 
 @inline(never)
 fn Work.grid(mut w: Work, scene: Scene, node: u64, cw: f64, ch: Option<f64>, tall: Limits) -> Flow needs { text.Shaper } {
-    let sheet = w.grid_sheet(scene, scene.styles[node], node, cw, ch)
+    let sheet = w.grid_sheet(scene, scene.style(node), node, cw, ch)
     for i in 0..sheet.items.len() { w.grid_cell(scene, mut sheet, i) }
-    sheet.set_rows(scene, scene.styles[node], cw, ch, tall)
+    sheet.set_rows(scene, scene.style(node), cw, ch, tall)
     let out = Flow { empty: false, height: sheet.total }
     for i in 0..sheet.items.len() {
         let f = w.lay_spot(scene, sheet, i)
         sheet.place_spot(scene, i, mut f, mut out)
         store(mut sheet.slots[sheet.items[i].slot], move f)
     }
-    sheet.close(scene, scene.styles[node], cw, mut out)
+    sheet.close(scene, scene.style(node), cw, mut out)
     out
 }
 
@@ -484,7 +484,7 @@ fn Scene.fills_width(scene: Scene, node: u64, side: web.style.Align) -> bool {
     if side != .Stretch || scene.is_picture(node) { return false }
     if scene.is_text(node) { return true }
     let (a, b) = scene.auto_margins(node, true)
-    !a && !b && is_auto(scene.styles[node].width)
+    !a && !b && is_auto(scene.style(node).width)
 }
 
 @inline(never)
@@ -493,7 +493,7 @@ fn Work.grid_sheet(mut w: Work, scene: Scene, s: web.style.Style, node: u64, cw:
     let plan = plot(scene, s, items, .Some(cw), ch)
     let loads = w.column_loads(scene, items, plan.spots)
     let wide = plan.columns.solve(loads, .Some(cw), px(s.column_gap, .Some(cw)) ?? 0.0, s.justify is .Auto | .Stretch, 0.0)
-    let sides_of = [if scene.is_text(item.node) || scene.styles[item.node].justify_self == .Auto { s.justify_items } else { scene.styles[item.node].justify_self } for item in items]
+    let sides_of = [if scene.is_text(item.node) || scene.style(item.node).justify_self == .Auto { s.justify_items } else { scene.style(item.node).justify_self } for item in items]
     let Plot { rows, spots, .. } = move plan
     Sheet { items, slots, outs, spots, rows, wide, sides_of }
 }
@@ -529,7 +529,7 @@ fn Sheet.set_rows(mut g: Sheet, scene: Scene, s: web.style.Style, cw: f64, ch: O
         let size = item.cross + along(item.margin) + extra
         let least = size
         if !scene.is_text(item.node) {
-            let own = scene.styles[item.node]
+            let own = scene.style(item.node)
             if is_auto(own.height) && (own.clip || !is_auto(own.min_height)) { least = limits(own, own.min_height, own.max_height, .None, item.edges_h).low + along(item.margin) }
         }
         loads.push(Load { from: spot.y.to_u64(), to: (spot.y + spot.h).to_u64(), floor: least, min: size, max: size })
@@ -555,12 +555,12 @@ fn Sheet.place(g: Sheet, i: u64) -> web.picture.Rect {
 fn Work.spot_space(mut w: Work, scene: Scene, g: Sheet, i: u64) -> Space needs { text.Shaper } {
     let n = g.items[i].node
     let r = g.place(i)
-    let stretch = scene.is_stretched(g.items[i], true) && !scene.is_picture(n) && (scene.is_text(n) || scene.styles[n].ratio.is_none())
+    let stretch = scene.is_stretched(g.items[i], true) && !scene.is_picture(n) && (scene.is_text(n) || scene.style(n).ratio.is_none())
     let forced: Option<f64> = .None
     if stretch {
         let size = more(r.h - along(g.items[i].margin), 0.0)
         forced = .Some(if scene.is_text(n) { size } else {
-            let own = scene.styles[n]
+            let own = scene.style(n)
             limits(own, own.min_height, own.max_height, .Some(r.h), g.items[i].edges_h).fit(size)
         })
     }
@@ -600,7 +600,7 @@ fn Sheet.place_spot(mut g: Sheet, scene: Scene, i: u64, mut f: Frag, mut out: Fl
 @inline(never)
 fn Sheet.close(mut g: Sheet, scene: Scene, s: web.style.Style, cw: f64, mut out: Flow) {
     for pair in g.outs {
-        let own = scene.styles[pair.0]
+        let own = scene.style(pair.0)
         let fx = share_of(if own.justify_self == .Auto { s.justify_items } else { own.justify_self })
         let fy = share_of(if own.align_self == .Auto { s.align_items } else { own.align_self })
         hold(mut g.slots[pair.1], pair.0, cw * fx, g.total * fy, fx, fy)

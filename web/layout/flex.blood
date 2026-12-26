@@ -61,7 +61,7 @@ fn share_of(mode: web.style.Align) -> f64 {
 
 fn Scene.item(scene: Scene, node: u64, slot: u64, owner: web.style.Style, cw: f64) -> Item {
     if scene.is_text(node) { return Item { node, slot, order: 0, margin: web.box.Sides {}, edges_w: 0.0, edges_h: 0.0, align: owner.align_items } }
-    let s = scene.styles[node]
+    let s = scene.style(node)
     let border = sides(s.border, cw)
     let padding = sides(s.padding, cw)
     Item {
@@ -81,7 +81,7 @@ fn Scene.gather_items(scene: Scene, node: u64, s: web.style.Style, cw: f64) -> G
         if scene.is_flex_item(child) {
             items.push(scene.item(child, slots.len(), s, cw))
             slots.push(.None)
-        } else if !scene.is_text(child) && scene.styles[child].display != .None {
+        } else if !scene.is_text(child) && scene.style(child).display != .None {
             outs.push((child, slots.len()))
             slots.push(.None)
         }
@@ -102,7 +102,7 @@ fn hold(mut slot: Option<Frag>, node: u64, x: f64, y: f64, ax: f64, ay: f64) { s
 
 fn Scene.auto_margins(scene: Scene, node: u64, row: bool) -> (bool, bool) {
     if scene.is_text(node) { return (false, false) }
-    let m = scene.styles[node].margin
+    let m = scene.style(node).margin
     if row { (is_auto(m.left), is_auto(m.right)) } else { (is_auto(m.top), is_auto(m.bottom)) }
 }
 
@@ -111,7 +111,7 @@ fn Scene.is_stretched(scene: Scene, item: Item, row: bool) -> bool {
     if scene.is_text(item.node) { return true }
     let (a, b) = scene.auto_margins(item.node, !row)
     if a || b { return false }
-    let s = scene.styles[item.node]
+    let s = scene.style(item.node)
     is_auto(if row { s.height } else { s.width })
 }
 
@@ -122,7 +122,7 @@ fn Work.fit_width(mut w: Work, scene: Scene, item: Item, cw: f64, ch: Option<f64
         let own = w.widths(scene, item.node)
         return more(own.min, less(own.max, room))
     }
-    let s = scene.styles[item.node]
+    let s = scene.style(item.node)
     let bounds = limits(s, s.min_width, s.max_width, .Some(cw), item.edges_w)
     if stretch { return bounds.fit(room) }
     if scene.is_picture(item.node) {
@@ -143,7 +143,7 @@ fn Work.size_row_item(mut w: Work, scene: Scene, mut item: Item, cw: f64, ch: Op
         item.low = own.min
         return
     }
-    let s = scene.styles[item.node]
+    let s = scene.style(item.node)
     let at = Option.Some(cw)
     let bounds = limits(s, s.min_width, s.max_width, at, item.edges_w)
     let picture = scene.is_picture(item.node)
@@ -173,7 +173,7 @@ fn Work.size_column_item(mut w: Work, scene: Scene, mut item: Item, cw: f64, ch:
         item.low = item.base
         return
     }
-    let s = scene.styles[item.node]
+    let s = scene.style(item.node)
     let bounds = limits(s, s.min_height, s.max_height, ch, item.edges_h)
     let wanted = if px(s.basis, ch) is .Some(v) { Option.Some(v) } else { px(s.height, ch) }
     let auto_low = is_auto(s.min_height) && !s.clip
@@ -208,7 +208,7 @@ fn Work.height_of(mut w: Work, scene: Scene, node: u64, sp: Space) -> f64 needs 
     size.h
 }
 
-fn Scene.styles_wrap(scene: Scene, node: u64) -> bool { scene.page.document.nodes[node].parent is .Some(parent) && scene.styles[parent].wrap }
+fn Scene.styles_wrap(scene: Scene, node: u64) -> bool { scene.page.document.nodes[node].parent is .Some(parent) && scene.style(parent).wrap }
 
 fn Item.clamped(item: Item, v: f64) -> f64 { more(item.low, less(item.high, v)) }
 
@@ -356,7 +356,7 @@ fn Scene.close_lines(scene: Scene, s: web.style.Style, l: Lines, mut g: Gathered
     }
     let ax = share_of(s.justify)
     for pair in g.outs {
-        let own = scene.styles[pair.0].align_self
+        let own = scene.style(pair.0).align_self
         let ay = share_of(if own == .Auto { s.align_items } else { own })
         let main_share = if is_reversed(s) { 1.0 - ax } else { ax }
         let (fx, fy) = if row { (main_share, ay) } else { (ay, main_share) }
@@ -368,17 +368,17 @@ fn Scene.close_lines(scene: Scene, s: web.style.Style, l: Lines, mut g: Gathered
 
 @inline(never)
 fn Work.flex(mut w: Work, scene: Scene, node: u64, cw: f64, ch: Option<f64>, tall: Limits) -> Flow needs { text.Shaper } {
-    let row = is_row(scene.styles[node])
-    let wrap = scene.styles[node].wrap
-    let g = scene.gather_items(node, scene.styles[node], cw)
+    let row = is_row(scene.style(node))
+    let wrap = scene.style(node).wrap
+    let g = scene.gather_items(node, scene.style(node), cw)
     for i in 0..g.items.len() {
         if row { w.size_row_item(scene, mut g.items[i], cw, ch) } else { w.size_column_item(scene, mut g.items[i], cw, ch, wrap) }
     }
-    let l = main_lines(scene.styles[node], mut g.items, cw, ch, tall)
+    let l = main_lines(scene.style(node), mut g.items, cw, ch, tall)
     if row { for i in 0..g.items.len() { w.measure_cross(scene, mut g.items[i], cw, ch) } }
-    l.set_cross(scene.styles[node], g.items, cw, ch, tall)
-    for r in l.rows { w.place_row(scene, scene.styles[node], mut g.items, r, l.main_room, l.main_gap, cw, ch, mut g.slots) }
-    scene.close_lines(scene.styles[node], l, mut g, cw, ch, tall)
+    l.set_cross(scene.style(node), g.items, cw, ch, tall)
+    for r in l.rows { w.place_row(scene, scene.style(node), mut g.items, r, l.main_room, l.main_gap, cw, ch, mut g.slots) }
+    scene.close_lines(scene.style(node), l, mut g, cw, ch, tall)
 }
 
 fn first_baseline(items: [Item], r: Row, slots: [Option<Frag>], row: bool) -> Option<f64> {
@@ -420,7 +420,7 @@ fn Scene.stretch_item(scene: Scene, s: web.style.Style, mut item: Item, line_cro
         item.cross = size
         return stretch
     }
-    let own = scene.styles[item.node]
+    let own = scene.style(item.node)
     item.cross = if row { limits(own, own.min_height, own.max_height, ch, item.edges_h).fit(size) } else { limits(own, own.min_width, own.max_width, .Some(cw), item.edges_w).fit(size) }
     stretch
 }
@@ -470,7 +470,7 @@ fn Work.place_row(mut w: Work, scene: Scene, s: web.style.Style, mut items: Vec<
 
 fn Scene.minds_height(scene: Scene, node: u64) -> bool {
     if scene.is_text(node) { return false }
-    let s = scene.styles[node]
+    let s = scene.style(node)
     is_relative(s.height) || is_relative(s.min_height) || is_relative(s.max_height) || is_relative(s.basis)
 }
 

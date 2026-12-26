@@ -54,7 +54,7 @@ fn Scene.is_picture(scene: Scene, node: u64) -> bool {
 fn Scene.is_text(scene: Scene, node: u64) -> bool { scene.page.document.nodes[node].kind is .Text { .. } }
 
 fn Scene.holds_absolute(scene: Scene, node: u64) -> bool {
-    holds_absolute(scene.styles[node])
+    holds_absolute(scene.style(node))
 }
 
 pub fn holds_fixed(s: web.style.Style) -> bool {
@@ -65,7 +65,7 @@ pub fn holds_absolute(s: web.style.Style) -> bool { s.position != .Static || hol
 
 fn Scene.is_blank_text(scene: Scene, node: u64) -> bool {
     if scene.page.document.nodes[node].kind is .Text { value } {
-        if scene.styles[node].white_space is .Pre | .PreWrap { return value.is_empty() }
+        if scene.style(node).white_space is .Pre | .PreWrap { return value.is_empty() }
         for b in std.bytes.of_str(value) { if !(b == 32 || (b >= 9 && b <= 13)) { return false } }
         return true
     }
@@ -73,7 +73,7 @@ fn Scene.is_blank_text(scene: Scene, node: u64) -> bool {
 }
 
 fn Work.natural(mut w: Work, scene: Scene, node: u64) -> web.box.Natural {
-    let s = scene.styles[node]
+    let s = scene.style(node)
     let found = w.own_natural(scene, node)
     let .Some(ratio) = s.ratio else { return found }
     if s.ratio_or_auto && found.width > 0.0 && found.height > 0.0 { return found }
@@ -130,7 +130,7 @@ fn picture_size(n: web.box.Natural, k: Known) -> (f64, f64) {
 
 @inline(never)
 fn Work.picture_box(mut w: Work, scene: Scene, node: u64, sp: Space) -> (f64, f64) {
-    let s = scene.styles[node]
+    let s = scene.style(node)
     let border = sides(s.border, sp.cb_w)
     let padding = sides(s.padding, sp.cb_w)
     let ew = across(border) + across(padding)
@@ -157,7 +157,7 @@ fn Work.widths(mut w: Work, scene: Scene, node: u64) -> Widths needs { text.Shap
 
 fn Work.find_widths(mut w: Work, scene: Scene, node: u64) -> Widths needs { text.Shaper } {
     if scene.is_text(node) { return w.run_widths(scene, [node]) }
-    let s = scene.styles[node]
+    let s = scene.style(node)
     let edges = across(sides(s.border, 0.0)) + across(sides(s.padding, 0.0))
     let bounds = limits(s, s.min_width, s.max_width, .None, edges)
     if scene.is_picture(node) {
@@ -181,7 +181,7 @@ fn Work.find_widths(mut w: Work, scene: Scene, node: u64) -> Widths needs { text
 
 @inline(never)
 fn Work.free_picture(mut w: Work, scene: Scene, node: u64, sp: Space, edges: f64) -> f64 {
-    let s = scene.styles[node]
+    let s = scene.style(node)
     let eh = along(sides(s.border, 0.0)) + along(sides(s.padding, 0.0))
     let known = Known {
         width: if px(s.width, .None) is .Some(v) { .Some(outer(s, v, edges) - edges) } else { .None }
@@ -194,7 +194,7 @@ fn Work.free_picture(mut w: Work, scene: Scene, node: u64, sp: Space, edges: f64
 }
 
 fn Work.content_widths(mut w: Work, scene: Scene, node: u64) -> Widths needs { text.Shaper } {
-    let s = scene.styles[node]
+    let s = scene.style(node)
     let children = scene.page.document.nodes[node].children
     let out = Widths { min: 0.0, max: 0.0 }
     if s.containment != .None { return out }
@@ -225,7 +225,7 @@ fn Work.content_widths(mut w: Work, scene: Scene, node: u64) -> Widths needs { t
                 out = wider(out, w.run_widths(scene, run))
                 run.clear()
                 let one = w.widths(scene, child)
-                let margin = across(sides(scene.styles[child].margin, 0.0))
+                let margin = across(sides(scene.style(child).margin, 0.0))
                 out = wider(out, Widths { min: one.min + margin, max: one.max + margin })
             }
         }
@@ -238,7 +238,7 @@ fn wider(a: Widths, b: Widths) -> Widths { Widths { min: more(a.min, b.min), max
 fn Work.item_widths(mut w: Work, scene: Scene, child: u64, along_row: bool) -> Widths needs { text.Shaper } {
     let one = w.widths(scene, child)
     if scene.is_text(child) { return one }
-    let s = scene.styles[child]
+    let s = scene.style(child)
     let edges = across(sides(s.border, 0.0)) + across(sides(s.padding, 0.0))
     if along_row && px(s.basis, .None) is .Some(v) {
         let base = limits(s, s.min_width, s.max_width, .None, edges).fit(outer(s, v, edges))

@@ -81,9 +81,11 @@ struct Work {
 @derive(Copy, Eq)
 enum Sort { Skip, Out, Inline, Block }
 
+fn Scene.style(scene: Scene, node: u64) -> view web.style.Style { scene.styles[node] }
+
 fn Scene.sort_of(scene: Scene, node: u64) -> Sort {
     if scene.is_text(node) { return .Inline }
-    let s = scene.styles[node]
+    let s = scene.style(node)
     if s.display == .None { return .Skip }
     if s.position == .Absolute { return .Out }
     if s.flows_inline { return .Inline }
@@ -101,7 +103,7 @@ fn Scene.holds_block(scene: Scene, node: u64) -> bool {
 
 fn Scene.is_flex_item(scene: Scene, node: u64) -> bool {
     if scene.is_text(node) { return !scene.is_blank_text(node) }
-    let s = scene.styles[node]
+    let s = scene.style(node)
     s.display != .None && s.position != .Absolute
 }
 
@@ -117,7 +119,7 @@ fn wait_for(node: u64, x: f64, y: f64, ax: f64, ay: f64) -> Frag {
 
 fn Scene.nudge(scene: Scene, node: u64, cb_w: f64, cb_h: Option<f64>) -> (f64, f64) {
     if scene.is_text(node) { return (0.0, 0.0) }
-    let s = scene.styles[node]
+    let s = scene.style(node)
     if s.position != .Relative { return (0.0, 0.0) }
     let at = Option.Some(cb_w)
     let dx = if px(s.inset.left, at) is .Some(v) { v } else if px(s.inset.right, at) is .Some(v) { -v } else { 0.0 }
@@ -130,14 +132,14 @@ struct Fitted { w: f64, ew: f64, eh: f64, fixed: Option<f64>, by_width: Option<f
 
 @inline(never)
 fn Scene.framed(scene: Scene, node: u64, cb_w: f64) -> Frag {
-    let s = scene.styles[node]
+    let s = scene.style(node)
     let margin = sides(s.margin, cb_w)
     Frag { node, border: sides(s.border, cb_w), padding: sides(s.padding, cb_w), margin, top: Strut.of(margin.top), bottom: Strut.of(margin.bottom) }
 }
 
 @inline(never)
 fn Work.fit_box(mut w: Work, scene: Scene, node: u64, sp: Space, f: Frag) -> Fitted needs { text.Shaper } {
-    let s = scene.styles[node]
+    let s = scene.style(node)
     let ew = across(f.border) + across(f.padding)
     let eh = along(f.border) + along(f.padding)
     let wide = limits(s, s.min_width, s.max_width, .Some(sp.cb_w), ew)
@@ -162,7 +164,7 @@ fn Work.fit_box(mut w: Work, scene: Scene, node: u64, sp: Space, f: Frag) -> Fit
 
 @inline(never)
 fn Scene.close_box(scene: Scene, mut f: Frag, mut flow: Flow, b: Fitted) {
-    let s = scene.styles[f.node]
+    let s = scene.style(f.node)
     if s.containment == .Size { flow.height = 0.0 }
     f.h = b.fixed ?? b.tall.fit(more(b.by_width ?? 0.0, flow.height + b.eh))
     let ox = f.border.left + f.padding.left
@@ -193,7 +195,7 @@ fn Scene.close_box(scene: Scene, mut f: Frag, mut flow: Flow, b: Fitted) {
 
 fn Work.fill(mut w: Work, scene: Scene, node: u64, b: Fitted) -> Flow needs { text.Shaper } {
     let cw = more(b.w - b.ew, 0.0)
-    let display = scene.styles[node].display
+    let display = scene.style(node).display
     if display == .Flex { return w.flex(scene, node, cw, b.ch, content_limits(b.tall, b.eh)) }
     if display == .Grid { return w.grid(scene, node, cw, b.ch, content_limits(b.tall, b.eh)) }
     if display == .Inline { w.note(scene, node, .Warning, "block-in-inline", "An inline element holds a block element, so it is laid out as a block") }
@@ -217,7 +219,7 @@ fn Work.lay(mut w: Work, scene: Scene, node: u64, sp: Space) -> Frag needs { tex
         let cb = (f.w - across(f.border), f.h - along(f.border))
         let left = f.border.left
         let top = f.border.top
-        f.has_waiting = w.settle(scene, mut f, -left, -top, cb.0, cb.1, holds_fixed(scene.styles[node]))
+        f.has_waiting = w.settle(scene, mut f, -left, -top, cb.0, cb.1, holds_fixed(scene.style(node)))
     }
     f
 }
@@ -252,7 +254,7 @@ fn Work.flow(mut w: Work, scene: Scene, owner: u64, cw: f64, ch: Option<f64>, op
         pending = pending.with(f.top)
         let hidden = out.empty && open_top
         let y = out.height + (if hidden { 0.0 } else { pending.sum() })
-        let s = scene.styles[child]
+        let s = scene.style(child)
         let free = more(cw - f.w - across(f.margin), 0.0)
         let shift = if is_auto(s.margin.left) { if is_auto(s.margin.right) { free * 0.5 } else { free } } else { 0.0 }
         let (dx, dy) = scene.nudge(child, cw, ch)
@@ -298,7 +300,7 @@ fn Work.settle(mut w: Work, scene: Scene, mut f: Frag, ox: f64, oy: f64, cbw: f6
     for i in 0..f.children.len() {
         if !f.children[i].has_waiting { continue }
         if f.children[i].waiting is .Some(at) {
-            if !holds_all && scene.styles[f.children[i].node].fixed {
+            if !holds_all && scene.style(f.children[i].node).fixed {
                 left = true
                 continue
             }
@@ -322,7 +324,7 @@ fn free_margins(space: f64, low: bool, high: bool, only_start: bool) -> f64 {
 }
 
 fn Work.place_absolute(mut w: Work, scene: Scene, node: u64, sx: f64, sy: f64, at: Waiting, cbw: f64, cbh: f64) -> Frag needs { text.Shaper } {
-    let s = scene.styles[node]
+    let s = scene.style(node)
     let bw = Option.Some(cbw)
     let bh = Option.Some(cbh)
     let margin = sides(s.margin, cbw)
@@ -378,7 +380,7 @@ fn Work.arrange(mut w: Work, scene: Scene) -> web.box.Tree needs { text.Shaper }
     let (width, height) = if page.clock.composition is .Some(c) { (c.width.to_f64(), c.height.to_f64()) } else { (0.0f64, 0.0f64) }
     let root = page.document.root
     let boxes: Vec<web.box.Box> = []
-    if scene.styles[root].display != .None {
+    if scene.style(root).display != .None {
         let f = w.lay(scene, root, Space { cb_w: width, cb_h: .Some(height) })
         f.x = f.margin.left
         f.y = f.margin.top
