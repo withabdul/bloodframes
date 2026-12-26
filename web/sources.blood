@@ -35,6 +35,27 @@ pub fn from_sheet(sheet: str, url: str) -> str {
 }
 
 fn next_url(text: str, from: u64) -> Option<(u64, u64)> {
+    let called = next_call(text, from)
+    let .Some(named) = next_import(text, from) else { return called }
+    if called is .Some(other) && other.0 < named.0 { called } else { .Some(named) }
+}
+
+fn next_import(text: str, from: u64) -> Option<(u64, u64)> {
+    let at = from
+    while true {
+        let word = text.find_from("@import", at) catch { NotFound => return .None }
+        let start = word + 7
+        while start < text.len() && (text.byte(start) == 32 || text.byte(start) == 10 || text.byte(start) == 13 || text.byte(start) == 9) { start += 1 }
+        if start < text.len() && (text.byte(start) == 34 || text.byte(start) == 39) {
+            let end = web.css.quoted_end(text, start)
+            return if end <= text.len() && end > start + 1 { .Some((start, end)) } else { .None }
+        }
+        at = start
+    }
+    .None
+}
+
+fn next_call(text: str, from: u64) -> Option<(u64, u64)> {
     let open = text.find_from("url(", from) catch { NotFound => return .None }
     let end = web.css.closing_paren(text, open + 3)
     if end >= text.len() { .None } else { .Some((open + 4, end)) }
@@ -73,33 +94,36 @@ fn read_sheet(store: media.assets.Store, href: str) -> str needs { std.sys.Env, 
 
 const MOST_IMPORTS: u64 = 64
 
-fn add_sheet(store: media.assets.Store, move sheet: web.css.Sheet, home: str, mut out: Vec<web.css.Sheet>, mut report: Report) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } {
-    if !home.is_empty() { for i in 0..sheet.imports.len() { sheet.imports[i].href = from_sheet(home, sheet.imports[i].href) } }
-    for wanted in sheet.imports {
-        if out.len() >= MOST_IMPORTS { break }
-        let href = wanted.href.clone()
-        match try read_sheet(store, href) {
+fn add_sheet(store: media.assets.Store, move sheet: web.css.Sheet, mut chain: Vec<str>, mut out: Vec<web.css.Sheet>, mut report: Report) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } {
+    let wanted = std.mem.take(mut sheet.imports)
+    chain.push(sheet.file.clone())
+    for one in wanted {
+        let is_known = chain.contains(one.href)
+        for old in out { if old.file == one.href { is_known = true } }
+        if is_known || out.len() + chain.len() >= MOST_IMPORTS { continue }
+        match try read_sheet(store, one.href) {
             .Ok(css) => {
-                let inner = web.css.Sheet.parse(rebased(css, store.address(href)), href, 1)
-                inner.limit_to(wanted.when)
-                let known = false
-                for old in out { if old.file == href { known = true } }
-                if !known { add_sheet(store, move inner, store.address(href), mut out, mut report) }
+                let inner = web.css.Sheet.parse(rebased(css, store.address(one.href)), one.href, 1)
+                inner.limit_to(one.when)
+                add_sheet(store, move inner, mut chain, mut out, mut report)
+                sheet.imports.push(one.clone())
             }
-            .Err(failure) => report.failed(failure, href, sheet.file, wanted.line)
+            .Err(failure) => report.failed(failure, one.href, sheet.file, one.line)
         }
     }
+    chain.truncate(chain.len() - 1)
     out.push(move sheet)
 }
 
 pub fn sheets(store: media.assets.Store, document: web.dom.Document, mut report: Report) -> Vec<web.css.Sheet> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } {
     let out: Vec<web.css.Sheet> = []
+    let chain: Vec<str> = []
     for source in web.cascade.sheet_sources(document) {
         match source {
-            .Embedded { text: css, line } => add_sheet(store, web.css.Sheet.parse(css, report.file, line), "", mut out, mut report)
+            .Embedded { text: css, line } => add_sheet(store, web.css.Sheet.parse(css, report.file, line), mut chain, mut out, mut report)
             .Linked { href, line } => {
                 match try read_sheet(store, href) {
-                    .Ok(css) => add_sheet(store, web.css.Sheet.parse(rebased(css, store.address(href)), href, 1), store.address(href), mut out, mut report)
+                    .Ok(css) => add_sheet(store, web.css.Sheet.parse(rebased(css, store.address(href)), href, 1), mut chain, mut out, mut report)
                     .Err(failure) => report.failed(failure, href, report.file.clone(), line)
                 }
             }

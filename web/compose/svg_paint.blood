@@ -198,7 +198,6 @@ fn collect_letters(s: Scene, node: u64, frame: web.picture.Rect, mut chunks: Vec
     let dx = first_size(s, node, "dx", frame.w) ?? 0.0
     let dy = first_size(s, node, "dy", frame.h) ?? 0.0
     if chunks.is_empty() || x.is_some() || y.is_some() || dx != 0.0 || dy != 0.0 { chunks.push(Chunk { x, y, dx, dy, items: [] }) }
-    let last = chunks.len() - 1
     for child in s.document.nodes[node].children {
         if s.document.nodes[child].kind is .Text { value } { chunks[chunks.len() - 1].items.push(Letters { node: child, value: value.clone() }) } else if s.document.tag(child) == "tspan" || s.document.tag(child) == "a" { collect_letters(s, child, frame, mut chunks) }
     }

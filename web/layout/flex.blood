@@ -428,8 +428,8 @@ fn Scene.stretch_item(scene: Scene, s: web.style.Style, mut item: Item, line_cro
 fn Work.lay_item(mut w: Work, scene: Scene, mut item: Item, row: bool, stretch: bool, cw: f64, ch: Option<f64>) -> Frag needs { text.Shaper } {
     if !row { return w.lay(scene, item.node, Space { cb_w: cw, cb_h: ch, w: .Some(item.cross), h: .Some(item.main) }) }
     let same = if item.frag is .Some(f) { std.f64.abs(f.h - item.cross) < 0.001 && !(stretch && scene.has_relative_child(item.node)) } else { false }
-    if same && item.frag.take() is .Some(kept) { return kept }
-    item.frag = .None
+    let held = item.frag.take()
+    if same { if move held is .Some(kept) { return kept } }
     let forced: Option<f64> = if stretch || scene.is_picture(item.node) { .Some(item.cross) } else { .None }
     w.lay(scene, item.node, Space { cb_w: cw, cb_h: ch, w: .Some(item.main), h: forced })
 }

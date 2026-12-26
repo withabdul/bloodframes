@@ -77,7 +77,7 @@ fn path_cut(args: str) -> Option<web.style.Cut> {
     let text = parts[parts.len() - 1].clone()
     if !text.starts_with("\"") && !text.starts_with("'") { return .None }
     let inner = unquote(text)
-    let steps = web.svg_path.parse(inner) catch { _ => return .None }
+    let steps = web.svg_path.parse(inner) catch { web.svg_path.PathError.Syntax { .. } => return .None }
     .Some(.Path { text: inner, steps, even_odd: rule ?? false })
 }
 

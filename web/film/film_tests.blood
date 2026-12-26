@@ -22,6 +22,7 @@ test "sheet addresses follow the sheet, not the film" {
     assert web.sources.from_sheet("css/a.css", "https://e.test/x.png") == "https://e.test/x.png"
     assert web.sources.from_sheet("css/a.css", "data:image/png;base64,AA") == "data:image/png;base64,AA"
     assert web.sources.from_sheet("https://e.test/c/a.css", "x.png") == "https://e.test/c/x.png"
+    assert web.sources.rebased("@import 'a.css'; @import url(b.css); @import", "c/s.css") == "@import \"c/a.css\"; @import url(\"c/b.css\"); @import"
     assert web.sources.rebased("a { background: url( 'x.png' ) } b { color: red }", "c/s.css") == "a { background: url(\"c/x.png\") } b { color: red }"
     assert web.sources.urls_in("url(a.png), url(\"b.png\")").len() == 2
 }
@@ -115,5 +116,27 @@ window.__timelines = { film: { pause() {}, duration: () => 1, totalTime(t) { img
         let offline = Film.open(path, Options { rules: media.assets.Rules { offline: true } })?
         assert has(offline, "asset", 3)
         offline.close()
+    }
+}
+
+test "imported sheets load once, in order, from their own folder" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfimport")?
+        defer dir.close_quiet()
+        std.sys.Fs.make_dir_all(dir.join("css")?)?
+        std.sys.write_text(dir.join("css/a.css")?, "@import url(b.css); @import 'c.css' (min-width: 5000px); #x { width: 20px }")?
+        std.sys.write_text(dir.join("css/b.css")?, "@import \"a.css\"; #x { width: 10px; height: 30px }")?
+        std.sys.write_text(dir.join("css/c.css")?, "#x { height: 99px }")?
+        let path = dir.join("film.html")?
+        std.sys.write_text(path, "<html><head><style>@import 'css/a.css'; #x { opacity: 0.5 }</style></head><body><div id=film data-composition-id=film data-width=160 data-height=80 data-duration=1><div id=x></div></div></body></html>")?
+        let film = Film.open(path, Options {})?
+        defer film.close()
+        assert !film.has_errors() && film.page.sheets.len() == 4
+        let styles = film.page.at(0.0)
+        for node in film.page.order {
+            if film.page.document.attr(node, "id") != Option.Some("x") { continue }
+            let s = styles[node]
+            assert s.width is .Px(w) && w == 20.0 && s.height is .Px(h) && h == 30.0 && s.opacity == 0.5
+        }
     }
 }

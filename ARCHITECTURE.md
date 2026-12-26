@@ -48,6 +48,17 @@ Timers fire at their own time during a jump, and `Math.random` gets its seed fro
 
 SVG shapes have one source: `web.compose.shape_steps`. The painter uses it, and `getBBox`, `getTotalLength` and `getPointAtLength` ask for it.
 
+## CSS, layout and paint
+
+- `web.css.Draft` reads and mixes each property. `web.cascade` finds the winning rules. `script/computed.blood` writes a value back as text, so GSAP can animate it. A new property needs these three places, and its name in `script/js/style.js`.
+- `@media` and `@supports` keep their rules in `Rule.when`. `Page.fit_sheets` compares them with the size of the film, not with a window. A nested rule becomes a usual rule with `:is(parent)`.
+- Container units need the layout first. `web.layout.settle_containers` lays out the page, sends the container sizes to the cascade, and repeats until the sizes stay the same, but not more than eight times. A page without containers skips this step.
+- Grid layout is in `web/layout/grid.blood`. The recursive layout functions keep small stack frames, because a page can have 512 levels. They read a style with `Scene.style`, which does not copy it.
+- An element with a 3D transform becomes a `Warp` layer: the painter draws it flat, then casts it with a 3×3 matrix. Elements in one `preserve-3d` space are sorted by the depth of their center. Planes that cut each other are not split.
+- Masks, backdrop filters and warps are effects of a layer. A layer without effects takes the old path and costs nothing more.
+
+What the engine does not know stays a finding. Examples are `@container`, `@property`, `<filter>`, `<pattern>`, `<textPath>`, `zoom`, `ch`, `text-indent` and subgrid.
+
 ## Threads and runtimes
 
 - One JavaScript runtime makes all shots, in time order, on the main thread. It runs on a fiber, so a script can ask Blood a question and wait for the answer.
