@@ -29,7 +29,7 @@ fn Scripted.read_program(mut s: Scripted, node: u64, module: bool) -> Option<Pro
 }
 
 fn Scripted.read_code(s: Scripted, url: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { media.Failure } {
-    let path = s.store.locate("", url)?
+    let path = s.assets.store.locate("", url)?
     std.sys.Fs.read_text(path) catch { _ => fail media.Failure { source: url.clone(), reason: "the script is not readable UTF-8 text" } }
 }
 

@@ -35,7 +35,7 @@ fn stage_count(film: pipeline.Encode, first: u64, size: u64) -> u64 {
 
 fn stage_size(scripted: Vec<script.Scripted>) -> u64 needs { script.ScriptHost } {
     let bytes: u64 = 0
-    for s in scripted { bytes += script.ScriptHost.canvas_bytes(s.handle) }
+    for s in scripted { bytes += script.ScriptHost.canvas_bytes(s.engine.handle) }
     if bytes == 0 { STAGE_BATCH } else { std.num.clamp(CANVAS_MEMORY / (bytes * 2), 1, STAGE_BATCH) }
 }
 

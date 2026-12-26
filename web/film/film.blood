@@ -85,12 +85,12 @@ pub fn Film.from_text(html: str, path: str, store: media.assets.Store, fps: u64)
     film
 }
 
-fn Film.with_scripts(move s: script.Scripted, fps: u64, mut report: web.sources.Report) -> Film needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } {
+fn Film.with_scripts(move s: script.Scripted, fps: u64, mut report: web.sources.Report) -> Film needs { text.Shaper, script.ScriptHost } {
     let page = s.page.clone()
-    let fonts = s.fonts.clone()
-    let found = s.media.clone()
-    let shelf = s.shelves.shelf.clone()
-    let stills = std.mem.take(mut s.shelves.stills)
+    let fonts = s.assets.fonts.clone()
+    let found = s.assets.media.clone()
+    let shelf = s.assets.shelves.shelf.clone()
+    let stills = std.mem.take(mut s.assets.shelves.stills)
     let shapes = web.layout.Shapes.new(page, page.at(0.0), fonts, shelf.naturals)
     let film = Film { page: move page, findings: [], fonts: move fonts, shapes: move shapes, shelf: move shelf, stills: move stills, clips: [], tracks: [], scripted: [move s], width: 0, height: 0, fps, frames: 0 }
     film.finish(found, mut report)
@@ -264,14 +264,14 @@ pub fn Film.render(move film: Film, output: str) -> Vec<web.dom.Finding> needs {
     let known = film.findings.len()
     let all = web.sources.Report { file: film.page.file.clone(), findings: film.findings.clone() }
     let scripted = std.mem.take(mut film.scripted)
-    let handle: u64 = if scripted.is_empty() { 0 } else { scripted[0].handle }
+    let handle: u64 = if scripted.is_empty() { 0 } else { scripted[0].engine.handle }
     defer { if handle != 0 { script.ScriptHost.close(handle) } }
     provide { FilmPainter(move film) } { render_stage(target, move clips, mut scripted)? }
     for s in scripted { all.add_all(s.report.findings) }
     all.findings[known..all.findings.len()].to_vec()
 }
 
-fn write_png(img: canvas.Image, output: str) needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, media.Failure } {
+fn write_png(img: canvas.Image, output: str) needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, media.Failure } {
     if (try std.path.parent_in(std.path.host_flavor(), output)) is .Ok(folder) && !folder.is_empty() { std.sys.Fs.make_dir_all(folder)? }
     let cmd = std.sys.command("ffmpeg")
     for a in ["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgr0", "-s", "${img.w}x${img.h}", "-i", "-", "-frames:v", "1", "-update", "1", "-pix_fmt", "rgb24", "-c:v", "png", "-f", "image2", output.clone()] { std.sys.arg(mut cmd, a) }
@@ -281,7 +281,7 @@ fn write_png(img: canvas.Image, output: str) needs { std.sys.Process, std.sys.Fs
     if !(result.status is .Code { code: 0 }) || sent.is_err() { fail media.Failure { source: output.clone(), reason: "ffmpeg could not write the PNG" } }
 }
 
-pub fn Film.draw_at(mut film: Film, t: f64) -> canvas.Image needs { std.sys.Process, std.sys.Fs, text.Shaper, script.ScriptHost } fails { media.Failure } {
+pub fn Film.draw_at(mut film: Film, t: f64) -> canvas.Image needs { std.sys.Process, text.Shaper, script.ScriptHost } fails { media.Failure } {
     let frame = std.num.min(std.f64.round(t * film.fps.to_f64()).to_u64(), film.frames - 1)
     let reel = media.video.Reel.new(film.clips.clone(), film.fps)?
     defer reel.close()

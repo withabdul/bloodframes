@@ -7,9 +7,9 @@ fn count_faces(sheets: [web.css.Sheet]) -> u64 {
 }
 
 fn Scripted.reuse_sheets(mut s: Scripted) {
-    if !s.sheets_stale { return }
-    s.sheets_stale = false
-    s.stale = true
+    if !s.due.sheets { return }
+    s.due.sheets = false
+    s.due.styles = .Everything
     let sheets: Vec<web.css.Sheet> = []
     for source in web.cascade.sheet_sources(s.page.source) {
         match source {
@@ -30,13 +30,13 @@ fn Scripted.reuse_sheets(mut s: Scripted) {
 }
 
 fn Scripted.load_sheets(mut s: Scripted) needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper } {
-    if !s.sheets_stale { return }
-    s.sheets_stale = false
-    s.stale = true
+    if !s.due.sheets { return }
+    s.due.sheets = false
+    s.due.styles = .Everything
     let faces = count_faces(s.page.sheets)
-    s.page.sheets = web.sources.sheets(s.store, s.page.source, mut s.report)
+    s.page.sheets = web.sources.sheets(s.assets.store, s.page.source, mut s.report)
     if count_faces(s.page.sheets) == faces { return }
-    let old = std.mem.replace(mut s.fonts, web.sources.fonts(s.store, s.page.sheets, mut s.report))
+    let old = std.mem.replace(mut s.assets.fonts, web.sources.fonts(s.assets.store, s.page.sheets, mut s.report))
     old.close()
 }
 
@@ -45,19 +45,33 @@ fn Scripted.is_leaf(s: Scripted, node: u64) -> bool {
     true
 }
 
+fn Due.restyle(mut due: Due, node: u64) {
+    let waiting = std.mem.replace(mut due.styles, .Everything)
+    match move waiting {
+        .Nothing => { due.styles = .Nodes([node]) }
+        .Nodes(nodes) => {
+            nodes.push(node)
+            due.styles = .Nodes(move nodes)
+        }
+        .Everything => {}
+    }
+}
+
 fn Scripted.settle_styles(mut s: Scripted) {
-    if s.stale {
-        s.stale = false
-        s.watched = Map.new<str, bool>()
-        s.page.refresh()
-        s.tree = .None
-    } else if !s.changed.is_empty() {
-        let before = [s.page.styles[node].transform.is_empty() for node in s.changed]
-        s.page.restyle(s.changed)
-        for i in 0..before.len() { if before[i] != s.page.styles[s.changed[i]].transform.is_empty() && !s.is_leaf(s.changed[i]) { s.tree = .None } }
-    } else { return }
-    s.changed.clear()
-    s.styles = .None
+    match std.mem.replace(mut s.due.styles, .Nothing) {
+        .Nothing => return
+        .Nodes(nodes) => {
+            let before = [s.page.styles[node].transform.is_empty() for node in nodes]
+            s.page.restyle(nodes)
+            for i in 0..before.len() { if before[i] != s.page.styles[nodes[i]].transform.is_empty() && !s.is_leaf(nodes[i]) { s.now.tree = .None } }
+        }
+        .Everything => {
+            s.watched = Map.new<str, bool>()
+            s.page.refresh()
+            s.now.tree = .None
+        }
+    }
+    s.now.styles = .None
     if !s.loading { s.take_page_findings() }
 }
 
@@ -87,9 +101,9 @@ fn is_media(tag: str) -> bool { tag == "video" || tag == "audio" || tag == "sour
 
 fn Scripted.touch_tag(mut s: Scripted, node: u64) {
     let tag = s.page.source.tag(node)
-    if tag == "style" || tag == "link" { s.sheets_stale = true }
+    if tag == "style" || tag == "link" { s.due.sheets = true }
     if !is_media(tag) { return }
-    if s.loading { s.media_stale = true } else {
+    if s.loading { s.due.media = true } else {
         s.note(.Error, "late-asset", "A script changes `<$tag>` after the first frame", s.page.file.clone(), s.page.source.nodes[node].line)
     }
 }
@@ -97,19 +111,19 @@ fn Scripted.touch_tag(mut s: Scripted, node: u64) {
 fn Scripted.set_attribute(mut s: Scripted, node: u64, name: str, value: Option<str>) {
     if value is .Some(v) { s.page.source.set_attr(node, name, v) } else { s.page.source.remove_attr(node, name) }
     if name == "src" || name == "href" || name == "rel" || name == "media" || name.starts_with("data-") { s.touch_tag(node) }
-    if s.stale { return }
+    if s.due.styles is .Everything { return }
     if shapes_page(name) || node >= s.page.document.nodes.len() || s.is_watched(name) {
-        s.stale = true
+        s.due.styles = .Everything
         return
     }
     if value is .Some(v) { s.page.document.set_attr(node, name, v) } else { s.page.document.remove_attr(node, name) }
-    s.changed.push(node)
+    s.due.restyle(node)
 }
 
 fn Scripted.add_node(mut s: Scripted, id: u64, move kind: web.dom.Kind, line: u64) {
     if id != s.page.source.nodes.len() { return }
     s.page.source.nodes.push(web.dom.Node { kind: move kind, parent: .None, children: [], line: std.num.max(line, 1) })
-    s.stale = true
+    s.due.styles = .Everything
 }
 
 fn Scripted.set_children(mut s: Scripted, node: u64, list: str) {
@@ -121,14 +135,14 @@ fn Scripted.set_children(mut s: Scripted, node: u64, list: str) {
     }
     s.page.source.nodes[node].children = move children
     s.touch_tag(node)
-    s.stale = true
+    s.due.styles = .Everything
 }
 
 fn Scripted.set_text(mut s: Scripted, node: u64, value: str) {
     s.page.source.nodes[node].kind = .Text { value: value.clone() }
     if s.page.source.nodes[node].parent is .Some(parent) { s.touch_tag(parent) }
-    if node < s.page.document.nodes.len() && !s.stale { s.page.document.nodes[node].kind = .Text { value: value.clone() } } else { s.stale = true }
-    s.tree = .None
+    if node < s.page.document.nodes.len() && !(s.due.styles is .Everything) { s.page.document.nodes[node].kind = .Text { value: value.clone() } } else { s.due.styles = .Everything }
+    s.now.tree = .None
 }
 
 fn Scripted.apply(mut s: Scripted, ops: str) {
@@ -137,7 +151,7 @@ fn Scripted.apply(mut s: Scripted, ops: str) {
         let parts = fields(row, FIELD)
         if parts.len() < 2 { continue }
         let node = id_of(parts[1])
-        if parts[0] != "p" && (parts[0] != "m" || s.is_moving()) { s.tree = .None }
+        if parts[0] != "p" && (parts[0] != "m" || s.is_moving()) { s.now.tree = .None }
         match parts[0] {
             "p" => s.set_attribute(node, "style", .Some(parts[2].clone()))
             "s" => s.set_attribute(node, "style", if parts[2].is_empty() { .None } else { .Some(parts[2].clone()) })
@@ -148,8 +162,8 @@ fn Scripted.apply(mut s: Scripted, ops: str) {
             "x" => s.add_node(node, .Text { value: parts[3].clone() }, id_of(parts[2]))
             "c" => s.set_children(node, parts[2])
             "m" => {
-                s.time = std.num.parse_f64(parts[1]) ?? s.time
-                s.styles = .None
+                s.now.time = std.num.parse_f64(parts[1]) ?? s.now.time
+                s.now.styles = .None
             }
             _ => {}
         }
