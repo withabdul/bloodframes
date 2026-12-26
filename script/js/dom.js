@@ -2,7 +2,7 @@
   const bf = globalThis.__bf;
   const { Array, Error, Event, EventTarget, Map, Math, Number, Object, Proxy, Set, String, Symbol, TypeError, getComputedStyle } = globalThis;
   const dom = bf.dom;
-  const { all, dirty, safe, op, ask, asked, throwing, camel, dashed, valuesOf, CSSStyleDeclaration, DOMRect } = dom;
+  const { all, nodeAt, dirty, safe, op, ask, asked, throwing, camel, dashed, valuesOf, CSSStyleDeclaration, DOMRect } = dom;
 
   class NodeList extends Array {
     static get [Symbol.species]() { return Array; }
@@ -148,7 +148,7 @@
         return list(found);
       }
       const ids = asked("query", scope, safe(selector));
-      return list(ids === "" ? [] : ids.split(",").map((id) => all[id]));
+      return list(ids === "" ? [] : ids.split(",").map(nodeAt));
     }
     querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
     getElementsByTagName(tag) { tag = tag.toLowerCase(); return list(elementsOf(this, (n) => tag === "*" || n._tag === tag)); }

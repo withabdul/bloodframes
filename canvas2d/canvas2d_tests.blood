@@ -256,7 +256,7 @@ test "canvas problems become findings with their line" {
             ("c.filter = 'url(#x)';", "unsupported-canvas"), ("c.drawElementImage(c.canvas, 0, 0);", "script-error"), ("c.letterSpacing = '5%';", "unsupported-canvas"), ("c.direction = 'rtl';", "unsupported-canvas"), ("c.wordSpacing = '4px';", "unsupported-canvas"), ("c.canvas.captureStream();", "script-error")
             ("c.font = '20px Missing, serif';", "missing-font"), ("c.fillText('\u{e123}', 5, 5);", "missing-glyph"), ("c.canvas.toDataURL('image/jpeg');", "canvas-format")
             ("c.canvas.width = 100000;", "canvas-size"), ("for (let i = 0; i < 50; i++) document.createElement('canvas').getContext('2d').canvas.width = 5000 + (document.querySelector('canvas').x = 0);", "none")
-            ("document.createElement('canvas').getContext('webgl');", "unsupported-canvas")
+            ("document.createElement('canvas').getContext('webgpu');", "unsupported-canvas")
         ]
         let wrong: Vec<str> = []
         for each in cases {
@@ -267,7 +267,7 @@ test "canvas problems become findings with their line" {
             film.close()
         }
         assert wrong == []
-        let full = open("<canvas id=\"a\" width=\"4000\" height=\"4000\"></canvas>", "for (let i = 0; i < 12; i++) { const k = document.createElement('canvas'); k.width = k.height = 4000; k.getContext('2d'); }")
+        let full = open("<canvas id=\"a\" width=\"4000\" height=\"4000\"></canvas>", "const kept = []; for (let i = 0; i < 12; i++) { const k = document.createElement('canvas'); kept.push(k); k.width = k.height = 4000; k.getContext('2d'); }")
         defer full.close()
         assert full.findings.len() == 1 && full.findings[0].code == "canvas-memory"
     }
@@ -365,5 +365,21 @@ console.warn(v.videoWidth, v.videoHeight);</script></body></html>"
             assert web.film.off(img.px[at + 2], each.1.to_u64()) == false && web.film.off(img.px[at + 1], each.2.to_u64()) == false
             assert img.px[at + 40 * 4] == (if each.0 < 1.0 { 255 } else { 0 })
         }
+    }
+}
+
+test "canvases that a script no longer uses are freed" {
+    provide { std.sys.Host, text.Shaper, script.ScriptHost } {
+        let body = "<canvas id=\"a\" width=\"40\" height=\"40\"></canvas>"
+        let once = open(body, "$TOOLS for (let i = 0; i < 80; i++) { const own = board(1920, 1080); own.fillStyle = i % 2 ? 'red' : 'lime'; own.fillRect(0, 0, 40, 40); c.drawImage(own.canvas, 0, 0); } if (px(5, 5) !== '255,0,0,255') throw new Error(px(5, 5));")
+        defer once.close()
+        assert web.advice.as_text(once.findings) == "0 errors, 0 warnings"
+        let film = open(body, "$TOOLS addEventListener('hf-seek', (e) => { for (let i = 0; i < 3; i++) { const own = board(1920, 1080); own.fillStyle = 'rgb(' + Math.round(e.detail.time * 100) + ',0,0)'; own.fillRect(0, 0, 40, 40); fresh(); c.drawImage(own.canvas, 0, 0); } });")
+        defer film.close()
+        assert web.advice.as_text(film.findings) == "0 errors, 0 warnings"
+        let first = film.draw_at(0.5)?
+        for i in 0..50u64 { let _ = film.draw_at(0.03 * i.to_f64())? }
+        assert !film.has_errors() && film.draw_at(0.5)?.px == first.px
+        std.r#test.assert_eq("red", first.px[(5 * 80 + 5) * 4 + 2], 50)
     }
 }

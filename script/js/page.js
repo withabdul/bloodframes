@@ -1,8 +1,8 @@
 (() => {
   const bf = globalThis.__bf;
-  const { Map, Number, Object, Promise, String } = globalThis;
+  const { Map, Number, Object, Promise, Set, String } = globalThis;
   const dom = bf.dom;
-  const { all, dirty, reflowed, safe, touch, throwing, dropChanges, SVG, NodeList, Node, Text, DocumentFragment, DOMTokenList, Element, HTMLElement, Parent, elementsOf, build, make, CSSStyleDeclaration, DOMRect, DOMPoint, DOMMatrix, HTMLImageElement, HTMLCanvasElement, HTMLMediaElement, HTMLTemplateElement, OffscreenCanvas, SVGElement } = dom;
+  const { all, nodeAt, loosen, dirty, reflowed, safe, touch, throwing, dropChanges, SVG, NodeList, Node, Text, DocumentFragment, DOMTokenList, Element, HTMLElement, Parent, elementsOf, build, make, CSSStyleDeclaration, DOMRect, DOMPoint, DOMMatrix, HTMLImageElement, HTMLCanvasElement, HTMLMediaElement, HTMLTemplateElement, OffscreenCanvas, SVGElement } = dom;
 
   class Document extends Parent(Node) {
     get nodeType() { return 9; }
@@ -66,13 +66,21 @@
     bf.ready = true;
     dropChanges();
   };
-  bf.nodeOf = (id) => all[id];
-  bf.saveDocument = () => all.map((n) => n instanceof Text ? n._data : { kids: n._kids.slice(), attrs: new Map(n._attrs), style: n._style && new Map(n._style._values) });
+  bf.nodeOf = nodeAt;
+  const branchOf = (node, out) => {
+    out.add(node);
+    for (const kid of node._kids) branchOf(kid, out);
+    return out;
+  };
+  bf.loosenNodes = () => loosen(branchOf(document, new Set()));
+  const rowOf = (n) => n === undefined ? "" : n instanceof Text ? n._data : { kids: n._kids.slice(), attrs: new Map(n._attrs), style: n._style && new Map(n._style._values) };
+  bf.saveDocument = () => all.map((_, id) => rowOf(nodeAt(id)));
   const sameMap = (a, b) => { if (a.size !== b.size) return false; const it = b.entries(); for (const [k, v] of a) { const e = it.next().value; if (e[0] !== k || e[1] !== v) return false; } return true; };
   bf.loadDocument = (saved) => {
-    for (let id = saved.length; id < all.length; id++) { all[id]._parent = null; }
+    for (let id = saved.length; id < all.length; id++) { const n = nodeAt(id); if (n) n._parent = null; }
     saved.forEach((was, id) => {
-      const n = all[id];
+      const n = nodeAt(id);
+      if (!n) return;
       if (typeof was === "string") return void (n.data = was);
       if (n._kids.length !== was.kids.length || n._kids.some((k, i) => k !== was.kids[i])) {
         for (const k of n._kids) if (k._parent === n) k._parent = null;
@@ -88,6 +96,6 @@
         touch();
       }
     });
-    for (let id = 0; id < saved.length; id++) if (typeof saved[id] !== "string") for (const k of all[id]._kids) k._parent = all[id];
+    for (let id = 0; id < saved.length; id++) if (typeof saved[id] !== "string") { const n = nodeAt(id); for (const k of n?._kids ?? []) k._parent = n; }
   };
 })();

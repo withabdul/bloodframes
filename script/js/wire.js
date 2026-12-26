@@ -1,9 +1,16 @@
 (() => {
   const bf = globalThis.__bf;
-  const { Map, Object, Set, String } = globalThis;
+  const { Map, Object, Set, String, WeakRef } = globalThis;
   const dom = (bf.dom = {});
 
   const all = [];
+  const nodeAt = (id) => {
+    const node = all[id];
+    return node instanceof WeakRef ? node.deref() : node;
+  };
+  const loosen = (shown) => {
+    for (let id = 0; id < all.length; id++) if (!(all[id] instanceof WeakRef) && !shown.has(all[id])) all[id] = new WeakRef(all[id]);
+  };
   let ops = [];
   const dirty = new Set();
   const reflowed = new Set();
@@ -42,5 +49,5 @@
   const dropChanges = () => { ops = []; touch(); };
   bf.askBlood = ask;
 
-  Object.assign(dom, { all, dirty, reflowed, safe, touch, op, ask, asked, throwing, dropChanges });
+  Object.assign(dom, { all, nodeAt, loosen, dirty, reflowed, safe, touch, op, ask, asked, throwing, dropChanges });
 })();
