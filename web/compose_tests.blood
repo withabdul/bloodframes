@@ -14,6 +14,15 @@ fn page_of(body: str) -> web.cascade.Page {
     web.cascade.Page.new(parsed.document, "t.html", sheets, Map.new<u64, f64>())
 }
 
+fn is_inside(d: web.dom.Document, node: u64, owner: u64) -> bool {
+    let at = Option.Some(node)
+    while at is .Some(here) {
+        if here == owner { return true }
+        at = d.nodes[here].parent
+    }
+    false
+}
+
 fn boxes_for(page: web.cascade.Page, fonts: text.FontSet, spots: [Spot]) -> web.box.Tree needs { text.Shaper } {
     let boxes: Vec<web.box.Box> = []
     let known = Map.new<u64, u64>()
@@ -245,4 +254,32 @@ test "dashes draw a line from start to end" {
     assert std.f64.abs(drawn_length(dashed(path, [10.0, 10.0], 0.0, .None)) - 50.0) < 0.001
     assert std.f64.abs(drawn_length(dashed(path, [10.0, 10.0], -5.0, .None)) - 50.0) < 0.001
     assert drawn_length(dashed(path, [], 0.0, .None)) == 100.0
+}
+
+test "a background runs on across the lines of an inline element" {
+    provide { text.Shaper } {
+        let page = page_of("<b id=a style=\"background:linear-gradient(90deg,#000,#fff)\"></b>")
+        let fonts = text.FontSet.bundled()
+        let tree = boxes_for(page, fonts, [at("a", 60.0, 0.0, 40.0, 10.0)])
+        let last = tree.boxes[tree.boxes.len() - 1]
+        let second = web.box.Box { border_box: web.picture.Rect { x: 0.0, y: 20.0, w: 40.0, h: 10.0 }, ..last.clone() }
+        tree.boxes.push(second)
+        let outlines = text.Outlines.new()
+        let styles = page.at(0.0)
+        let shelf = Shelf.new()
+        let img = web.paint.paint(compose(Scene { document: page.document, styles, tree, fonts, shelf }, 100, 60, mut outlines), [])
+        assert pixel(img, 61, 5).0 < 10
+        assert is_near(pixel(img, 99, 5), 126, 126, 126) && is_near(pixel(img, 1, 25), 131, 131, 131)
+        assert pixel(img, 38, 25).0 > 245
+        fonts.close()
+    }
+}
+
+test "flex items paint in their order" {
+    provide { text.Shaper } {
+        let body = "<div id=a style=\"display:flex\"><div id=b style=\"order:2;background:#f00\"></div><div id=c style=\"background:#00f\"></div></div>"
+        let img = shown(body, [at("a", 0.0, 0.0, 60.0, 20.0), at("b", 0.0, 0.0, 30.0, 20.0), at("c", 20.0, 0.0, 30.0, 20.0)])
+        assert is_near(pixel(img, 25, 5), 255, 0, 0)
+        assert is_near(pixel(img, 45, 5), 0, 0, 255)
+    }
 }

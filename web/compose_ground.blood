@@ -16,14 +16,28 @@ fn paint_ground(s: Scene, mut w: Work, at: u64) needs { text.Shaper } {
     let inner = s.padding_rect(at)
     let is_backdrop = w.backdrop is .Some(owner) && owner == at
     if !is_backdrop && !style.background.is_empty() {
-        let shape = if style.clip_background_to_text { words_path(s, mut w, b.node) } else { edge.clone() }
-        if !shape.is_empty() { paint_fills(s, mut w, style.background, inner, shape) }
+        let shape: Vec<web.picture.Step> = []
+        if style.clip_background_to_text { words_path(s, mut w, at, mut shape) } else { shape = edge.clone() }
+        if !shape.is_empty() { paint_fills(s, mut w, style.background, joined_line(s, at, inner), shape) }
     }
     for i in 0..style.box_shadow.len() {
         let shadow = style.box_shadow[style.box_shadow.len() - 1 - i]
         if shadow.inset { cast_inside(mut w, shadow, inner, radii.inside(b.border)) }
     }
     paint_borders(mut w, b.border, style.border_colors, b.border_box, radii)
+}
+
+fn joined_line(s: Scene, at: u64, piece: web.picture.Rect) -> web.picture.Rect {
+    if !s.is_plain_inline(at) { return piece }
+    let node = s.box(at).node
+    let before = 0.0
+    let total = 0.0
+    for i in 0..s.tree.boxes.len() {
+        if s.tree.boxes[i].node != node { continue }
+        if i < at { before += s.padding_rect(i).w }
+        total += s.padding_rect(i).w
+    }
+    web.picture.Rect { x: piece.x - before, y: piece.y, w: total, h: piece.h }
 }
 
 fn swollen(p: canvas.Pt, by: f64) -> canvas.Pt {

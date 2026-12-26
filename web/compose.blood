@@ -237,19 +237,10 @@ fn underline_color(s: Scene, node: u64) -> Option<web.style.Rgba> {
     .None
 }
 
-fn is_inside(d: web.dom.Document, node: u64, owner: u64) -> bool {
-    let at = Option.Some(node)
-    while at is .Some(here) {
-        if here == owner { return true }
-        at = d.nodes[here].parent
-    }
-    false
-}
-
-fn words_path(s: Scene, mut w: Work, owner: u64) -> Vec<web.picture.Step> needs { text.Shaper } {
-    let path: Vec<web.picture.Step> = []
-    for b in s.tree.boxes { for run in b.runs { if !run.part.is_box && is_inside(s.document, run.node, owner) { text_path(s, mut w, run, 0.0, 0.0, mut path) } } }
-    path
+fn words_path(s: Scene, mut w: Work, at: u64, mut path: Vec<web.picture.Step>) needs { text.Shaper } {
+    for run in s.box(at).runs { if !run.part.is_box { text_path(s, mut w, run, 0.0, 0.0, mut path) } }
+    let children = w.children[at].clone()
+    for child in children { words_path(s, mut w, child, mut path) }
 }
 
 fn paint_content(s: Scene, mut w: Work, at: u64) {
@@ -299,6 +290,7 @@ pub fn compose(s: Scene, width: u64, height: u64, mut outlines: text.Outlines) -
             if s.tag(parent) != "svg" { w.children[parent].push(at) }
         } else { w.roots.push(at) }
     }
+    for at in 0..count { if s.style(at).display == .Flex { w.children[at].sort_by_key { child => s.style(child).order } } }
     let film = web.picture.Rect { x: 0.0, y: 0.0, w: width.to_f64(), h: height.to_f64() }
     w.marks.push(.Fill { path: rect_steps(film), paint: .Color(web.style.Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }), even_odd: false })
     if w.backdrop is .Some(at) && s.style(at).visible { paint_fills(s, mut w, s.style(at).background, film, rect_steps(film)) }
