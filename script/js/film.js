@@ -118,6 +118,7 @@
     }
     bf.setNow(0);
     bf.startTimers();
+    bf.rewindPlayers();
     baseline = { nodes: bf.saveDocument(), clock: bf.saveClock(), extras: bf.saveExtras() };
     bf.primed = true;
     filmTime = -1;
@@ -151,6 +152,7 @@
     if (t < filmTime || filmTime < 0) {
       if (filmTime >= 0) {
         for (const c of compositions) { try { moveTo(c.timeline, 0, true); } catch (e) { bf.fault(e); } }
+        bf.rewindPlayers();
         bf.loadDocument(baseline.nodes);
         bf.loadClock(baseline.clock);
         bf.loadExtras(baseline.extras);

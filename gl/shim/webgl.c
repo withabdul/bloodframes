@@ -21,6 +21,12 @@
 #define UNPACK_COLORSPACE_CONVERSION_WEBGL 0x9243
 #define WEBGL_BACK 0x0405
 #define GL_CONTEXT_LOST_ANGLE 0x0507
+#define GL_TEXTURE_MAX_ANISOTROPY_EXT 0x84FE
+#define GL_HALF_FLOAT_OES 0x8D61
+#define GL_SRGB_EXT 0x8C40
+#define GL_SRGB_ALPHA_EXT 0x8C42
+#define UNMASKED_VENDOR_WEBGL 0x9245
+#define UNMASKED_RENDERER_WEBGL 0x9246
 #define GL_DEBUG_OUTPUT_ANGLE 0x92E0
 #define GL_DEBUG_OUTPUT_SYNCHRONOUS_ANGLE 0x8242
 #define GL_DEBUG_TYPE_ERROR_ANGLE 0x824C
@@ -33,6 +39,9 @@ enum { LARGEST_SIDE = 8192, MOST_PIXELS = 16777216, MOST_CONTEXTS = 16, LARGEST_
 static const uint64_t MOST_GPU_BYTES = 2147483648ull;
 #ifndef EGL_CONTEXT_WEBGL_COMPATIBILITY_ANGLE
 #define EGL_CONTEXT_WEBGL_COMPATIBILITY_ANGLE 0x33AC
+#endif
+#ifndef EGL_CONTEXT_OPENGL_BACKWARDS_COMPATIBLE_ANGLE
+#define EGL_CONTEXT_OPENGL_BACKWARDS_COMPATIBLE_ANGLE 0x3483
 #endif
 #ifndef EGL_ROBUST_RESOURCE_INITIALIZATION_ANGLE
 #define EGL_ROBUST_RESOURCE_INITIALIZATION_ANGLE 0x3453
@@ -66,12 +75,24 @@ static const uint64_t MOST_GPU_BYTES = 2147483648ull;
     X(Uniform1fv) X(Uniform2fv) X(Uniform3fv) X(Uniform4fv) X(Uniform1iv) X(Uniform2iv) X(Uniform3iv) X(Uniform4iv) \
     X(Uniform1uiv) X(Uniform2uiv) X(Uniform3uiv) X(Uniform4uiv) X(UniformBlockBinding) X(UniformMatrix2fv) X(UniformMatrix3fv) \
     X(UniformMatrix4fv) X(UnmapBuffer) X(UseProgram) X(ValidateProgram) X(VertexAttrib1fv) X(VertexAttrib2fv) X(VertexAttrib3fv) \
-    X(VertexAttrib4fv) X(VertexAttribDivisor) X(VertexAttribIPointer) X(VertexAttribPointer) X(Viewport)
+    X(VertexAttrib4fv) X(VertexAttribDivisor) X(VertexAttribIPointer) X(VertexAttribPointer) X(Viewport) \
+    X(CopyTexImage2D) X(GetAttachedShaders) X(GetBufferParameteriv) X(GetFramebufferAttachmentParameteriv) \
+    X(GetRenderbufferParameteriv) X(GetTexParameterfv) X(GetTexParameteriv) X(GetUniformfv) X(GetUniformiv) X(GetUniformuiv) \
+    X(GetVertexAttribPointerv) X(GetVertexAttribfv) X(GetVertexAttribiv) X(Hint) X(IsBuffer) X(IsEnabled) X(IsFramebuffer) \
+    X(IsProgram) X(IsRenderbuffer) X(IsShader) X(IsTexture) X(IsVertexArray) X(SampleCoverage)
+
+#define FIRST_LIST(X) \
+    X(BindVertexArray, OES) X(BlitFramebuffer, ANGLE) X(DeleteVertexArrays, OES) X(DrawArraysInstanced, ANGLE) X(DrawBuffers, EXT) \
+    X(DrawElementsInstanced, ANGLE) X(GenVertexArrays, OES) X(IsVertexArray, OES) X(MapBufferRange, EXT) \
+    X(RenderbufferStorageMultisample, ANGLE) X(UnmapBuffer, OES) X(VertexAttribDivisor, ANGLE)
 
 #define DECLARE_EGL(type, name) static type p_##name;
 #define DECLARE_GL(name) static __typeof__(gl##name) *p_##name;
+#define DECLARE_FIRST(name, suffix) static __typeof__(gl##name) *first_##name;
+#define FOR(g, name) ((g)->first ? first_##name : p_##name)
 EGL_LIST(DECLARE_EGL)
 GL_LIST(DECLARE_GL)
+FIRST_LIST(DECLARE_FIRST)
 static PFNEGLGETPROCADDRESSPROC p_eglGetProcAddress;
 typedef void (GL_APIENTRY *DebugMessage)(GLenum, GLenum, GLuint, GLenum, GLsizei, const GLchar *, const void *);
 static void (GL_APIENTRY *p_RequestExtension)(const GLchar *);
@@ -82,6 +103,8 @@ static const char *const KIND_NAMES[KINDS] = {"WebGLBuffer", "WebGLTexture", "We
 
 typedef struct BfGl BfGl;
 typedef struct Frame Frame;
+typedef struct Thing Thing;
+enum { EXTENSION_ROOM = 40 };
 
 struct Frame {
     uint8_t *pixels;
@@ -92,9 +115,20 @@ struct Frame {
 typedef struct { GLuint buffer; size_t bytes; Frame *frame; } Reading;
 typedef struct { enum Kind kind; GLuint id; uint32_t slot; uint64_t bytes; } Charge;
 
+struct Thing {
+    BfGl *g;
+    GLuint id;
+    enum Kind kind;
+    JSValue self;
+    Thing *before, *next;
+};
+
 struct BfGl {
     BfGlHost *host;
     uint64_t node;
+    int first, sizes_rgba, sizes_rgb;
+    JSValue extensions[EXTENSION_ROOM];
+    Thing *things;
     EGLContext context;
     int width, height, samples, alpha, depth, stencil, premultiplied, antialias, preserve;
     GLuint draw_fbo, resolve_fbo, color_rb, depth_rb, resolve_rb;
@@ -116,7 +150,7 @@ struct BfGl {
 struct BfGlHost {
     JSContext *ctx;
     JSValueConst bf;
-    JSClassID context_class, location_class, kind_class[KINDS];
+    JSClassID context_class, first_class, location_class, kind_class[KINDS];
     BfGl *contexts, *current;
     Frame *frames;
     uint64_t gpu_bytes;
@@ -160,7 +194,7 @@ static void note(BfGlHost *h, const char *severity, const char *code, const char
     JS_FreeValue(ctx, f);
 }
 
-typedef struct { BfGl *g; JSContext *ctx; int argc; JSValueConst *argv; JSValueConst self; } Call;
+typedef struct { BfGl *g; JSContext *ctx; int argc; JSValueConst *argv; JSValueConst self; const char *method; } Call;
 typedef struct { const uint8_t *data; size_t bytes; size_t element; } View;
 #define FN(name) static JSValue w_##name(Call *c)
 #define DONE return JS_UNDEFINED
@@ -190,21 +224,59 @@ static const char *text_of(Call *c, int i, size_t *length) {
 static int B(Call *c, int i) { return i < c->argc && JS_ToBool(c->ctx, c->argv[i]) > 0; }
 static int absent(JSValueConst v) { return JS_IsNull(v) || JS_IsUndefined(v); }
 
-static GLuint id_of(Call *c, int i, enum Kind kind) {
-    return (GLuint)(uintptr_t)JS_GetOpaque(arg(c, i), c->g->host->kind_class[kind]);
-}
-
-static void refuse(Call *c, const char *method, const char *reason) {
+static void refuse(Call *c, const char *reason) {
     char text[300];
     if (!c->g->error) c->g->error = GL_INVALID_OPERATION;
-    snprintf(text, sizeof text, "WebGL2 %s: INVALID_OPERATION. %s", method, reason);
+    snprintf(text, sizeof text, "WebGL %s: INVALID_OPERATION. %s", c->method, reason);
     note(c->g->host, "warning", "webgl-error", text);
 }
 
+static Thing *thing_of(Call *c, int i, enum Kind kind) { return JS_GetOpaque(arg(c, i), c->g->host->kind_class[kind]); }
+
+static GLuint id_of(Call *c, int i, enum Kind kind) {
+    Thing *thing = thing_of(c, i, kind);
+    if (!thing || thing->g == c->g) return thing ? thing->id : 0;
+    refuse(c, "The object belongs to another canvas");
+    return 0;
+}
+
+static void forget_id(Call *c, int i, enum Kind kind) { thing_of(c, i, kind)->id = 0; }
+
+static void unlink_thing(Thing *thing) {
+    if (!thing->g) return;
+    if (thing->before) thing->before->next = thing->next;
+    else thing->g->things = thing->next;
+    if (thing->next) thing->next->before = thing->before;
+}
+
+static void free_thing(JSRuntime *rt, JSValueConst v) {
+    JSClassID id;
+    Thing *thing = JS_GetAnyOpaque(v, &id);
+    if (thing) unlink_thing(thing);
+    free(thing);
+}
+
 static JSValue wrap(Call *c, enum Kind kind, GLuint id) {
-    JSValue v = JS_NewObjectClass(c->ctx, c->g->host->kind_class[kind]);
-    if (!JS_IsException(v)) JS_SetOpaque(v, (void *)(uintptr_t)id);
+    BfGl *g = c->g;
+    Thing *thing = calloc(1, sizeof *thing);
+    if (!thing) return JS_ThrowOutOfMemory(c->ctx);
+    JSValue v = JS_NewObjectClass(c->ctx, g->host->kind_class[kind]);
+    if (JS_IsException(v)) {
+        free(thing);
+        return v;
+    }
+    *thing = (Thing){g, id, kind, v, NULL, g->things};
+    if (g->things) g->things->before = thing;
+    g->things = thing;
+    JS_SetOpaque(v, thing);
     return v;
+}
+
+static JSValue object_of(Call *c, enum Kind kind, GLuint id) {
+    if (!id) return JS_NULL;
+    for (Thing *thing = c->g->things; thing; thing = thing->next)
+        if (thing->kind == kind && thing->id == id) return JS_DupValue(c->ctx, thing->self);
+    return wrap(c, kind, id);
 }
 
 static int view_of(JSContext *ctx, JSValueConst v, View *out) {
@@ -241,9 +313,9 @@ static int slice(Call *c, View *v, int offset_arg, int length_arg) {
     return 1;
 }
 
-static JSValue out_of_range(Call *c, const char *name) { return JS_ThrowRangeError(c->ctx, "WebGL2 %s: data is outside the array", name); }
+static JSValue out_of_range(Call *c, const char *name) { return JS_ThrowRangeError(c->ctx, "WebGL %s: data is outside the array", name); }
 
-static JSValue negative(Call *c, const char *name) { return JS_ThrowRangeError(c->ctx, "WebGL2 %s: the offset must be zero or more", name); }
+static JSValue negative(Call *c, const char *name) { return JS_ThrowRangeError(c->ctx, "WebGL %s: the offset must be zero or more", name); }
 
 static int bound(GLenum name) {
     GLint id = 0;
@@ -286,7 +358,7 @@ static int charge(BfGl *g, enum Kind kind, GLuint id, uint32_t slot, uint64_t by
     return 1;
 }
 
-static JSValue too_heavy(Call *c) { return JS_ThrowRangeError(c->ctx, "WebGL2: the film uses more than %d MB of GPU memory", (int)(MOST_GPU_BYTES >> 20)); }
+static JSValue too_heavy(Call *c) { return JS_ThrowRangeError(c->ctx, "WebGL: the film uses more than %d MB of GPU memory", (int)(MOST_GPU_BYTES >> 20)); }
 
 static uint64_t texel_bytes(GLenum internal) {
     switch (internal) {
@@ -353,7 +425,7 @@ E1(generateMipmap, GenerateMipmap)
 E4(scissor, Scissor) E3(stencilFunc, StencilFunc)
 E4(stencilFuncSeparate, StencilFuncSeparate) E1(stencilMask, StencilMask) E2(stencilMaskSeparate, StencilMaskSeparate)
 E3(stencilOp, StencilOp) E4(stencilOpSeparate, StencilOpSeparate) E3(texParameteri, TexParameteri)
-E2(vertexAttribDivisor, VertexAttribDivisor)
+E2(hint, Hint)
 E4(viewport, Viewport)
 
 FN(depthMask) { p_DepthMask(B(c, 0)); DONE; }
@@ -362,12 +434,15 @@ FN(blendColor) { p_BlendColor(F(c, 0), F(c, 1), F(c, 2), F(c, 3)); DONE; }
 FN(clearColor) { p_ClearColor(F(c, 0), F(c, 1), F(c, 2), F(c, 3)); DONE; }
 FN(clearDepth) { p_ClearDepthf(F(c, 0)); DONE; }
 FN(depthRange) { p_DepthRangef(F(c, 0), F(c, 1)); DONE; }
+FN(vertexAttribDivisor) { FOR(c->g, VertexAttribDivisor)(I(c, 0), I(c, 1)); DONE; }
+FN(sampleCoverage) { p_SampleCoverage(F(c, 0), B(c, 1)); DONE; }
 FN(lineWidth) { p_LineWidth(F(c, 0)); DONE; }
 FN(polygonOffset) { p_PolygonOffset(F(c, 0), F(c, 1)); DONE; }
 FN(texParameterf) { p_TexParameterf(I(c, 0), I(c, 1), F(c, 2)); DONE; }
 FN(renderbufferStorage) {
     if (!charge(c->g, RENDERBUFFER, bound(GL_RENDERBUFFER_BINDING), 0, volume(I(c, 2), I(c, 3), 1) * texel_bytes(I(c, 1)))) return too_heavy(c);
-    p_RenderbufferStorage(I(c, 0), I(c, 1), I(c, 2), I(c, 3));
+    GLenum format = I(c, 1);
+    p_RenderbufferStorage(I(c, 0), c->g->first && format == GL_DEPTH_STENCIL ? GL_DEPTH24_STENCIL8 : format, I(c, 2), I(c, 3));
     DONE;
 }
 FN(renderbufferStorageMultisample) {
@@ -389,8 +464,10 @@ FN(texStorage3D) {
 }
 
 static void wipe(BfGl *g) {
-    static const GLfloat none[4] = {0, 0, 0, 0}, far_away = 1;
-    static const GLint zero = 0;
+    GLfloat color[4], depth_value;
+    GLint stencil_value = bound(GL_STENCIL_CLEAR_VALUE);
+    p_GetFloatv(GL_COLOR_CLEAR_VALUE, color);
+    p_GetFloatv(GL_DEPTH_CLEAR_VALUE, &depth_value);
     GLint scissor = bound(GL_SCISSOR_TEST), colors[4], depth = bound(GL_DEPTH_WRITEMASK), front = bound(GL_STENCIL_WRITEMASK), back = bound(GL_STENCIL_BACK_WRITEMASK);
     p_GetIntegerv(GL_COLOR_WRITEMASK, colors);
     if (scissor) p_Disable(GL_SCISSOR_TEST);
@@ -398,9 +475,13 @@ static void wipe(BfGl *g) {
     p_DepthMask(1);
     p_StencilMask(0xffffffff);
     p_BindFramebuffer(GL_DRAW_FRAMEBUFFER, g->draw_fbo);
-    p_ClearBufferfv(GL_COLOR, 0, none);
-    if (g->depth) p_ClearBufferfv(GL_DEPTH, 0, &far_away);
-    if (g->stencil) p_ClearBufferiv(GL_STENCIL, 0, &zero);
+    p_ClearColor(0, 0, 0, 0);
+    p_ClearDepthf(1);
+    p_ClearStencil(0);
+    p_Clear(GL_COLOR_BUFFER_BIT | (g->depth ? GL_DEPTH_BUFFER_BIT : 0) | (g->stencil ? GL_STENCIL_BUFFER_BIT : 0));
+    p_ClearColor(color[0], color[1], color[2], color[3]);
+    p_ClearDepthf(depth_value);
+    p_ClearStencil(stencil_value);
     p_BindFramebuffer(GL_DRAW_FRAMEBUFFER, g->draw_binding ? g->draw_binding : g->draw_fbo);
     p_ColorMask(colors[0] != 0, colors[1] != 0, colors[2] != 0, colors[3] != 0);
     p_DepthMask(depth != 0);
@@ -435,7 +516,7 @@ FN(vertexAttribIPointer) {
     DONE;
 }
 FN(drawArrays) { drawing(c); p_DrawArrays(I(c, 0), I(c, 1), I(c, 2)); DONE; }
-FN(drawArraysInstanced) { drawing(c); p_DrawArraysInstanced(I(c, 0), I(c, 1), I(c, 2), I(c, 3)); DONE; }
+FN(drawArraysInstanced) { drawing(c); FOR(c->g, DrawArraysInstanced)(I(c, 0), I(c, 1), I(c, 2), I(c, 3)); DONE; }
 FN(drawElements) {
     int64_t at = offset_of(c, 3);
     if (at < 0) return negative(c, "drawElements");
@@ -447,7 +528,7 @@ FN(drawElementsInstanced) {
     int64_t at = offset_of(c, 3);
     if (at < 0) return negative(c, "drawElementsInstanced");
     drawing(c);
-    p_DrawElementsInstanced(I(c, 0), I(c, 1), I(c, 2), (void *)(intptr_t)at, I(c, 4));
+    FOR(c->g, DrawElementsInstanced)(I(c, 0), I(c, 1), I(c, 2), (void *)(intptr_t)at, I(c, 4));
     DONE;
 }
 
@@ -456,17 +537,17 @@ CREATE(createBuffer, GenBuffers, BUFFER)
 CREATE(createTexture, GenTextures, TEXTURE)
 CREATE(createFramebuffer, GenFramebuffers, FRAMEBUFFER)
 CREATE(createRenderbuffer, GenRenderbuffers, RENDERBUFFER)
-CREATE(createVertexArray, GenVertexArrays, VERTEX_ARRAY)
+FN(createVertexArray) { GLuint id = 0; FOR(c->g, GenVertexArrays)(1, &id); return wrap(c, VERTEX_ARRAY, id); }
 FN(createProgram) { return wrap(c, PROGRAM, p_CreateProgram()); }
 FN(createShader) { return wrap(c, SHADER, p_CreateShader(I(c, 0))); }
 
-#define DELETE_IDS(js, name, kind) FN(js) { GLuint id = id_of(c, 0, kind); if (id) { p_##name(1, &id); forget_charge(c->g, kind, id); JS_SetOpaque(arg(c, 0), NULL); } DONE; }
+#define DELETE_IDS(js, name, kind) FN(js) { GLuint id = id_of(c, 0, kind); if (id) { p_##name(1, &id); forget_charge(c->g, kind, id); forget_id(c, 0, kind); } DONE; }
 DELETE_IDS(deleteBuffer, DeleteBuffers, BUFFER)
 DELETE_IDS(deleteTexture, DeleteTextures, TEXTURE)
 DELETE_IDS(deleteRenderbuffer, DeleteRenderbuffers, RENDERBUFFER)
-DELETE_IDS(deleteVertexArray, DeleteVertexArrays, VERTEX_ARRAY)
-FN(deleteProgram) { GLuint id = id_of(c, 0, PROGRAM); if (id) { p_DeleteProgram(id); JS_SetOpaque(arg(c, 0), NULL); } DONE; }
-FN(deleteShader) { GLuint id = id_of(c, 0, SHADER); if (id) { p_DeleteShader(id); JS_SetOpaque(arg(c, 0), NULL); } DONE; }
+FN(deleteVertexArray) { GLuint id = id_of(c, 0, VERTEX_ARRAY); if (id) { FOR(c->g, DeleteVertexArrays)(1, &id); forget_id(c, 0, VERTEX_ARRAY); } DONE; }
+FN(deleteProgram) { GLuint id = id_of(c, 0, PROGRAM); if (id) { p_DeleteProgram(id); forget_id(c, 0, PROGRAM); } DONE; }
+FN(deleteShader) { GLuint id = id_of(c, 0, SHADER); if (id) { p_DeleteShader(id); forget_id(c, 0, SHADER); } DONE; }
 
 static void bind_framebuffer(BfGl *g, GLenum target, GLuint id) {
     if (target != GL_READ_FRAMEBUFFER) g->draw_binding = id;
@@ -483,7 +564,7 @@ static void resolve(BfGl *g) {
     if (scissor) p_Disable(GL_SCISSOR_TEST);
     p_BindFramebuffer(GL_READ_FRAMEBUFFER, g->draw_fbo);
     p_BindFramebuffer(GL_DRAW_FRAMEBUFFER, g->resolve_fbo);
-    p_BlitFramebuffer(0, 0, g->width, g->height, 0, 0, g->width, g->height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    FOR(g, BlitFramebuffer)(0, 0, g->width, g->height, 0, 0, g->width, g->height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     if (scissor) p_Enable(GL_SCISSOR_TEST);
 }
 
@@ -507,18 +588,18 @@ FN(deleteFramebuffer) {
     if (c->g->draw_binding == id) bind_framebuffer(c->g, GL_DRAW_FRAMEBUFFER, 0);
     if (c->g->read_binding == id) bind_framebuffer(c->g, GL_READ_FRAMEBUFFER, 0);
     p_DeleteFramebuffers(1, &id);
-    JS_SetOpaque(arg(c, 0), NULL);
+    forget_id(c, 0, FRAMEBUFFER);
     DONE;
 }
 FN(checkFramebufferStatus) { return JS_NewInt32(c->ctx, p_CheckFramebufferStatus(I(c, 0))); }
-static int owns_target(Call *c, const char *method) {
+static int owns_target(Call *c) {
     if (I(c, 0) == GL_READ_FRAMEBUFFER ? c->g->read_binding : c->g->draw_binding) return 1;
-    refuse(c, method, "No framebuffer is bound, and the canvas itself cannot get attachments");
+    refuse(c, "No framebuffer is bound, and the canvas itself cannot get attachments");
     return 0;
 }
-FN(framebufferTexture2D) { if (owns_target(c, "framebufferTexture2D")) p_FramebufferTexture2D(I(c, 0), I(c, 1), I(c, 2), id_of(c, 3, TEXTURE), I(c, 4)); DONE; }
-FN(framebufferTextureLayer) { if (owns_target(c, "framebufferTextureLayer")) p_FramebufferTextureLayer(I(c, 0), I(c, 1), id_of(c, 2, TEXTURE), I(c, 3), I(c, 4)); DONE; }
-FN(framebufferRenderbuffer) { if (owns_target(c, "framebufferRenderbuffer")) p_FramebufferRenderbuffer(I(c, 0), I(c, 1), I(c, 2), id_of(c, 3, RENDERBUFFER)); DONE; }
+FN(framebufferTexture2D) { if (owns_target(c)) p_FramebufferTexture2D(I(c, 0), I(c, 1), I(c, 2), id_of(c, 3, TEXTURE), I(c, 4)); DONE; }
+FN(framebufferTextureLayer) { if (owns_target(c)) p_FramebufferTextureLayer(I(c, 0), I(c, 1), id_of(c, 2, TEXTURE), I(c, 3), I(c, 4)); DONE; }
+FN(framebufferRenderbuffer) { if (owns_target(c)) p_FramebufferRenderbuffer(I(c, 0), I(c, 1), I(c, 2), id_of(c, 3, RENDERBUFFER)); DONE; }
 FN(blitFramebuffer) {
     touch(c->g);
     int swapped = begin_default_read(c->g);
@@ -529,6 +610,13 @@ FN(blitFramebuffer) {
 FN(copyTexSubImage2D) {
     int swapped = begin_default_read(c->g);
     p_CopyTexSubImage2D(I(c, 0), I(c, 1), I(c, 2), I(c, 3), I(c, 4), I(c, 5), I(c, 6), I(c, 7));
+    if (swapped) rebind(c->g);
+    DONE;
+}
+FN(copyTexImage2D) {
+    if (!charge_level(c, I(c, 0), I(c, 1), volume(I(c, 5), I(c, 6), 1) * texel_bytes(I(c, 2)))) return too_heavy(c);
+    int swapped = begin_default_read(c->g);
+    p_CopyTexImage2D(I(c, 0), I(c, 1), I(c, 2), I(c, 3), I(c, 4), I(c, 5), I(c, 6), I(c, 7));
     if (swapped) rebind(c->g);
     DONE;
 }
@@ -556,9 +644,9 @@ static int enum_list(Call *c, int i, GLenum *out, int capacity) {
 FN(drawBuffers) {
     GLenum list[16];
     int n = enum_list(c, 0, list, 16);
-    if (n < 0) return JS_ThrowTypeError(c->ctx, "WebGL2 drawBuffers needs a list");
+    if (n < 0) return JS_ThrowTypeError(c->ctx, "WebGL drawBuffers needs a list");
     if (!c->g->draw_binding) for (int i = 0; i < n; i++) if (list[i] == WEBGL_BACK) list[i] = GL_COLOR_ATTACHMENT0;
-    p_DrawBuffers(n, list);
+    FOR(c->g, DrawBuffers)(n, list);
     DONE;
 }
 FN(readBuffer) {
@@ -569,7 +657,7 @@ FN(readBuffer) {
 FN(invalidateFramebuffer) {
     GLenum target = I(c, 0), list[16];
     int n = enum_list(c, 1, list, 16);
-    if (n < 0) return JS_ThrowTypeError(c->ctx, "WebGL2 invalidateFramebuffer needs a list");
+    if (n < 0) return JS_ThrowTypeError(c->ctx, "WebGL invalidateFramebuffer needs a list");
     GLuint bound = target == GL_READ_FRAMEBUFFER ? c->g->read_binding : c->g->draw_binding;
     if (!bound) for (int i = 0; i < n; i++)
         list[i] = list[i] == GL_COLOR ? GL_COLOR_ATTACHMENT0 : list[i] == GL_DEPTH ? GL_DEPTH_ATTACHMENT : GL_STENCIL_ATTACHMENT;
@@ -582,7 +670,7 @@ FN(bindBufferBase) { p_BindBufferBase(I(c, 0), I(c, 1), id_of(c, 2, BUFFER)); DO
 FN(bindBufferRange) { p_BindBufferRange(I(c, 0), I(c, 1), id_of(c, 2, BUFFER), (GLintptr)offset_of(c, 3), (GLsizeiptr)offset_of(c, 4)); DONE; }
 FN(bindTexture) { p_BindTexture(I(c, 0), id_of(c, 1, TEXTURE)); DONE; }
 FN(bindRenderbuffer) { p_BindRenderbuffer(I(c, 0), id_of(c, 1, RENDERBUFFER)); DONE; }
-FN(bindVertexArray) { p_BindVertexArray(id_of(c, 0, VERTEX_ARRAY)); DONE; }
+FN(bindVertexArray) { FOR(c->g, BindVertexArray)(id_of(c, 0, VERTEX_ARRAY)); DONE; }
 
 FN(bufferData) {
     View v = {0};
@@ -592,23 +680,31 @@ FN(bufferData) {
         p_BufferData(I(c, 0), (GLsizeiptr)v.bytes, v.data, I(c, 2));
     } else {
         int64_t bytes = offset_of(c, 1);
-        if (bytes < 0 || JS_IsObject(arg(c, 1))) return JS_ThrowTypeError(c->ctx, "WebGL2 bufferData needs an array or a size");
+        if (bytes < 0 || JS_IsObject(arg(c, 1))) return JS_ThrowTypeError(c->ctx, "WebGL bufferData needs an array or a size");
         if (!charge(c->g, BUFFER, bound(buffer_binding(I(c, 0))), 0, (uint64_t)bytes)) return too_heavy(c);
         p_BufferData(I(c, 0), (GLsizeiptr)bytes, NULL, I(c, 2));
     }
     DONE;
 }
+static int replaces_all(GLenum target, int64_t at, size_t bytes) {
+    GLint size = 0, usage = 0;
+    if (at || !bytes) return 0;
+    p_GetBufferParameteriv(target, GL_BUFFER_SIZE, &size);
+    p_GetBufferParameteriv(target, GL_BUFFER_USAGE, &usage);
+    return (size_t)size == bytes && usage == GL_STATIC_DRAW;
+}
 FN(bufferSubData) {
     View v = {0};
-    if (!view_of(c->ctx, arg(c, 2), &v)) return JS_ThrowTypeError(c->ctx, "WebGL2 bufferSubData needs an array");
+    if (!view_of(c->ctx, arg(c, 2), &v)) return JS_ThrowTypeError(c->ctx, "WebGL bufferSubData needs an array");
     if (!slice(c, &v, 3, 4)) return out_of_range(c, "bufferSubData");
     if (offset_of(c, 1) < 0) return negative(c, "bufferSubData");
-    p_BufferSubData(I(c, 0), (GLintptr)offset_of(c, 1), (GLsizeiptr)v.bytes, v.data);
+    if (replaces_all(I(c, 0), offset_of(c, 1), v.bytes)) p_BufferData(I(c, 0), (GLsizeiptr)v.bytes, v.data, GL_DYNAMIC_DRAW);
+    else p_BufferSubData(I(c, 0), (GLintptr)offset_of(c, 1), (GLsizeiptr)v.bytes, v.data);
     DONE;
 }
 FN(getBufferSubData) {
     View v = {0};
-    if (!view_of(c->ctx, arg(c, 2), &v)) return JS_ThrowTypeError(c->ctx, "WebGL2 getBufferSubData needs an array");
+    if (!view_of(c->ctx, arg(c, 2), &v)) return JS_ThrowTypeError(c->ctx, "WebGL getBufferSubData needs an array");
     if (!slice(c, &v, 3, 4)) return out_of_range(c, "getBufferSubData");
     if (offset_of(c, 1) < 0) return negative(c, "getBufferSubData");
     if (!v.bytes) DONE;
@@ -831,6 +927,13 @@ static JSValue too_short(Call *c, Numbers *n, const char *name) {
 AV(vertexAttrib1fv, VertexAttrib1fv, 1) AV(vertexAttrib2fv, VertexAttrib2fv, 2)
 AV(vertexAttrib3fv, VertexAttrib3fv, 3) AV(vertexAttrib4fv, VertexAttrib4fv, 4)
 
+#define ATTRIBUTE_VALUE(js, count) FN(js) { \
+    GLfloat v[4] = {0, 0, 0, 1}; \
+    for (int i = 0; i < count; i++) v[i] = F(c, i + 1); \
+    p_VertexAttrib4fv(I(c, 0), v); \
+    DONE; }
+ATTRIBUTE_VALUE(vertexAttrib1f, 1) ATTRIBUTE_VALUE(vertexAttrib2f, 2) ATTRIBUTE_VALUE(vertexAttrib3f, 3) ATTRIBUTE_VALUE(vertexAttrib4f, 4)
+
 #define CLEAR_BUFFER(js, name, wanted) FN(js) { \
     Numbers n; \
     size_t need = I(c, 0) == GL_COLOR ? 4 : 1; \
@@ -848,8 +951,8 @@ static int channels(GLenum format) {
     switch (format) {
         case GL_RED: case GL_RED_INTEGER: case GL_ALPHA: case GL_LUMINANCE: case GL_DEPTH_COMPONENT: return 1;
         case GL_RG: case GL_RG_INTEGER: case GL_LUMINANCE_ALPHA: return 2;
-        case GL_RGB: case GL_RGB_INTEGER: return 3;
-        case GL_RGBA: case GL_RGBA_INTEGER: return 4;
+        case GL_RGB: case GL_RGB_INTEGER: case GL_SRGB_EXT: return 3;
+        case GL_RGBA: case GL_RGBA_INTEGER: case GL_SRGB_ALPHA_EXT: return 4;
         default: return 0;
     }
 }
@@ -857,7 +960,7 @@ static int channels(GLenum format) {
 static int pixel_bytes(GLenum format, GLenum type) {
     switch (type) {
         case GL_UNSIGNED_BYTE: case GL_BYTE: return channels(format);
-        case GL_UNSIGNED_SHORT: case GL_SHORT: case GL_HALF_FLOAT: return channels(format) * 2;
+        case GL_UNSIGNED_SHORT: case GL_SHORT: case GL_HALF_FLOAT: case GL_HALF_FLOAT_OES: return channels(format) * 2;
         case GL_UNSIGNED_INT: case GL_INT: case GL_FLOAT: return channels(format) * 4;
         case GL_UNSIGNED_SHORT_5_6_5: case GL_UNSIGNED_SHORT_4_4_4_4: case GL_UNSIGNED_SHORT_5_5_5_1: return 2;
         case GL_UNSIGNED_INT_2_10_10_10_REV: case GL_UNSIGNED_INT_10F_11F_11F_REV: case GL_UNSIGNED_INT_5_9_9_9_REV: case GL_UNSIGNED_INT_24_8: return 4;
@@ -880,31 +983,31 @@ static JSValue prepare_view(Call *c, int i, int offset_arg, int w, int h, int d,
     JSValueConst source = arg(c, i);
     memset(up, 0, sizeof *up);
     up->keep = JS_UNDEFINED;
-    if (w > LARGEST_UPLOAD_SIDE || h > LARGEST_UPLOAD_SIDE || d > LARGEST_UPLOAD_SIDE) return JS_ThrowRangeError(c->ctx, "WebGL2 texture upload: %d x %d x %d is too large", w, h, d);
+    if (w > LARGEST_UPLOAD_SIDE || h > LARGEST_UPLOAD_SIDE || d > LARGEST_UPLOAD_SIDE) return JS_ThrowRangeError(c->ctx, "WebGL texture upload: %d x %d x %d is too large", w, h, d);
     up->width = w;
     up->height = h;
-    if (JS_IsNull(source)) return JS_UNDEFINED;
+    if (absent(source)) return JS_UNDEFINED;
     if (JS_IsNumber(source)) {
         if (offset_of(c, i) < 0) return negative(c, "texture upload");
-        if (!bound(GL_PIXEL_UNPACK_BUFFER_BINDING)) return JS_ThrowTypeError(c->ctx, "WebGL2 texture upload: no PIXEL_UNPACK_BUFFER is bound");
+        if (!bound(GL_PIXEL_UNPACK_BUFFER_BINDING)) return JS_ThrowTypeError(c->ctx, "WebGL texture upload: no PIXEL_UNPACK_BUFFER is bound");
         up->data = (void *)(intptr_t)offset_of(c, i);
         return JS_UNDEFINED;
     }
-    if (!view_of(c->ctx, source, &v)) return JS_ThrowTypeError(c->ctx, "WebGL2 texture upload: unsupported source");
-    if (bound(GL_PIXEL_UNPACK_BUFFER_BINDING)) return JS_ThrowTypeError(c->ctx, "WebGL2 texture upload: a PIXEL_UNPACK_BUFFER is bound");
+    if (!view_of(c->ctx, source, &v)) return JS_ThrowTypeError(c->ctx, "WebGL texture upload: unsupported source");
+    if (bound(GL_PIXEL_UNPACK_BUFFER_BINDING)) return JS_ThrowTypeError(c->ctx, "WebGL texture upload: a PIXEL_UNPACK_BUFFER is bound");
     if (!slice(c, &v, offset_arg, -1)) return out_of_range(c, "texture upload");
     int bpp = pixel_bytes(format, type);
-    if (!bpp) return JS_ThrowTypeError(c->ctx, "WebGL2 texture upload: format 0x%x type 0x%x is not implemented", format, type);
+    if (!bpp) return JS_ThrowTypeError(c->ctx, "WebGL texture upload: format 0x%x type 0x%x is not implemented", format, type);
     if (w <= 0 || h <= 0 || d <= 0) return JS_UNDEFINED;
     size_t row = row_bytes(g, w, bpp);
     size_t rows = (size_t)(g->skip_images + d - 1) * (size_t)(g->image_height ? g->image_height : h) + (size_t)g->skip_rows + (size_t)h - 1;
     size_t need = rows * row + (size_t)(g->skip_pixels + w) * (size_t)bpp;
     if (need > v.bytes) return out_of_range(c, "texture upload");
     up->data = v.data;
-    int premultiply = g->premultiply && format == GL_RGBA;
+    int premultiply = g->premultiply && (format == GL_RGBA || format == GL_SRGB_ALPHA_EXT);
     if (!g->flip_y && !premultiply) return JS_UNDEFINED;
-    if (d > 1) return JS_ThrowTypeError(c->ctx, "WebGL2 texImage3D: flipY and premultiplyAlpha are not allowed");
-    if (premultiply && type != GL_UNSIGNED_BYTE) return JS_ThrowTypeError(c->ctx, "WebGL2 premultiplyAlpha for type 0x%x is not implemented", type);
+    if (d > 1) return JS_ThrowTypeError(c->ctx, "WebGL texImage3D: flipY and premultiplyAlpha are not allowed");
+    if (premultiply && type != GL_UNSIGNED_BYTE) return JS_ThrowTypeError(c->ctx, "WebGL premultiplyAlpha for type 0x%x is not implemented", type);
     uint8_t *copy = calloc(1, v.bytes);
     if (!copy) return JS_ThrowOutOfMemory(c->ctx);
     size_t start = (size_t)g->skip_rows * row, tight = (size_t)(g->skip_pixels + w) * (size_t)bpp;
@@ -920,13 +1023,58 @@ static JSValue prepare_view(Call *c, int i, int offset_arg, int w, int h, int d,
     return JS_UNDEFINED;
 }
 
+static uint16_t half_of(uint8_t v) {
+    if (!v) return 0;
+    float f = v / 255.0f;
+    uint32_t bits;
+    memcpy(&bits, &f, 4);
+    return (uint16_t)(((bits >> 23) - 112) << 10 | (bits >> 13 & 0x3ff));
+}
+
+static int pick_channels(GLenum format, const uint8_t *rgba, uint8_t *out) {
+    int n = channels(format);
+    memcpy(out, rgba, 4);
+    if (format == GL_ALPHA) out[0] = rgba[3];
+    if (format == GL_LUMINANCE_ALPHA) out[1] = rgba[3];
+    return n;
+}
+
+static void put_texel(uint8_t *to, const uint8_t *v, int n, GLenum type) {
+    uint16_t packed = 0;
+    switch (type) {
+        case GL_FLOAT:
+            for (int k = 0; k < n; k++) memcpy(to + k * 4, &(float){v[k] / 255.0f}, 4);
+            return;
+        case GL_HALF_FLOAT: case GL_HALF_FLOAT_OES:
+            for (int k = 0; k < n; k++) memcpy(to + k * 2, &(uint16_t){half_of(v[k])}, 2);
+            return;
+        case GL_UNSIGNED_SHORT_5_6_5: packed = (uint16_t)((v[0] >> 3) << 11 | (v[1] >> 2) << 5 | v[2] >> 3); break;
+        case GL_UNSIGNED_SHORT_4_4_4_4: packed = (uint16_t)((v[0] >> 4) << 12 | (v[1] >> 4) << 8 | (v[2] >> 4) << 4 | v[3] >> 4); break;
+        case GL_UNSIGNED_SHORT_5_5_5_1: packed = (uint16_t)((v[0] >> 3) << 11 | (v[1] >> 3) << 6 | (v[2] >> 3) << 1 | v[3] >> 7); break;
+        default:
+            memcpy(to, v, (size_t)n);
+            return;
+    }
+    memcpy(to, &packed, 2);
+}
+
+static int takes_images(GLenum format, GLenum type) {
+    int n = channels(format);
+    switch (type) {
+        case GL_UNSIGNED_BYTE: case GL_FLOAT: case GL_HALF_FLOAT: case GL_HALF_FLOAT_OES: return n && format != GL_DEPTH_COMPONENT;
+        case GL_UNSIGNED_SHORT_5_6_5: return format == GL_RGB;
+        case GL_UNSIGNED_SHORT_4_4_4_4: case GL_UNSIGNED_SHORT_5_5_5_1: return format == GL_RGBA;
+        default: return 0;
+    }
+}
+
 static JSValue prepare_source(Call *c, int i, GLenum format, GLenum type, Upload *up) {
     BfGl *g = c->g;
     JSContext *ctx = c->ctx;
     View v;
     memset(up, 0, sizeof *up);
     up->keep = JS_UNDEFINED;
-    if (!JS_IsObject(arg(c, i))) return JS_ThrowTypeError(ctx, "WebGL2 texture upload: missing image");
+    if (!JS_IsObject(arg(c, i))) return JS_ThrowTypeError(ctx, "WebGL texture upload: missing image");
     JSValueConst source = arg(c, i);
     JSValue f = JS_GetPropertyStr(ctx, g->host->bf, "pixelsOf");
     JSValue image = JS_Call(ctx, f, g->host->bf, 1, &source);
@@ -940,25 +1088,25 @@ static JSValue prepare_source(Call *c, int i, GLenum format, GLenum type, Upload
     make_current(g);
     if (bound(GL_PIXEL_UNPACK_BUFFER_BINDING)) {
         JS_FreeValue(ctx, up->keep);
-        return JS_ThrowTypeError(ctx, "WebGL2 texture upload: a PIXEL_UNPACK_BUFFER is bound");
+        return JS_ThrowTypeError(ctx, "WebGL texture upload: a PIXEL_UNPACK_BUFFER is bound");
     }
     int ok = view_of(ctx, up->keep, &v) && up->width > 0 && up->height > 0 && up->width <= LARGEST_UPLOAD_SIDE && up->height <= LARGEST_UPLOAD_SIDE;
     size_t pixels = ok ? (size_t)up->width * (size_t)up->height : 0;
     if (!ok || v.bytes < pixels * 4) {
         JS_FreeValue(ctx, up->keep);
-        return JS_ThrowTypeError(ctx, "WebGL2 texture upload: image has no RGBA pixels");
+        return JS_ThrowTypeError(ctx, "WebGL texture upload: image has no RGBA pixels");
     }
     int flip_y = g->flip_y && !raw, premultiply = g->premultiply && !raw;
-    int n = channels(format);
-    if (type != GL_UNSIGNED_BYTE || !n || format == GL_LUMINANCE_ALPHA || format == GL_ALPHA) {
+    size_t each = (size_t)pixel_bytes(format, type);
+    if (!takes_images(format, type)) {
         JS_FreeValue(ctx, up->keep);
-        return JS_ThrowTypeError(ctx, "WebGL2 image upload: format 0x%x type 0x%x is not implemented", format, type);
+        return JS_ThrowTypeError(ctx, "WebGL image upload: format 0x%x type 0x%x is not implemented", format, type);
     }
-    if (n == 4 && !flip_y && !premultiply) {
+    if (type == GL_UNSIGNED_BYTE && each == 4 && !flip_y && !premultiply) {
         up->data = v.data;
         return JS_UNDEFINED;
     }
-    uint8_t *copy = malloc(pixels * (size_t)n);
+    uint8_t *copy = malloc(pixels * each);
     if (!copy) {
         JS_FreeValue(ctx, up->keep);
         return JS_ThrowOutOfMemory(ctx);
@@ -966,17 +1114,22 @@ static JSValue prepare_source(Call *c, int i, GLenum format, GLenum type, Upload
     uint8_t *to = copy;
     for (int y = 0; y < up->height; y++) {
         const uint8_t *from = v.data + (size_t)(flip_y ? up->height - 1 - y : y) * (size_t)up->width * 4;
-        for (int x = 0; x < up->width; x++, from += 4)
-            for (int k = 0; k < n; k++)
-                *to++ = k < 3 && premultiply ? (uint8_t)((from[k] * from[3] + 127) / 255) : from[k];
+        for (int x = 0; x < up->width; x++, from += 4, to += each) {
+            uint8_t rgba[4], picked[4];
+            for (int k = 0; k < 4; k++) rgba[k] = k < 3 && premultiply ? (uint8_t)((from[k] * from[3] + 127) / 255) : from[k];
+            put_texel(to, picked, pick_channels(format, rgba, picked), type);
+        }
     }
     up->owned = copy;
     up->data = copy;
     return JS_UNDEFINED;
 }
 
+static int in_first_version(GLenum name) { return name == GL_UNPACK_ALIGNMENT || name == GL_PACK_ALIGNMENT || (name >= UNPACK_FLIP_Y_WEBGL && name <= UNPACK_COLORSPACE_CONVERSION_WEBGL); }
+
 static void tight_unpack(BfGl *g, int on) {
     p_PixelStorei(GL_UNPACK_ALIGNMENT, on ? 1 : g->alignment);
+    if (g->first) return;
     p_PixelStorei(GL_UNPACK_ROW_LENGTH, on ? 0 : g->row_length);
     p_PixelStorei(GL_UNPACK_SKIP_ROWS, on ? 0 : g->skip_rows);
     p_PixelStorei(GL_UNPACK_SKIP_PIXELS, on ? 0 : g->skip_pixels);
@@ -993,27 +1146,38 @@ static JSValue uploaded(Call *c, Upload *up) {
     return JS_UNDEFINED;
 }
 
+static uint64_t upload_bytes(GLenum internal, GLenum format, GLenum type) {
+    uint64_t sent = (uint64_t)pixel_bytes(format, type), kept = texel_bytes(internal);
+    return internal == format && sent > kept ? sent : kept;
+}
+
+static GLenum drawable_format(BfGl *g, GLenum internal, GLenum type) {
+    if (type != GL_FLOAT) return internal;
+    if (internal == GL_RGBA && g->sizes_rgba) return GL_RGBA32F;
+    return internal == GL_RGB && g->sizes_rgb ? GL_RGB32F : internal;
+}
+
 FN(texImage2D) {
     Upload up;
     JSValue r;
     if (c->argc < 9) {
         r = prepare_source(c, 5, I(c, 3), I(c, 4), &up);
         if (JS_IsException(r)) return r;
-        if (!charge_level(c, I(c, 0), I(c, 1), volume(up.width, up.height, 1) * texel_bytes(I(c, 2)))) {
+        if (!charge_level(c, I(c, 0), I(c, 1), volume(up.width, up.height, 1) * upload_bytes(I(c, 2), I(c, 3), I(c, 4)))) {
             drop_upload(c, &up);
             return too_heavy(c);
         }
         tight_unpack(c->g, 1);
-        p_TexImage2D(I(c, 0), I(c, 1), I(c, 2), up.width, up.height, 0, I(c, 3), I(c, 4), up.data);
+        p_TexImage2D(I(c, 0), I(c, 1), drawable_format(c->g, I(c, 2), I(c, 4)), up.width, up.height, 0, I(c, 3), I(c, 4), up.data);
         tight_unpack(c->g, 0);
     } else {
         r = prepare_view(c, 8, 9, I(c, 3), I(c, 4), 1, I(c, 6), I(c, 7), &up);
         if (JS_IsException(r)) return r;
-        if (!charge_level(c, I(c, 0), I(c, 1), volume(up.width, up.height, 1) * texel_bytes(I(c, 2)))) {
+        if (!charge_level(c, I(c, 0), I(c, 1), volume(up.width, up.height, 1) * upload_bytes(I(c, 2), I(c, 6), I(c, 7)))) {
             drop_upload(c, &up);
             return too_heavy(c);
         }
-        p_TexImage2D(I(c, 0), I(c, 1), I(c, 2), up.width, up.height, I(c, 5), I(c, 6), I(c, 7), up.data);
+        p_TexImage2D(I(c, 0), I(c, 1), drawable_format(c->g, I(c, 2), I(c, 7)), up.width, up.height, I(c, 5), I(c, 6), I(c, 7), up.data);
     }
     return uploaded(c, &up);
 }
@@ -1029,7 +1193,7 @@ FN(texSubImage2D) {
         if (JS_IsException(r)) return r;
         if (sized && (I(c, 4) != up.width || I(c, 5) != up.height)) {
             drop_upload(c, &up);
-            return JS_ThrowTypeError(c->ctx, "WebGL2 texSubImage2D: a partial image upload is not implemented");
+            return JS_ThrowTypeError(c->ctx, "WebGL texSubImage2D: a partial image upload is not implemented");
         }
         tight_unpack(c->g, 1);
         p_TexSubImage2D(I(c, 0), I(c, 1), I(c, 2), I(c, 3), up.width, up.height, format, type, up.data);
@@ -1060,7 +1224,7 @@ FN(texSubImage3D) {
     return uploaded(c, &up);
 }
 static JSValue compressed_view(Call *c, int i, View *v) {
-    if (!view_of(c->ctx, arg(c, i), v)) return JS_ThrowTypeError(c->ctx, "WebGL2 compressed upload needs an array");
+    if (!view_of(c->ctx, arg(c, i), v)) return JS_ThrowTypeError(c->ctx, "WebGL compressed upload needs an array");
     return slice(c, v, i + 1, i + 2) ? JS_UNDEFINED : out_of_range(c, "compressed upload");
 }
 FN(compressedTexImage2D) {
@@ -1119,7 +1283,8 @@ static int store_is_good(GLenum name, int v) {
 FN(pixelStorei) {
     GLenum name = I(c, 0);
     int *own = own_store(c->g, name);
-    if (own && !store_is_good(name, I(c, 1))) return JS_ThrowRangeError(c->ctx, "WebGL2 pixelStorei: %d is not possible here", I(c, 1));
+    if (c->g->first && !in_first_version(name)) own = NULL;
+    if (own && !store_is_good(name, I(c, 1))) return JS_ThrowRangeError(c->ctx, "WebGL pixelStorei: %d is not possible here", I(c, 1));
     if (own) *own = I(c, 1);
     if (name < UNPACK_FLIP_Y_WEBGL || name > UNPACK_COLORSPACE_CONVERSION_WEBGL) p_PixelStorei(name, I(c, 1));
     DONE;
@@ -1131,12 +1296,12 @@ FN(readPixels) {
     int w = I(c, 2), h = I(c, 3), bpp = pixel_bytes(I(c, 4), I(c, 5));
     if (JS_IsNumber(arg(c, 6))) {
         if (offset_of(c, 6) < 0) return negative(c, "readPixels");
-        if (!bound(GL_PIXEL_PACK_BUFFER_BINDING)) return JS_ThrowTypeError(c->ctx, "WebGL2 readPixels: no PIXEL_PACK_BUFFER is bound");
+        if (!bound(GL_PIXEL_PACK_BUFFER_BINDING)) return JS_ThrowTypeError(c->ctx, "WebGL readPixels: no PIXEL_PACK_BUFFER is bound");
         to = (void *)(intptr_t)offset_of(c, 6);
     } else {
         BfGl *g = c->g;
-        if (bound(GL_PIXEL_PACK_BUFFER_BINDING)) return JS_ThrowTypeError(c->ctx, "WebGL2 readPixels: a PIXEL_PACK_BUFFER is bound");
-        if (!view_of(c->ctx, arg(c, 6), &v)) return JS_ThrowTypeError(c->ctx, "WebGL2 readPixels needs an array");
+        if (bound(GL_PIXEL_PACK_BUFFER_BINDING)) return JS_ThrowTypeError(c->ctx, "WebGL readPixels: a PIXEL_PACK_BUFFER is bound");
+        if (!view_of(c->ctx, arg(c, 6), &v)) return JS_ThrowTypeError(c->ctx, "WebGL readPixels needs an array");
         if (!slice(c, &v, 7, -1) || !bpp || w < 0 || h < 0 || w > LARGEST_UPLOAD_SIDE || h > LARGEST_UPLOAD_SIDE) return out_of_range(c, "readPixels");
         if (!w || !h) DONE;
         size_t row = (size_t)(g->pack_row_length ? g->pack_row_length : w) * (size_t)bpp, step = (size_t)g->pack_alignment;
@@ -1148,6 +1313,37 @@ FN(readPixels) {
     p_ReadPixels(I(c, 0), I(c, 1), w, h, I(c, 4), I(c, 5), to);
     if (swapped) rebind(c->g);
     DONE;
+}
+
+static const char *error_name(GLenum error) {
+    switch (error) {
+        case GL_INVALID_ENUM: return "INVALID_ENUM";
+        case GL_INVALID_VALUE: return "INVALID_VALUE";
+        case GL_INVALID_OPERATION: return "INVALID_OPERATION";
+        case GL_INVALID_FRAMEBUFFER_OPERATION: return "INVALID_FRAMEBUFFER_OPERATION";
+        case GL_OUT_OF_MEMORY: return "OUT_OF_MEMORY";
+        default: return "CONTEXT_LOST";
+    }
+}
+
+static void GL_APIENTRY keep_message(GLenum source, GLenum type, GLuint id, GLenum severity, GLsizei length, const GLchar *text, const void *user) {
+    BfGl *g = (BfGl *)user;
+    (void)source; (void)id; (void)severity; (void)length;
+    if (type == GL_DEBUG_TYPE_ERROR_ANGLE) snprintf(g->message, sizeof g->message, "%s", text);
+}
+
+static GLenum check_error(BfGl *g, const char *method) {
+    GLenum error = p_GetError();
+    if (error == GL_NO_ERROR) return error;
+    char text[600];
+    int serious = error == GL_OUT_OF_MEMORY || error == GL_CONTEXT_LOST_ANGLE;
+    if (!g->error) g->error = error;
+    for (int i = 0; i < 8 && p_GetError() != GL_NO_ERROR; i++) {}
+    snprintf(text, sizeof text, "WebGL %s: %s%s%s", method, error_name(error), g->message[0] ? ". " : "", g->message);
+    g->message[0] = 0;
+    if (error == GL_CONTEXT_LOST_ANGLE) g->host->lost = 1;
+    note(g->host, serious ? "error" : "warning", "webgl-error", text);
+    return error;
 }
 
 FN(getError) {
@@ -1165,62 +1361,56 @@ FN(getContextAttributes) {
     return o;
 }
 
-static JSValue int_array(Call *c, int count, GLenum name) {
-    GLint v[4] = {0};
-    p_GetIntegerv(name, v);
-    JSValue buffer = JS_NewArrayBufferCopy(c->ctx, (uint8_t *)v, (size_t)count * 4);
-    JSValue view = JS_NewTypedArray(c->ctx, 1, (JSValueConst *)&buffer, JS_TYPED_ARRAY_INT32);
-    JS_FreeValue(c->ctx, buffer);
-    return view;
-}
+#include "queries.inc"
 
-FN(getParameter) {
-    GLenum name = I(c, 0);
-    int *own = own_store(c->g, name);
-    GLint n = 0;
-    if (name == UNPACK_FLIP_Y_WEBGL || name == UNPACK_PREMULTIPLY_ALPHA_WEBGL) return JS_NewBool(c->ctx, *own);
-    if (own) return JS_NewInt32(c->ctx, *own);
-    switch (name) {
-        case GL_VERSION: return JS_NewString(c->ctx, "WebGL 2.0 (bloodframes ANGLE)");
-        case GL_SHADING_LANGUAGE_VERSION: return JS_NewString(c->ctx, "WebGL GLSL ES 3.00 (bloodframes ANGLE)");
-        case GL_VENDOR: case GL_RENDERER: return JS_NewString(c->ctx, (const char *)p_GetString(name));
-        case GL_VIEWPORT: case GL_SCISSOR_BOX: return int_array(c, 4, name);
-        case GL_MAX_VIEWPORT_DIMS: return int_array(c, 2, name);
-        case GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT: {
-            GLfloat f = 0;
-            p_GetFloatv(name, &f);
-            return JS_NewFloat64(c->ctx, f);
-        }
-        case GL_MAX_VERTEX_ATTRIBS: case GL_MAX_TEXTURE_IMAGE_UNITS: case GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS:
-        case GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS: case GL_MAX_TEXTURE_SIZE: case GL_MAX_CUBE_MAP_TEXTURE_SIZE:
-        case GL_MAX_VERTEX_UNIFORM_VECTORS: case GL_MAX_VARYING_VECTORS: case GL_MAX_FRAGMENT_UNIFORM_VECTORS:
-        case GL_MAX_SAMPLES: case GL_SAMPLES: case GL_MAX_UNIFORM_BLOCK_SIZE: case GL_MAX_UNIFORM_BUFFER_BINDINGS:
-        case GL_IMPLEMENTATION_COLOR_READ_FORMAT: case GL_IMPLEMENTATION_COLOR_READ_TYPE: case GL_MAX_3D_TEXTURE_SIZE:
-        case GL_MAX_ARRAY_TEXTURE_LAYERS: case GL_MAX_RENDERBUFFER_SIZE: case GL_MAX_DRAW_BUFFERS: case GL_MAX_COLOR_ATTACHMENTS:
-            p_GetIntegerv(name, &n);
-            return JS_NewInt32(c->ctx, n);
-        default:
-            return JS_ThrowTypeError(c->ctx, "WebGL2 getParameter(0x%x) is not implemented", name);
-    }
-}
-
-typedef struct { const char *name; const char *gl[3]; struct { const char *name; int value; } constants[10]; } Extension;
+enum { FIRST = 1, SECOND = 2, BOTH = 3 };
+typedef struct {
+    const char *name;
+    int versions;
+    const char *gl[3], *also[2];
+    struct { const char *name; int value; } constants[17];
+    struct { const char *name, *method; } methods[4];
+} Extension;
 static const Extension EXTENSIONS[] = {
-    {"EXT_color_buffer_float", {"GL_EXT_color_buffer_float"}, {{0}}},
-    {"EXT_color_buffer_half_float", {"GL_EXT_color_buffer_half_float"}, {{"RGBA16F_EXT", 0x881A}, {"RGB16F_EXT", 0x881B}, {"FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE_EXT", 0x8211}, {"UNSIGNED_NORMALIZED_EXT", 0x8C17}}},
-    {"EXT_float_blend", {"GL_EXT_float_blend"}, {{0}}},
-    {"EXT_texture_filter_anisotropic", {"GL_EXT_texture_filter_anisotropic"}, {{"TEXTURE_MAX_ANISOTROPY_EXT", 0x84FE}, {"MAX_TEXTURE_MAX_ANISOTROPY_EXT", 0x84FF}}},
-    {"OES_texture_float_linear", {"GL_OES_texture_float_linear"}, {{0}}},
-    {"WEBGL_compressed_texture_s3tc", {"GL_EXT_texture_compression_dxt1", "GL_ANGLE_texture_compression_dxt3", "GL_ANGLE_texture_compression_dxt5"},
+    {"ANGLE_instanced_arrays", FIRST, {"GL_ANGLE_instanced_arrays"}, {0}, {{"VERTEX_ATTRIB_ARRAY_DIVISOR_ANGLE", 0x88FE}},
+        {{"drawArraysInstancedANGLE", "drawArraysInstanced"}, {"drawElementsInstancedANGLE", "drawElementsInstanced"}, {"vertexAttribDivisorANGLE", "vertexAttribDivisor"}}},
+    {"EXT_blend_minmax", FIRST, {"GL_EXT_blend_minmax"}, {0}, {{"MIN_EXT", 0x8007}, {"MAX_EXT", 0x8008}}},
+    {"EXT_color_buffer_float", SECOND, {"GL_EXT_color_buffer_float"}},
+    {"EXT_color_buffer_half_float", BOTH, {"GL_EXT_color_buffer_half_float"}, {0}, {{"RGBA16F_EXT", 0x881A}, {"RGB16F_EXT", 0x881B}, {"FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE_EXT", 0x8211}, {"UNSIGNED_NORMALIZED_EXT", 0x8C17}}},
+    {"EXT_float_blend", BOTH, {"GL_EXT_float_blend"}},
+    {"EXT_frag_depth", FIRST, {"GL_EXT_frag_depth"}},
+    {"EXT_shader_texture_lod", FIRST, {"GL_EXT_shader_texture_lod"}},
+    {"EXT_sRGB", FIRST, {"GL_EXT_sRGB"}, {0}, {{"SRGB_EXT", 0x8C40}, {"SRGB_ALPHA_EXT", 0x8C42}, {"SRGB8_ALPHA8_EXT", 0x8C43}, {"FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING_EXT", 0x8210}}},
+    {"EXT_texture_filter_anisotropic", BOTH, {"GL_EXT_texture_filter_anisotropic"}, {0}, {{"TEXTURE_MAX_ANISOTROPY_EXT", 0x84FE}, {"MAX_TEXTURE_MAX_ANISOTROPY_EXT", 0x84FF}}},
+    {"OES_element_index_uint", FIRST, {"GL_OES_element_index_uint"}},
+    {"OES_fbo_render_mipmap", FIRST, {"GL_OES_fbo_render_mipmap"}},
+    {"OES_standard_derivatives", FIRST, {"GL_OES_standard_derivatives"}, {0}, {{"FRAGMENT_SHADER_DERIVATIVE_HINT_OES", 0x8B8B}}},
+    {"OES_texture_float", FIRST, {"GL_OES_texture_float"}, {"GL_CHROMIUM_color_buffer_float_rgba", "GL_CHROMIUM_color_buffer_float_rgb"}},
+    {"OES_texture_float_linear", BOTH, {"GL_OES_texture_float_linear"}},
+    {"OES_texture_half_float", FIRST, {"GL_OES_texture_half_float"}, {"GL_EXT_color_buffer_half_float"}, {{"HALF_FLOAT_OES", 0x8D61}}},
+    {"OES_texture_half_float_linear", FIRST, {"GL_OES_texture_half_float_linear"}},
+    {"OES_vertex_array_object", FIRST, {"GL_OES_vertex_array_object"}, {0}, {{"VERTEX_ARRAY_BINDING_OES", 0x85B5}},
+        {{"createVertexArrayOES", "createVertexArray"}, {"deleteVertexArrayOES", "deleteVertexArray"}, {"isVertexArrayOES", "isVertexArray"}, {"bindVertexArrayOES", "bindVertexArray"}}},
+    {"WEBGL_color_buffer_float", FIRST, {"GL_CHROMIUM_color_buffer_float_rgba"}, {"GL_CHROMIUM_color_buffer_float_rgb"}, {{"RGBA32F_EXT", 0x8814}, {"FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE_EXT", 0x8211}, {"UNSIGNED_NORMALIZED_EXT", 0x8C17}}},
+    {"WEBGL_compressed_texture_s3tc", BOTH, {"GL_EXT_texture_compression_dxt1", "GL_ANGLE_texture_compression_dxt3", "GL_ANGLE_texture_compression_dxt5"}, {0},
         {{"COMPRESSED_RGB_S3TC_DXT1_EXT", 0x83F0}, {"COMPRESSED_RGBA_S3TC_DXT1_EXT", 0x83F1}, {"COMPRESSED_RGBA_S3TC_DXT3_EXT", 0x83F2}, {"COMPRESSED_RGBA_S3TC_DXT5_EXT", 0x83F3}}},
-    {"WEBGL_compressed_texture_s3tc_srgb", {"GL_EXT_texture_compression_s3tc_srgb"},
+    {"WEBGL_compressed_texture_s3tc_srgb", BOTH, {"GL_EXT_texture_compression_s3tc_srgb"}, {0},
         {{"COMPRESSED_SRGB_S3TC_DXT1_EXT", 0x8C4C}, {"COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT", 0x8C4D}, {"COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT", 0x8C4E}, {"COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT", 0x8C4F}}},
-    {"EXT_texture_compression_bptc", {"GL_EXT_texture_compression_bptc"},
+    {"EXT_texture_compression_bptc", BOTH, {"GL_EXT_texture_compression_bptc"}, {0},
         {{"COMPRESSED_RGBA_BPTC_UNORM_EXT", 0x8E8C}, {"COMPRESSED_SRGB_ALPHA_BPTC_UNORM_EXT", 0x8E8D}, {"COMPRESSED_RGB_BPTC_SIGNED_FLOAT_EXT", 0x8E8E}, {"COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT_EXT", 0x8E8F}}},
-    {"EXT_texture_compression_rgtc", {"GL_EXT_texture_compression_rgtc"},
+    {"EXT_texture_compression_rgtc", BOTH, {"GL_EXT_texture_compression_rgtc"}, {0},
         {{"COMPRESSED_RED_RGTC1_EXT", 0x8DBB}, {"COMPRESSED_SIGNED_RED_RGTC1_EXT", 0x8DBC}, {"COMPRESSED_RED_GREEN_RGTC2_EXT", 0x8DBD}, {"COMPRESSED_SIGNED_RED_GREEN_RGTC2_EXT", 0x8DBE}}},
+    {"WEBGL_debug_renderer_info", BOTH, {0}, {0}, {{"UNMASKED_VENDOR_WEBGL", UNMASKED_VENDOR_WEBGL}, {"UNMASKED_RENDERER_WEBGL", UNMASKED_RENDERER_WEBGL}}},
+    {"WEBGL_depth_texture", FIRST, {"GL_ANGLE_depth_texture"}, {0}, {{"UNSIGNED_INT_24_8_WEBGL", 0x84FA}}},
+    {"WEBGL_draw_buffers", FIRST, {"GL_EXT_draw_buffers"}, {0},
+        {{"COLOR_ATTACHMENT0_WEBGL", 0x8CE0}, {"COLOR_ATTACHMENT1_WEBGL", 0x8CE1}, {"COLOR_ATTACHMENT2_WEBGL", 0x8CE2}, {"COLOR_ATTACHMENT3_WEBGL", 0x8CE3}, {"COLOR_ATTACHMENT4_WEBGL", 0x8CE4}, {"COLOR_ATTACHMENT5_WEBGL", 0x8CE5}, {"COLOR_ATTACHMENT6_WEBGL", 0x8CE6}, {"COLOR_ATTACHMENT7_WEBGL", 0x8CE7},
+         {"DRAW_BUFFER0_WEBGL", 0x8825}, {"DRAW_BUFFER1_WEBGL", 0x8826}, {"DRAW_BUFFER2_WEBGL", 0x8827}, {"DRAW_BUFFER3_WEBGL", 0x8828}, {"MAX_COLOR_ATTACHMENTS_WEBGL", 0x8CDF}, {"MAX_DRAW_BUFFERS_WEBGL", 0x8824}},
+        {{"drawBuffersWEBGL", "drawBuffers"}}},
 };
 enum { EXTENSION_COUNT = sizeof EXTENSIONS / sizeof *EXTENSIONS };
+_Static_assert(EXTENSION_COUNT <= EXTENSION_ROOM, "BfGl has too little room for its extensions");
+static const char *const FIRST_NEEDS[] = {"GL_ANGLE_framebuffer_blit", "GL_ANGLE_framebuffer_multisample", "GL_OES_rgb8_rgba8", "GL_OES_packed_depth_stencil", "GL_NV_pixel_buffer_object", "GL_EXT_map_buffer_range", "GL_OES_mapbuffer"};
+enum { FIRST_NEED_COUNT = sizeof FIRST_NEEDS / sizeof *FIRST_NEEDS };
 
 static int listed(const char *list, const char *name) {
     size_t n = strlen(name);
@@ -1228,34 +1418,40 @@ static int listed(const char *list, const char *name) {
         if ((p == list || p[-1] == ' ') && (p[n] == ' ' || !p[n])) return 1;
     return 0;
 }
-static int extension_ready(const Extension *e, int request) {
-    for (int i = 0; i < 3 && e->gl[i]; i++) {
-        if (listed((const char *)p_GetString(GL_EXTENSIONS), e->gl[i])) continue;
-        if (!listed((const char *)p_GetString(GL_REQUESTABLE_EXTENSIONS_ANGLE), e->gl[i])) return 0;
-        if (request) p_RequestExtension(e->gl[i]);
-    }
+static int gl_ready(const char *name, int request) {
+    if (listed((const char *)p_GetString(GL_EXTENSIONS), name)) return 1;
+    if (!listed((const char *)p_GetString(GL_REQUESTABLE_EXTENSIONS_ANGLE), name)) return 0;
+    if (request) p_RequestExtension(name);
     return 1;
 }
+static int extension_ready(BfGl *g, const Extension *e, int request) {
+    if (!(e->versions & (g->first ? FIRST : SECOND))) return 0;
+    for (int i = 0; i < 3 && e->gl[i]; i++) if (!gl_ready(e->gl[i], request)) return 0;
+    for (int i = 0; request && i < 2 && e->also[i]; i++) gl_ready(e->also[i], 1);
+    return 1;
+}
+static JSValue extension_object(Call *c, const Extension *e);
+
 FN(getExtension) {
     const char *name = text_of(c, 0, NULL);
     JSValue out = JS_NULL;
     if (!name) return JS_EXCEPTION;
     for (int i = 0; i < EXTENSION_COUNT; i++) {
-        const Extension *e = &EXTENSIONS[i];
-        if (strcmp(e->name, name) || !extension_ready(e, 1)) continue;
-        out = JS_NewObject(c->ctx);
-        for (int k = 0; k < 10 && e->constants[k].name; k++)
-            JS_SetPropertyStr(c->ctx, out, e->constants[k].name, JS_NewInt32(c->ctx, e->constants[k].value));
-        make_current(c->g);
+        JSValue *kept = &c->g->extensions[i];
+        if (_stricmp(EXTENSIONS[i].name, name) || !extension_ready(c->g, &EXTENSIONS[i], 1)) continue;
+        if (JS_IsUndefined(*kept)) *kept = extension_object(c, &EXTENSIONS[i]);
+        out = JS_DupValue(c->ctx, *kept);
     }
     JS_FreeCString(c->ctx, name);
+    c->g->sizes_rgba = listed((const char *)p_GetString(GL_EXTENSIONS), "GL_CHROMIUM_color_buffer_float_rgba");
+    c->g->sizes_rgb = listed((const char *)p_GetString(GL_EXTENSIONS), "GL_CHROMIUM_color_buffer_float_rgb");
     return out;
 }
 FN(getSupportedExtensions) {
     JSValue list = JS_NewArray(c->ctx);
     uint32_t n = 0;
     for (int i = 0; i < EXTENSION_COUNT; i++)
-        if (extension_ready(&EXTENSIONS[i], 0)) JS_SetPropertyUint32(c->ctx, list, n++, JS_NewString(c->ctx, EXTENSIONS[i].name));
+        if (extension_ready(c->g, &EXTENSIONS[i], 0)) JS_SetPropertyUint32(c->ctx, list, n++, JS_NewString(c->ctx, EXTENSIONS[i].name));
     return list;
 }
 
@@ -1272,14 +1468,15 @@ static int build_default(BfGl *g) {
     }
     GLenum color = g->alpha ? GL_RGBA8 : GL_RGB8;
     p_BindRenderbuffer(GL_RENDERBUFFER, g->color_rb);
-    p_RenderbufferStorageMultisample(GL_RENDERBUFFER, g->samples, color, g->width, g->height);
+    FOR(g, RenderbufferStorageMultisample)(GL_RENDERBUFFER, g->samples, color, g->width, g->height);
     p_BindFramebuffer(GL_FRAMEBUFFER, g->draw_fbo);
     p_FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, g->color_rb);
     if (g->depth || g->stencil) {
         p_BindRenderbuffer(GL_RENDERBUFFER, g->depth_rb);
-        p_RenderbufferStorageMultisample(GL_RENDERBUFFER, g->samples, GL_DEPTH24_STENCIL8, g->width, g->height);
-        if (g->depth) p_FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, g->depth_rb);
-        if (g->stencil) p_FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, g->depth_rb);
+        GLenum format = !g->stencil ? GL_DEPTH_COMPONENT24 : g->depth ? GL_DEPTH24_STENCIL8 : GL_STENCIL_INDEX8;
+        GLenum place = !g->stencil ? GL_DEPTH_ATTACHMENT : g->depth ? GL_DEPTH_STENCIL_ATTACHMENT : GL_STENCIL_ATTACHMENT;
+        FOR(g, RenderbufferStorageMultisample)(GL_RENDERBUFFER, g->samples, format, g->width, g->height);
+        p_FramebufferRenderbuffer(GL_FRAMEBUFFER, place, GL_RENDERBUFFER, g->depth_rb);
     }
     GLenum status = p_CheckFramebufferStatus(GL_FRAMEBUFFER);
     p_BindRenderbuffer(GL_RENDERBUFFER, g->resolve_rb);
@@ -1320,22 +1517,24 @@ FN(bfResize) {
     DONE;
 }
 
+static void pack_from(int row_length, int skip_rows, int skip_pixels) {
+    p_PixelStorei(GL_PACK_ROW_LENGTH, row_length);
+    p_PixelStorei(GL_PACK_SKIP_ROWS, skip_rows);
+    p_PixelStorei(GL_PACK_SKIP_PIXELS, skip_pixels);
+}
+
 static void read_default(BfGl *g, GLuint buffer, void *to) {
     GLint pack = bound(GL_PIXEL_PACK_BUFFER_BINDING);
     p_BindBuffer(GL_PIXEL_PACK_BUFFER, buffer);
     if (g->samples) resolve(g);
     p_BindFramebuffer(GL_READ_FRAMEBUFFER, g->samples ? g->resolve_fbo : g->draw_fbo);
     p_PixelStorei(GL_PACK_ALIGNMENT, 4);
-    p_PixelStorei(GL_PACK_ROW_LENGTH, 0);
-    p_PixelStorei(GL_PACK_SKIP_ROWS, 0);
-    p_PixelStorei(GL_PACK_SKIP_PIXELS, 0);
+    if (!g->first) pack_from(0, 0, 0);
     p_PixelStorei(GL_PACK_REVERSE_ROW_ORDER_ANGLE, 1);
     p_ReadPixels(0, 0, g->width, g->height, GL_RGBA, GL_UNSIGNED_BYTE, to);
     p_PixelStorei(GL_PACK_REVERSE_ROW_ORDER_ANGLE, 0);
     p_PixelStorei(GL_PACK_ALIGNMENT, g->pack_alignment);
-    p_PixelStorei(GL_PACK_ROW_LENGTH, g->pack_row_length);
-    p_PixelStorei(GL_PACK_SKIP_ROWS, g->pack_skip_rows);
-    p_PixelStorei(GL_PACK_SKIP_PIXELS, g->pack_skip_pixels);
+    if (!g->first) pack_from(g->pack_row_length, g->pack_skip_rows, g->pack_skip_pixels);
     p_BindBuffer(GL_PIXEL_PACK_BUFFER, (GLuint)pack);
     rebind(g);
 }
@@ -1351,97 +1550,94 @@ FN(bfPixels) {
 }
 FN(bfPresent) { c->g->presented = 1; DONE; }
 
-#define METHODS(X) \
-    X(activeTexture) X(attachShader) X(bindAttribLocation) X(bindBuffer) X(bindBufferBase) X(bindBufferRange) X(bindFramebuffer) \
-    X(bindRenderbuffer) X(bindTexture) X(bindVertexArray) X(blendColor) X(blendEquation) X(blendEquationSeparate) X(blendFunc) \
-    X(blendFuncSeparate) X(blitFramebuffer) X(bufferData) X(bufferSubData) X(checkFramebufferStatus) X(clear) X(clearBufferfv) \
-    X(clearBufferiv) X(clearBufferuiv) X(clearColor) X(clearDepth) X(clearStencil) X(colorMask) X(compileShader) \
-    X(compressedTexImage2D) X(compressedTexImage3D) X(compressedTexSubImage2D) X(compressedTexSubImage3D) X(copyTexSubImage2D) \
-    X(copyTexSubImage3D) X(createBuffer) X(createFramebuffer) X(createProgram) X(createRenderbuffer) X(createShader) \
-    X(createTexture) X(createVertexArray) X(cullFace) X(deleteBuffer) X(deleteFramebuffer) X(deleteProgram) X(deleteRenderbuffer) \
-    X(deleteShader) X(deleteTexture) X(deleteVertexArray) X(depthFunc) X(depthMask) X(depthRange) X(detachShader) X(disable) \
-    X(disableVertexAttribArray) X(drawArrays) X(drawArraysInstanced) X(drawBuffers) X(drawElements) X(drawElementsInstanced) \
-    X(enable) X(enableVertexAttribArray) X(finish) X(flush) X(framebufferRenderbuffer) X(framebufferTexture2D) \
-    X(framebufferTextureLayer) X(frontFace) X(generateMipmap) X(getActiveAttrib) X(getActiveUniform) X(getAttribLocation) \
-    X(getBufferSubData) X(getContextAttributes) X(getError) X(getExtension) X(getParameter) X(getProgramInfoLog) \
-    X(getProgramParameter) X(getShaderInfoLog) X(getShaderParameter) X(getShaderPrecisionFormat) X(getShaderSource) \
-    X(getSupportedExtensions) X(getUniformBlockIndex) X(getUniformLocation) X(invalidateFramebuffer) X(isContextLost) X(lineWidth) \
-    X(linkProgram) X(pixelStorei) X(polygonOffset) X(readBuffer) X(readPixels) X(renderbufferStorage) \
-    X(renderbufferStorageMultisample) X(scissor) X(shaderSource) X(stencilFunc) X(stencilFuncSeparate) X(stencilMask) \
-    X(stencilMaskSeparate) X(stencilOp) X(stencilOpSeparate) X(texImage2D) X(texImage3D) X(texParameterf) X(texParameteri) \
-    X(texStorage2D) X(texStorage3D) X(texSubImage2D) X(texSubImage3D) X(uniform1f) X(uniform1fv) X(uniform1i) X(uniform1iv) \
-    X(uniform1ui) X(uniform1uiv) X(uniform2f) X(uniform2fv) X(uniform2i) X(uniform2iv) X(uniform2ui) X(uniform2uiv) X(uniform3f) \
-    X(uniform3fv) X(uniform3i) X(uniform3iv) X(uniform3ui) X(uniform3uiv) X(uniform4f) X(uniform4fv) X(uniform4i) X(uniform4iv) \
-    X(uniform4ui) X(uniform4uiv) X(uniformBlockBinding) X(uniformMatrix2fv) X(uniformMatrix3fv) X(uniformMatrix4fv) X(useProgram) \
-    X(validateProgram) X(vertexAttrib1fv) X(vertexAttrib2fv) X(vertexAttrib3fv) X(vertexAttrib4fv) X(vertexAttribDivisor) \
-    X(vertexAttribIPointer) X(vertexAttribPointer) X(viewport) X(bfResize) X(bfPixels) X(bfPresent)
+#define SHARED_METHODS(X) \
+    X(activeTexture) X(attachShader) X(bindAttribLocation) X(bindBuffer) X(bindFramebuffer) X(bindRenderbuffer) X(bindTexture) \
+    X(blendColor) X(blendEquation) X(blendEquationSeparate) X(blendFunc) X(blendFuncSeparate) X(bufferData) X(bufferSubData) \
+    X(checkFramebufferStatus) X(clear) X(clearColor) X(clearDepth) X(clearStencil) X(colorMask) X(compileShader) \
+    X(compressedTexImage2D) X(compressedTexSubImage2D) X(copyTexImage2D) X(copyTexSubImage2D) X(createBuffer) \
+    X(createFramebuffer) X(createProgram) X(createRenderbuffer) X(createShader) X(createTexture) X(cullFace) X(deleteBuffer) \
+    X(deleteFramebuffer) X(deleteProgram) X(deleteRenderbuffer) X(deleteShader) X(deleteTexture) X(depthFunc) X(depthMask) \
+    X(depthRange) X(detachShader) X(disable) X(disableVertexAttribArray) X(drawArrays) X(drawElements) X(enable) \
+    X(enableVertexAttribArray) X(finish) X(flush) X(framebufferRenderbuffer) X(framebufferTexture2D) X(frontFace) \
+    X(generateMipmap) X(getActiveAttrib) X(getActiveUniform) X(getAttachedShaders) X(getAttribLocation) X(getBufferParameter) \
+    X(getContextAttributes) X(getError) X(getExtension) X(getFramebufferAttachmentParameter) X(getParameter) \
+    X(getProgramInfoLog) X(getProgramParameter) X(getRenderbufferParameter) X(getShaderInfoLog) X(getShaderParameter) \
+    X(getShaderPrecisionFormat) X(getShaderSource) X(getSupportedExtensions) X(getTexParameter) X(getUniform) \
+    X(getUniformLocation) X(getVertexAttrib) X(getVertexAttribOffset) X(hint) X(isBuffer) X(isContextLost) X(isEnabled) \
+    X(isFramebuffer) X(isProgram) X(isRenderbuffer) X(isShader) X(isTexture) X(lineWidth) X(linkProgram) X(pixelStorei) \
+    X(polygonOffset) X(readPixels) X(renderbufferStorage) X(sampleCoverage) X(scissor) X(shaderSource) X(stencilFunc) \
+    X(stencilFuncSeparate) X(stencilMask) X(stencilMaskSeparate) X(stencilOp) X(stencilOpSeparate) X(texImage2D) \
+    X(texParameterf) X(texParameteri) X(texSubImage2D) X(uniform1f) X(uniform1fv) X(uniform1i) X(uniform1iv) X(uniform2f) \
+    X(uniform2fv) X(uniform2i) X(uniform2iv) X(uniform3f) X(uniform3fv) X(uniform3i) X(uniform3iv) X(uniform4f) X(uniform4fv) \
+    X(uniform4i) X(uniform4iv) X(uniformMatrix2fv) X(uniformMatrix3fv) X(uniformMatrix4fv) X(useProgram) X(validateProgram) \
+    X(vertexAttrib1f) X(vertexAttrib1fv) X(vertexAttrib2f) X(vertexAttrib2fv) X(vertexAttrib3f) X(vertexAttrib3fv) \
+    X(vertexAttrib4f) X(vertexAttrib4fv) X(vertexAttribPointer) X(viewport) X(bfPixels) X(bfPresent) X(bfResize)
+
+#define SECOND_METHODS(X) \
+    X(bindBufferBase) X(bindBufferRange) X(bindVertexArray) X(blitFramebuffer) X(clearBufferfv) X(clearBufferiv) \
+    X(clearBufferuiv) X(compressedTexImage3D) X(compressedTexSubImage3D) X(copyTexSubImage3D) X(createVertexArray) \
+    X(deleteVertexArray) X(drawArraysInstanced) X(drawBuffers) X(drawElementsInstanced) X(framebufferTextureLayer) \
+    X(getBufferSubData) X(getUniformBlockIndex) X(invalidateFramebuffer) X(isVertexArray) X(readBuffer) \
+    X(renderbufferStorageMultisample) X(texImage3D) X(texStorage2D) X(texStorage3D) X(texSubImage3D) X(uniform1ui) \
+    X(uniform1uiv) X(uniform2ui) X(uniform2uiv) X(uniform3ui) X(uniform3uiv) X(uniform4ui) X(uniform4uiv) X(uniformBlockBinding) \
+    X(vertexAttribDivisor) X(vertexAttribIPointer)
 
 typedef JSValue Method(Call *);
 #define METHOD_ENTRY(name) {#name, w_##name},
-static const struct { const char *name; Method *run; } TABLE[] = {METHODS(METHOD_ENTRY)};
-enum { METHOD_COUNT = sizeof TABLE / sizeof *TABLE };
+#define METHOD_PLACE(name) AT_##name,
+enum { SHARED_METHODS(METHOD_PLACE) SHARED_COUNT, BEFORE_SECOND = SHARED_COUNT - 1, SECOND_METHODS(METHOD_PLACE) METHOD_COUNT };
+static const struct { const char *name; Method *run; } TABLE[] = {SHARED_METHODS(METHOD_ENTRY) SECOND_METHODS(METHOD_ENTRY)};
 
 static const char *const MISSING[] = {
     "beginQuery", "beginTransformFeedback", "bindSampler", "bindTransformFeedback", "clearBufferfi", "clientWaitSync",
-    "copyBufferSubData", "copyTexImage2D", "createQuery", "createSampler", "createTransformFeedback", "deleteQuery", "deleteSampler",
+    "copyBufferSubData", "createQuery", "createSampler", "createTransformFeedback", "deleteQuery", "deleteSampler",
     "deleteSync", "deleteTransformFeedback", "drawRangeElements", "endQuery", "endTransformFeedback", "fenceSync",
-    "getActiveUniformBlockName", "getActiveUniformBlockParameter", "getActiveUniforms", "getAttachedShaders", "getBufferParameter",
-    "getFragDataLocation", "getFramebufferAttachmentParameter", "getIndexedParameter", "getInternalformatParameter", "getQuery",
-    "getQueryParameter", "getRenderbufferParameter", "getSamplerParameter", "getSyncParameter", "getTexParameter",
-    "getTransformFeedbackVarying", "getUniform", "getUniformIndices", "getVertexAttrib", "getVertexAttribOffset", "hint",
-    "invalidateSubFramebuffer", "isBuffer", "isEnabled", "isFramebuffer", "isProgram", "isQuery", "isRenderbuffer", "isSampler",
-    "isShader", "isSync", "isTexture", "isTransformFeedback", "isVertexArray", "makeXRCompatible", "pauseTransformFeedback",
-    "resumeTransformFeedback", "sampleCoverage", "samplerParameterf", "samplerParameteri", "transformFeedbackVaryings",
-    "uniformMatrix2x3fv", "uniformMatrix2x4fv", "uniformMatrix3x2fv", "uniformMatrix3x4fv", "uniformMatrix4x2fv",
-    "uniformMatrix4x3fv", "vertexAttrib1f", "vertexAttrib2f", "vertexAttrib3f", "vertexAttrib4f", "vertexAttribI4i",
-    "vertexAttribI4iv", "vertexAttribI4ui", "vertexAttribI4uiv", "waitSync",
+    "getActiveUniformBlockName", "getActiveUniformBlockParameter", "getActiveUniforms", "getFragDataLocation",
+    "getIndexedParameter", "getInternalformatParameter", "getQuery", "getQueryParameter", "getSamplerParameter",
+    "getSyncParameter", "getTransformFeedbackVarying", "getUniformIndices", "invalidateSubFramebuffer", "isQuery", "isSampler",
+    "isSync", "isTransformFeedback", "pauseTransformFeedback", "resumeTransformFeedback", "samplerParameterf",
+    "samplerParameteri", "transformFeedbackVaryings", "uniformMatrix2x3fv", "uniformMatrix2x4fv", "uniformMatrix3x2fv",
+    "uniformMatrix3x4fv", "uniformMatrix4x2fv", "uniformMatrix4x3fv", "vertexAttribI4i", "vertexAttribI4iv", "vertexAttribI4ui",
+    "vertexAttribI4uiv", "waitSync",
 };
 enum { MISSING_COUNT = sizeof MISSING / sizeof *MISSING };
 
-static const char *error_name(GLenum error) {
-    switch (error) {
-        case GL_INVALID_ENUM: return "INVALID_ENUM";
-        case GL_INVALID_VALUE: return "INVALID_VALUE";
-        case GL_INVALID_OPERATION: return "INVALID_OPERATION";
-        case GL_INVALID_FRAMEBUFFER_OPERATION: return "INVALID_FRAMEBUFFER_OPERATION";
-        case GL_OUT_OF_MEMORY: return "OUT_OF_MEMORY";
-        default: return "CONTEXT_LOST";
-    }
-}
-
-static void GL_APIENTRY keep_message(GLenum source, GLenum type, GLuint id, GLenum severity, GLsizei length, const GLchar *text, const void *user) {
-    BfGl *g = (BfGl *)user;
-    (void)source; (void)id; (void)severity; (void)length;
-    if (type == GL_DEBUG_TYPE_ERROR_ANGLE) snprintf(g->message, sizeof g->message, "%s", text);
-}
-
-static void check_error(BfGl *g, const char *method) {
-    GLenum error = p_GetError();
-    if (error == GL_NO_ERROR) return;
-    char text[600];
-    int serious = error == GL_OUT_OF_MEMORY || error == GL_CONTEXT_LOST_ANGLE;
-    if (!g->error) g->error = error;
-    for (int i = 0; i < 8 && p_GetError() != GL_NO_ERROR; i++) {}
-    snprintf(text, sizeof text, "WebGL2 %s: %s%s%s", method, error_name(error), g->message[0] ? ". " : "", g->message);
-    g->message[0] = 0;
-    if (error == GL_CONTEXT_LOST_ANGLE) g->host->lost = 1;
-    note(g->host, serious ? "error" : "warning", "webgl-error", text);
-}
-
 static JSValue dispatch(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic) {
-    BfGl *g = JS_GetOpaque2(ctx, self, bfgl_host_of(ctx)->context_class);
+    BfGlHost *h = bfgl_host_of(ctx);
+    BfGl *g = JS_GetOpaque(self, h->first_class);
+    if (!g) g = JS_GetOpaque2(ctx, self, h->context_class);
     if (!g) return JS_EXCEPTION;
     make_current(g);
-    Call c = {g, ctx, argc, argv, self};
+    Call c = {g, ctx, argc, argv, self, TABLE[magic].name};
     JSValue out = TABLE[magic].run(&c);
     if (JS_IsException(out)) return out;
     check_error(g, TABLE[magic].name);
     return out;
 }
 
+static JSValue run_extension(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValueConst *data) {
+    (void)self;
+    return dispatch(ctx, data[0], argc, argv, magic);
+}
+
+static int method_at(const char *name) {
+    int at = 0;
+    while (strcmp(TABLE[at].name, name)) at++;
+    return at;
+}
+
+static JSValue extension_object(Call *c, const Extension *e) {
+    JSValue out = JS_NewObject(c->ctx);
+    for (int k = 0; k < 17 && e->constants[k].name; k++)
+        JS_SetPropertyStr(c->ctx, out, e->constants[k].name, JS_NewInt32(c->ctx, e->constants[k].value));
+    for (int k = 0; k < 4 && e->methods[k].name; k++)
+        JS_SetPropertyStr(c->ctx, out, e->methods[k].name, JS_NewCFunctionData(c->ctx, run_extension, 0, method_at(e->methods[k].method), 1, &c->self));
+    return out;
+}
+
 static JSValue missing(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic) {
     (void)self; (void)argc; (void)argv;
-    return JS_ThrowTypeError(ctx, "WebGL2 %s is not implemented", MISSING[magic]);
+    return JS_ThrowTypeError(ctx, "WebGL %s is not implemented", MISSING[magic]);
 }
 
 static int wants(JSContext *ctx, JSValueConst options, const char *key, int fallback) {
@@ -1453,6 +1649,8 @@ static int wants(JSContext *ctx, JSValueConst options, const char *key, int fall
 }
 
 static void destroy_context(BfGl *g) {
+    for (Thing *thing = g->things; thing; thing = thing->next) thing->g = NULL;
+    for (int i = 0; i < EXTENSION_COUNT; i++) JS_FreeValue(g->host->ctx, g->extensions[i]);
     p_eglDestroyContext(display, g->context);
     free(g->charges);
     free(g);
@@ -1467,6 +1665,7 @@ static JSValue create_context(JSContext *ctx, JSValueConst self, int argc, JSVal
     char message[1400] = "";
     JSValueConst options = argc > 3 ? argv[3] : JS_UNDEFINED;
     (void)self;
+    int first = argc > 4 && JS_ToBool(ctx, argv[4]) > 0;
     if (argc < 3 || JS_ToInt32(ctx, &w, argv[0]) || JS_ToInt32(ctx, &h, argv[1]) || JS_ToInt64(ctx, &node, argv[2])) return JS_ThrowTypeError(ctx, "a WebGL canvas needs a size");
     w = w > 0 ? w : 1;
     h = h > 0 ? h : 1;
@@ -1479,7 +1678,7 @@ static JSValue create_context(JSContext *ctx, JSValueConst self, int argc, JSVal
     if (slow_gpu && !host->count) note(host, "warning", "webgl-slow", "No GPU is available for WebGL, so the processor draws it. This is slower");
     BfGl *g = calloc(1, sizeof *g);
     if (!g) return JS_ThrowOutOfMemory(ctx);
-    const EGLint attributes[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 0, EGL_CONTEXT_WEBGL_COMPATIBILITY_ANGLE, EGL_TRUE,
+    const EGLint attributes[] = {EGL_CONTEXT_MAJOR_VERSION, first ? 2 : 3, EGL_CONTEXT_MINOR_VERSION, 0, EGL_CONTEXT_OPENGL_BACKWARDS_COMPATIBLE_ANGLE, EGL_FALSE, EGL_CONTEXT_WEBGL_COMPATIBILITY_ANGLE, EGL_TRUE,
         EGL_ROBUST_RESOURCE_INITIALIZATION_ANGLE, EGL_TRUE, EGL_CONTEXT_CLIENT_ARRAYS_ENABLED_ANGLE, EGL_FALSE,
         keeps_programs ? EGL_CONTEXT_PROGRAM_BINARY_CACHE_ENABLED_ANGLE : EGL_NONE, EGL_TRUE, EGL_NONE};
     g->context = p_eglCreateContext(display, config, EGL_NO_CONTEXT, attributes);
@@ -1488,6 +1687,8 @@ static JSValue create_context(JSContext *ctx, JSValueConst self, int argc, JSVal
         return JS_ThrowPlainError(ctx, "the GPU could not make a WebGL context (0x%x)", p_eglGetError());
     }
     g->host = host;
+    g->first = first;
+    for (int i = 0; i < EXTENSION_ROOM; i++) g->extensions[i] = JS_UNDEFINED;
     g->node = (uint64_t)node;
     g->width = w;
     g->height = h;
@@ -1500,6 +1701,7 @@ static JSValue create_context(JSContext *ctx, JSValueConst self, int argc, JSVal
     g->alignment = g->pack_alignment = 4;
     g->colorspace = UNPACK_COLORSPACE_CONVERSION_WEBGL + 1;
     make_current(g);
+    if (first) for (int i = 0; i < FIRST_NEED_COUNT; i++) p_RequestExtension(FIRST_NEEDS[i]);
     GLint most = bound(GL_MAX_SAMPLES);
     g->samples = g->antialias ? (most < 4 ? most : 4) : 0;
     p_RequestExtension("GL_ANGLE_pack_reverse_row_order");
@@ -1524,37 +1726,45 @@ static JSValue create_context(JSContext *ctx, JSValueConst self, int argc, JSVal
     g->next = host->contexts;
     host->contexts = g;
     host->count++;
-    JSValue v = JS_NewObjectClass(ctx, host->context_class);
+    JSValue v = JS_NewObjectClass(ctx, first ? host->first_class : host->context_class);
     if (!JS_IsException(v)) JS_SetOpaque(v, g);
     return v;
 }
 
-static void define_class(JSContext *ctx, JSClassID *id, const char *name) {
+static void define_class(JSContext *ctx, JSClassID *id, const char *name, JSClassFinalizer *finalizer) {
     JSRuntime *rt = JS_GetRuntime(ctx);
-    JSClassDef def = {name};
+    JSClassDef def = {name, .finalizer = finalizer};
     JS_NewClassID(rt, id);
     JS_NewClass(rt, *id, &def);
     JS_SetClassProto(ctx, *id, JS_NewObject(ctx));
 }
 
-static JSValue webgl2_prototype(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
-    BfGlHost *h = bfgl_host_of(ctx);
-    (void)self; (void)argc; (void)argv;
-    if (h->registered) return JS_GetClassProto(ctx, h->context_class);
-    h->registered = 1;
-    define_class(ctx, &h->context_class, "WebGL2RenderingContext");
-    define_class(ctx, &h->location_class, "WebGLUniformLocation");
-    for (int i = 0; i < KINDS; i++) define_class(ctx, &h->kind_class[i], KIND_NAMES[i]);
-    JSValue proto = JS_GetClassProto(ctx, h->context_class);
-    for (int i = 0; i < METHOD_COUNT; i++)
+static JSValue build_prototype(JSContext *ctx, JSClassID class, int second) {
+    JSValue proto = JS_GetClassProto(ctx, class);
+    for (int i = 0; i < (second ? METHOD_COUNT : SHARED_COUNT); i++)
         JS_SetPropertyStr(ctx, proto, TABLE[i].name, JS_NewCFunctionMagic(ctx, dispatch, TABLE[i].name, 0, JS_CFUNC_generic_magic, i));
-    for (int i = 0; i < MISSING_COUNT; i++)
+    for (int i = 0; second && i < MISSING_COUNT; i++)
         JS_SetPropertyStr(ctx, proto, MISSING[i], JS_NewCFunctionMagic(ctx, missing, MISSING[i], 0, JS_CFUNC_generic_magic, i));
 #define K(name, value) JS_SetPropertyStr(ctx, proto, #name, JS_NewInt64(ctx, value));
+#define K2(name, value) if (second) K(name, value)
 #include "constants.inc"
     K(UNPACK_FLIP_Y_WEBGL, 0x9240) K(UNPACK_PREMULTIPLY_ALPHA_WEBGL, 0x9241) K(CONTEXT_LOST_WEBGL, 0x9242)
     K(UNPACK_COLORSPACE_CONVERSION_WEBGL, 0x9243) K(BROWSER_DEFAULT_WEBGL, 0x9244)
     return proto;
+}
+
+static JSValue webgl_prototype(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+    BfGlHost *h = bfgl_host_of(ctx);
+    int first = argc > 0 && JS_ToBool(ctx, argv[0]) > 0;
+    (void)self;
+    if (!h->registered) {
+        h->registered = 1;
+        define_class(ctx, &h->context_class, "WebGL2RenderingContext", NULL);
+        define_class(ctx, &h->first_class, "WebGLRenderingContext", NULL);
+        define_class(ctx, &h->location_class, "WebGLUniformLocation", NULL);
+        for (int i = 0; i < KINDS; i++) define_class(ctx, &h->kind_class[i], KIND_NAMES[i], free_thing);
+    }
+    return build_prototype(ctx, first ? h->first_class : h->context_class, !first);
 }
 
 BfGlHost *bfgl_open(JSContext *ctx, JSValueConst bf) {
@@ -1562,8 +1772,8 @@ BfGlHost *bfgl_open(JSContext *ctx, JSValueConst bf) {
     if (!h) return NULL;
     h->ctx = ctx;
     h->bf = bf;
-    JS_SetPropertyStr(ctx, bf, "webgl2Prototype", JS_NewCFunction(ctx, webgl2_prototype, "webgl2Prototype", 0));
-    JS_SetPropertyStr(ctx, bf, "createWebGL2", JS_NewCFunction(ctx, create_context, "createWebGL2", 4));
+    JS_SetPropertyStr(ctx, bf, "webglPrototype", JS_NewCFunction(ctx, webgl_prototype, "webglPrototype", 1));
+    JS_SetPropertyStr(ctx, bf, "createWebGL", JS_NewCFunction(ctx, create_context, "createWebGL", 5));
     return h;
 }
 
@@ -1634,10 +1844,10 @@ static int collect(BfGl *g, Reading *r) {
     size_t bytes = (size_t)r->frame->width * (size_t)r->frame->height * 4;
     GLint pack = bound(GL_PIXEL_PACK_BUFFER_BINDING);
     p_BindBuffer(GL_PIXEL_PACK_BUFFER, r->buffer);
-    void *from = p_MapBufferRange(GL_PIXEL_PACK_BUFFER, 0, (GLsizeiptr)bytes, GL_MAP_READ_BIT);
+    void *from = FOR(g, MapBufferRange)(GL_PIXEL_PACK_BUFFER, 0, (GLsizeiptr)bytes, GL_MAP_READ_BIT);
     if (from) {
         memcpy(r->frame->pixels, from, bytes);
-        p_UnmapBuffer(GL_PIXEL_PACK_BUFFER);
+        FOR(g, UnmapBuffer)(GL_PIXEL_PACK_BUFFER);
     } else memset(r->frame->pixels, 0, bytes);
     p_BindBuffer(GL_PIXEL_PACK_BUFFER, (GLuint)pack);
     drop_frame(r->frame);
@@ -1661,7 +1871,7 @@ uint64_t bfgl_shoot(BfGlHost *h, uint64_t node) {
         if (r->bytes != bytes) {
             GLint pack = bound(GL_PIXEL_PACK_BUFFER_BINDING);
             p_BindBuffer(GL_PIXEL_PACK_BUFFER, r->buffer);
-            p_BufferData(GL_PIXEL_PACK_BUFFER, (GLsizeiptr)bytes, NULL, GL_STREAM_READ);
+            p_BufferData(GL_PIXEL_PACK_BUFFER, (GLsizeiptr)bytes, NULL, g->first ? GL_STREAM_DRAW : GL_STREAM_READ);
             p_BindBuffer(GL_PIXEL_PACK_BUFFER, (GLuint)pack);
             r->bytes = bytes;
         }
@@ -1805,6 +2015,8 @@ static int load_angle(char *message, size_t capacity) {
 #define LOAD_GL(name) if (!(p_##name = (void *)p_eglGetProcAddress("gl" #name))) return fail(message, capacity, "gl" #name, 0);
     EGL_LIST(LOAD_EGL)
     GL_LIST(LOAD_GL)
+#define LOAD_FIRST(name, suffix) if (!(first_##name = (void *)p_eglGetProcAddress("gl" #name #suffix))) return fail(message, capacity, "gl" #name #suffix, 0);
+    FIRST_LIST(LOAD_FIRST)
     p_RequestExtension = (void *)p_eglGetProcAddress("glRequestExtensionANGLE");
     p_DebugMessageCallback = (void *)p_eglGetProcAddress("glDebugMessageCallbackKHR");
     if (!p_RequestExtension) return fail(message, capacity, "glRequestExtensionANGLE", 0);
@@ -1830,8 +2042,8 @@ static JSValue no_webgl(JSContext *ctx, JSValueConst self, int argc, JSValueCons
 }
 
 BfGlHost *bfgl_open(JSContext *ctx, JSValueConst bf) {
-    JS_SetPropertyStr(ctx, bf, "webgl2Prototype", JS_NewCFunction(ctx, no_webgl, "webgl2Prototype", 0));
-    JS_SetPropertyStr(ctx, bf, "createWebGL2", JS_NewCFunction(ctx, no_webgl, "createWebGL2", 4));
+    JS_SetPropertyStr(ctx, bf, "webglPrototype", JS_NewCFunction(ctx, no_webgl, "webglPrototype", 1));
+    JS_SetPropertyStr(ctx, bf, "createWebGL", JS_NewCFunction(ctx, no_webgl, "createWebGL", 5));
     return NULL;
 }
 void bfgl_close(BfGlHost *h) {}

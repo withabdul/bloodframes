@@ -1,7 +1,7 @@
 (() => {
   const bf = globalThis.__bf;
   const { Array, CustomEvent, Error, Event, EventTarget, JSON, Map, Math, Number, Object, Promise, Set, String, Symbol, TypeError, WeakMap, document, getComputedStyle, parseFloat, parseInt } = globalThis;
-  const { all, CLASSES, dashed, Element, Text, HTMLElement, DocumentFragment, DOMRect, elementsOf, list, make } = bf.dom;
+  const { nodeAt, CLASSES, dashed, Element, Text, HTMLElement, DocumentFragment, DOMRect, elementsOf, list, make } = bf.dom;
 
   class LinkElement extends HTMLElement {
     get href() { return this.hasAttribute("href") ? new globalThis.URL(this.getAttribute("href"), document.baseURI).href : ""; }
@@ -99,7 +99,7 @@
   const notice = (fields) => {
     const type = KINDS[fields[0]];
     if (!type) return;
-    const target = all[fields[1]];
+    const target = nodeAt(fields[1]);
     for (const watcher of mutationObservers) {
       const before = watcher._kids.get(target) ?? [];
       if (type === "childList") watcher._kids.set(target, target._kids.slice());
@@ -435,7 +435,7 @@
     try { (0, globalThis.eval)(node.textContent); } catch (e) { bf.fault(e); }
   };
   bf.nextScript = () => waiting.shift()?._id;
-  bf.ran = (text) => { const [id, ok] = text.split(" "); all[Number(id)].dispatchEvent(new Event(ok === "1" ? "load" : "error")); };
+  bf.ran = (text) => { const [id, ok] = text.split(" "); nodeAt(Number(id)).dispatchEvent(new Event(ok === "1" ? "load" : "error")); };
 
   globalThis.__hf = { buildReady: {} };
   const known = new Map();
@@ -470,15 +470,45 @@
   };
 
   const attempt = (run) => { try { run(); } catch (e) { bf.fault(e); } };
+  const enroll = (name, found) => {
+    if (!Array.isArray(found) || found.length === 0) return;
+    const known = (globalThis[name] ??= []);
+    for (const each of found) if (!known.includes(each)) known.push(each);
+  };
+  const startOf = (node) => {
+    const host = node?.isConnected ? node.closest("[data-composition-id]") : null;
+    return host ? Number(bf.askBlood("clip", host._id).split(" ")[0]) : 0;
+  };
+  const wrapped = (at, total) => {
+    const rest = at % total;
+    return total - rest < 1e-6 ? 0 : rest;
+  };
+  const placed = (at, total, loops) => Math.min(loops ? wrapped(at, total) : at, total - 1);
+  const showLottie = (each, time) => {
+    const total = Number(each.totalFrames), frame = time * each.frameRate;
+    if (total > 0 && (each.loop === true || frame >= total)) each.goToAndStop(placed(frame, total, each.loop === true), true);
+    else each.goToAndStop(time * 1000, false);
+  };
+  const showDotLottie = (each, time) => {
+    const total = Number(each.totalFrames), length = Number(each.duration), loops = each.loop === true;
+    each.pause?.();
+    if (typeof each.setFrame === "function") {
+      if (total > 0 && length > 0) each.setFrame(placed((time * total) / length, total, loops));
+    } else if (typeof each.setCurrentRawFrameValue === "function") {
+      if (total > 0) each.setCurrentRawFrameValue(placed(time * (each.frameRate ?? 30), total, loops));
+    } else if (length > 0) each.seek?.(Math.min(100, ((loops ? time % length : time) / length) * 100));
+  };
   const players = (time) => {
-    const running = globalThis.anime?.running;
-    if (Array.isArray(running)) for (const each of running) { globalThis.__hfAnime ??= []; if (!globalThis.__hfAnime.includes(each)) globalThis.__hfAnime.push(each); }
+    enroll("__hfAnime", globalThis.anime?.running);
+    attempt(() => enroll("__hfLottie", globalThis.lottie?.getRegisteredAnimations?.()));
     for (const each of globalThis.__hfAnime ?? []) attempt(() => { each.pause?.(); each.seek?.(time * 1000); });
     for (const each of globalThis.__hfLottie ?? []) attempt(() => {
-      if (typeof each.goToAndStop === "function") each.goToAndStop(time * 1000, false);
-      else if (typeof each.setFrame === "function" && Number(each.duration) > 0) each.setFrame(Math.min(time / each.duration, 1) * Math.max(0, each.totalFrames - 1));
+      const byLottieWeb = typeof each.goToAndStop === "function";
+      const own = Math.max(0, time - startOf(byLottieWeb ? each.wrapper : each.canvas));
+      byLottieWeb ? showLottie(each, own) : showDotLottie(each, own);
     });
   };
+  bf.rewindPlayers = () => players(0);
   bf.showExtras = (time) => {
     players(time);
     for (const each of animations) attempt(() => each._show());

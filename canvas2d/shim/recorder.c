@@ -10,16 +10,19 @@ typedef struct { double *at; size_t count, room; } Numbers;
 typedef struct Still Still;
 struct Still { uint8_t *pixels; size_t bytes; uint32_t width, height; int refs; Still *next; };
 typedef struct { uint32_t id; } Pen;
+typedef struct { BfRecorder *recorder; uint32_t id; } Token;
 
 struct BfRecorder {
     JSContext *ctx;
-    JSClassID pen_class, path_class;
+    JSClassID pen_class, path_class, token_class;
     Numbers ops;
     uint8_t *bytes;
     size_t byte_count, byte_room;
     uint32_t selected;
     int sending;
     Still *stills;
+    uint32_t *dead;
+    size_t dead_count, token_count, dead_room;
 };
 
 static BfRecorder *recorder(JSContext *ctx) { return bfscript_recorder_of(ctx); }
@@ -369,6 +372,53 @@ static void free_path(JSRuntime *rt, JSValueConst v) {
     js_free_rt(rt, path);
 }
 
+static void free_token(JSRuntime *rt, JSValueConst v) {
+    JSClassID id;
+    Token *token = JS_GetAnyOpaque(v, &id);
+    if (!token) return;
+    token->recorder->dead[token->recorder->dead_count++] = token->id;
+    js_free_rt(rt, token);
+}
+
+static int make_token_room(BfRecorder *r) {
+    if (r->token_count < r->dead_room) return 1;
+    size_t room = r->dead_room ? r->dead_room * 2 : 64;
+    uint32_t *dead = realloc(r->dead, room * sizeof *dead);
+    if (!dead) return 0;
+    r->dead = dead;
+    r->dead_room = room;
+    return 1;
+}
+
+static JSValue make_token(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+    BfRecorder *r = recorder(ctx);
+    uint32_t id;
+    if (argc < 1 || JS_ToUint32(ctx, &id, argv[0])) return JS_EXCEPTION;
+    if (!make_token_room(r)) return JS_ThrowOutOfMemory(ctx);
+    Token *token = js_malloc(ctx, sizeof *token);
+    if (!token) return JS_EXCEPTION;
+    *token = (Token){r, id};
+    JSValue v = JS_NewObjectClass(ctx, (int)r->token_class);
+    if (JS_IsException(v)) js_free(ctx, token);
+    else {
+        JS_SetOpaque(v, token);
+        r->token_count++;
+    }
+    return v;
+}
+
+static JSValue take_dead(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+    BfRecorder *r = recorder(ctx);
+    JSValue list = JS_NewArray(ctx);
+    if (JS_IsException(list)) return list;
+    size_t count = r->dead_count;
+    for (size_t i = 0; i < count; i++) JS_SetPropertyUint32(ctx, list, (uint32_t)i, JS_NewUint32(ctx, r->dead[i]));
+    r->dead_count -= count;
+    memmove(r->dead, r->dead + count, r->dead_count * sizeof *r->dead);
+    r->token_count -= count;
+    return list;
+}
+
 static JSValue make_path(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
     BfRecorder *r = recorder(ctx);
     Numbers *path = js_mallocz(ctx, sizeof *path);
@@ -510,7 +560,11 @@ BfRecorder *bfscript_recorder_open(JSContext *ctx, JSValueConst bf) {
     for (int i = 0; i < 4; i++) JS_SetPropertyStr(ctx, pen, PAINTERS[i].name, JS_NewCFunctionMagic(ctx, run_painter, PAINTERS[i].name, 0, JS_CFUNC_generic_magic, i));
     JS_SetPropertyStr(ctx, bf, "penPrototype", pen);
     JS_SetPropertyStr(ctx, bf, "pathPrototype", define_class(ctx, &r->path_class, "Path2D", free_path, 1));
+    JSClassDef token = {"CanvasToken", .finalizer = free_token};
+    JS_NewClassID(JS_GetRuntime(ctx), &r->token_class);
+    JS_NewClass(JS_GetRuntime(ctx), r->token_class, &token);
     static const struct { const char *name; JSCFunction *run; int length; } TOOLS[] = {
+        {"makeToken", make_token, 1}, {"takeDead", take_dead, 0},
         {"makePen", make_pen, 1}, {"makePath", make_path, 0}, {"extendPath", extend_path, 2}, {"pathNumbers", path_numbers, 2}, {"record", record, 2}, {"recordBytes", record_bytes, 3},
         {"recordColor", record_color, 3}, {"plainColor", plain_color, 1}, {"flushPens", flush_pens, 0}, {"collect", collect, 0}, {"png", make_png, 3},
     };
@@ -528,6 +582,7 @@ void bfscript_recorder_close(BfRecorder *r) {
     }
     free(r->ops.at);
     free(r->bytes);
+    free(r->dead);
     free(r);
 }
 

@@ -37,3 +37,18 @@ test "a good file survives every failed render and snapshot" {
         std.r#test.assert_eq("files at the end", std.sys.Fs.list(out)?.len(), 5)
     }
 }
+
+test "an output name without a folder goes to the current folder" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfbare")?
+        defer dir.close_quiet()
+        let film = dir.join("film.html")?
+        std.sys.write_text(film, film_page("0.2", ""))?
+        for (verb, name) in [(Verb.Render, "bf-bare-name-test.mp4"), (Verb.Snapshot, "bf-bare-name-test.png")] {
+            let code = failed(Job { verb, film: film.clone(), output: name.clone(), times: [0.0] })
+            let bytes = (std.sys.Fs.read(name) ?? []).len()
+            try std.sys.Fs.remove(name)
+            assert !code && bytes > 60
+        }
+    }
+}

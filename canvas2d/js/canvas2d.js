@@ -1,6 +1,6 @@
 (() => {
   const bf = globalThis.__bf;
-  const { Array, ArrayBuffer, FinalizationRegistry, Float64Array, ImageBitmap, ImageData, JSON, Map, Math, Number, Object, RangeError, String, TypeError, Uint8Array, Uint8ClampedArray, WeakMap } = globalThis;
+  const { Array, ArrayBuffer, Float64Array, ImageBitmap, ImageData, JSON, Map, Math, Number, Object, RangeError, String, TypeError, Uint8Array, Uint8ClampedArray, WeakMap } = globalThis;
   const { HTMLCanvasElement, HTMLImageElement, HTMLMediaElement, OffscreenCanvas, DOMMatrix, ask, safe } = bf.dom;
   const { record, recordBytes, recordColor } = bf;
   const OP = {
@@ -15,20 +15,34 @@
   let nextId = 1;
   let used = 0;
   let added = 0;
+  const cleaners = new Map();
+  const sweep = () => {
+    for (const id of bf.takeDead()) {
+      const clean = cleaners.get(id);
+      cleaners.delete(id);
+      clean();
+    }
+  };
+  const cleanAfter = (owner, id, clean) => {
+    cleaners.set(id, clean);
+    Object.defineProperty(owner, "_token", { value: bf.makeToken(id) });
+  };
   const reserve = (bytes, what) => {
+    sweep();
+    added += bytes;
+    if (added > COLLECT_AFTER || used + bytes > MOST_BYTES) {
+      added = 0;
+      bf.loosenNodes();
+      bf.collect();
+      sweep();
+    }
     if (used + bytes > MOST_BYTES) {
       const error = new RangeError(`${what} needs too much memory. All 2D canvases and pictures together can have ${MOST_BYTES >> 20} MB`);
       error.bfCode = "canvas-memory";
       throw error;
     }
     used += bytes;
-    added += bytes;
-    if (added > COLLECT_AFTER) {
-      added = 0;
-      bf.collect();
-    }
   };
-  const cleaner = new FinalizationRegistry((clean) => clean());
   const remembered = (make) => {
     const known = new Map();
     return (text) => {
@@ -130,7 +144,7 @@
     const bytes = width * height * 4, id = nextId++;
     reserve(bytes, "The picture");
     recordBytes(null, OP.picture, data, id, width, height, premultiplied ? 1 : 0);
-    if (owner) cleaner.register(owner, dropPicture(id, bytes));
+    if (owner) cleanAfter(owner, id, dropPicture(id, bytes));
     return { id, width, height, bytes };
   };
   const loaded = new Map();
@@ -213,7 +227,7 @@
     for (const [name, value] of Object.entries(hidden)) Object.defineProperty(pen, name, { value, writable: true });
     Object.defineProperty(pen, "canvas", { value: canvas, enumerable: true });
     record(null, OP.make, id, width, height, canvas instanceof HTMLCanvasElement || Number(canvas._id) < 2 ** 40 ? canvas._id : 0, pen._alpha ? 0 : 1);
-    cleaner.register(pen, () => {
+    cleanAfter(pen, id, () => {
       used -= share.bytes;
       record(null, OP.free, id);
     });
@@ -451,8 +465,8 @@
         reserve(bytes, "The pattern");
         made._picture = nextId++;
         record(null, OP.copy, made._picture, from.id);
-        cleaner.register(made, dropPicture(made._picture, bytes));
-      } else if (from.done) cleaner.register(made, from.done);
+        cleanAfter(made, made._picture, dropPicture(made._picture, bytes));
+      } else if (from.done) cleanAfter(made, from.id, from.done);
       return made;
     },
     drawImage(source, ...args) {

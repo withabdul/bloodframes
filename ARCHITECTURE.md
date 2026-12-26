@@ -13,7 +13,7 @@ A namespace has the same name as its folder. Large folders under `web/` have the
 | `web/` | HTML parser, CSS cascade, clip times, layout, and the change from boxes to paint marks |
 | `web/film/` | One HTML film: open, check, snapshot and render. `stage.blood` has the frame loop |
 | `script/` | JavaScript. Blood side in `*.blood`, browser objects in `js/`, QuickJS connection in `shim/host.c` |
-| `gl/` | WebGL 2 for scripts. Browser objects in `js/`, ANGLE connection in `shim/webgl.c` |
+| `gl/` | WebGL 1 and WebGL 2 for scripts. Browser objects in `js/`, ANGLE connection in `shim/webgl.c` |
 | `canvas2d/` | The 2D canvas for scripts. Browser objects in `js/`, call recorder in `shim/recorder.c`, drawing in `*.blood` |
 | `text/` | Fonts, line breaks, shaping and glyph outlines |
 | `canvas/` | Pixels: paths, coverage, blur, images and NV12 |
@@ -64,6 +64,9 @@ What the engine does not know stays a finding. Examples are `@container`, `@prop
 
 - One JavaScript runtime makes all shots, in time order, on the main thread. It runs on a fiber, so a script can ask Blood a question and wait for the answer.
 - WebGL calls run on the same thread as the script. A lock lets only one runtime use the GPU at a time. The pixels come back through a ring of three buffers.
+- A WebGL 1 canvas is a real OpenGL ES 2.0 context in ANGLE. Its extra functions come only from extensions. `getExtension` gives null for each name that is not in the table in `gl/shim/webgl.c`.
+- A 2D canvas that the script cannot reach any more is freed. The program collects garbage before it reports `canvas-memory`, so the result does not depend on the time of a collection.
+- anime.js and Lottie animations follow the film time in `script/js/extras.js`. Lottie time starts at the start of the nearest composition.
 - 2D canvas calls are only recorded. Blood draws them on the same thread when a script reads pixels, when the record is large, and at the end of each frame call. All 2D canvases share one record, so a copy from one to another sees the correct pixels.
 - Workers paint a batch while the main thread sends the last batch to ffmpeg and makes the next shots. Workers only read shots.
 - A batch has 12 frames. With WebGL it can be smaller, because each frame then keeps about four copies of the canvas size. `CANVAS_MEMORY` in `web/film/stage.blood` sets the limit.
@@ -115,6 +118,6 @@ blood lint
 blood test
 ```
 
-`setup-tests.sh` downloads GSAP, three.js, a test model and ANGLE, and checks their hashes. It also makes the sample assets with ffmpeg. These files are not in git. If a file is missing, the test "all downloaded test files are here" gives its name.
+`setup-tests.sh` downloads GSAP, anime.js, Lottie, three.js, a test model and ANGLE, and checks their hashes. It also makes the sample assets with ffmpeg. These files are not in git. If a file is missing, the test "all downloaded test files are here" gives its name.
 
 To test one part, use `blood test -k TEXT`.

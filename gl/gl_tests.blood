@@ -109,7 +109,6 @@ test "WebGL problems become findings with their line" {
         let shader = "const gl = document.getElementById('a').getContext('webgl2');\nconst s = gl.createShader(gl.VERTEX_SHADER); gl.shaderSource(s, `#version 300 es\nvoid main() {\n  gl_Position = vec4(nothing, 1.0);\n}`);\ngl.compileShader(s);"
         let cases: Vec<(str, str, u64)> = [
             ("document.getElementById('a').getContext('webgpu');", "unsupported-canvas", 3)
-            ("document.getElementById('a').getContext('webgl');", "unsupported-canvas", 3)
             (shader, "webgl-shader", 6)
             ("const gl = document.getElementById('a').getContext('webgl2');\ngl.beginQuery(1, 2);", "script-error", 4)
             ("const gl = document.getElementById('a').getContext('webgl2');\n\ngl.enable(1);", "webgl-error", 5)

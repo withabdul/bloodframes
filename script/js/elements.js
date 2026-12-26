@@ -53,6 +53,7 @@
   };
   const contextOf = (canvas, kind, options) => {
     kind = String(kind);
+    if (kind === "experimental-webgl") kind = "webgl";
     if (canvas._context) return canvas._contextKind === kind ? canvas._context : null;
     canvas._context = bf.context(canvas, kind, options);
     canvas._contextKind = kind;
@@ -133,7 +134,13 @@
     get content() { const out = new DocumentFragment(); for (const k of this._kids) out.appendChild(k.cloneNode(true)); return out; }
   }
 
-  Object.assign(CLASSES, { img: HTMLImageElement, canvas: HTMLCanvasElement, video: HTMLMediaElement, audio: HTMLMediaElement, template: HTMLTemplateElement });
+  class HTMLInputElement extends HTMLElement {
+    get value() { return this.getAttribute("value") ?? ""; }
+    set value(v) { this.setAttribute("value", v); }
+  }
+  globalThis.HTMLInputElement = HTMLInputElement;
+
+  Object.assign(CLASSES, { input: HTMLInputElement, img: HTMLImageElement, canvas: HTMLCanvasElement, video: HTMLMediaElement, audio: HTMLMediaElement, template: HTMLTemplateElement });
 
   Object.assign(dom, { HTMLImageElement, HTMLCanvasElement, OffscreenCanvas, HTMLMediaElement, HTMLTemplateElement });
 })();
