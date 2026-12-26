@@ -1,0 +1,183 @@
+namespace text
+
+pub const SANS: str = "Inter"
+pub const SERIF: str = "Source Serif 4"
+pub const MONO: str = "JetBrains Mono"
+
+const WEIGHT_AXIS: u32 = 0x77676874
+const OPTICAL_AXIS: u32 = 0x6f70737a
+const UNIT: f64 = 64.0
+const BOLD: i32 = 1
+const SLANT: i32 = 2
+const PLAIN: i32 = 4
+
+@derive(Eq, Show)
+pub enum FontError { Unreadable, BadWoff }
+
+pub struct FaceSource { family: str, weight_min: u64 = 400, weight_max: u64 = 400, italic: bool = false }
+
+pub struct Face {
+    family: str
+    weight_min: u64
+    weight_max: u64
+    italic: bool
+    color: bool
+    priv handle: u64
+    priv units: f64
+    priv optical_min: f64
+    priv optical_max: f64
+}
+
+pub struct FontSet { priv faces: Vec<Face> }
+
+pub struct TextStyle { families: Vec<str> = [], size: f64 = 16.0, weight: u64 = 400, italic: bool = false, letter_spacing: f64 = 0.0 }
+
+@derive(Copy, Eq, Hash, Show)
+pub struct Look { face: u32, weight: i32, optical: i32, flags: i32 }
+
+@derive(Copy)
+pub struct Metrics { ascent: f64, descent: f64, line_gap: f64, x_height: f64, cap_height: f64, underline_offset: f64, underline_size: f64 }
+
+pub struct Choice { looks: Vec<Look>, missing: Vec<str> }
+
+pub fn Metrics.line_height(m: Metrics) -> f64 { m.ascent + m.descent + m.line_gap }
+
+fn new_face(source: FaceSource, handle: u64) -> Face needs { Shaper } {
+    let range = [0.0f32, 0.0, 0.0]
+    let found = Shaper.axis(handle, OPTICAL_AXIS, mut range) == 1
+    Face {
+        family: source.family.clone()
+        weight_min: source.weight_min
+        weight_max: source.weight_max
+        italic: source.italic
+        color: Shaper.color(handle) == 1
+        handle
+        units: Shaper.units(handle).to_f64()
+        optical_min: if found { range[0].to_f64() } else { 0.0 }
+        optical_max: if found { range[2].to_f64() } else { 0.0 }
+    }
+}
+
+pub fn FontSet.empty() -> FontSet { FontSet { faces: [] } }
+
+pub fn FontSet.bundled() -> FontSet needs { Shaper } {
+    let set = FontSet.empty()
+    let families = [SANS, SERIF, MONO]
+    for index in 0..6u32 {
+        let handle = Shaper.bundled(index)
+        let range = [0.0f32, 0.0, 0.0]
+        let _ = Shaper.axis(handle, WEIGHT_AXIS, mut range)
+        let source = FaceSource {
+            family: families[(index / 2).to_u64()].clone()
+            weight_min: range[0].to_u64()
+            weight_max: range[2].to_u64()
+            italic: index % 2 == 1
+        }
+        set.faces.push(new_face(source, handle))
+    }
+    set
+}
+
+pub fn FontSet.add(mut set: FontSet, source: FaceSource, bytes: [u8]) needs { Shaper } fails { FontError } {
+    let handle = if is_woff(bytes) { Shaper.open(unpack_woff(bytes)?, 0) } else { Shaper.open(bytes, 0) }
+    if handle == 0 { fail FontError.Unreadable }
+    set.faces.push(new_face(source, handle))
+}
+
+pub fn FontSet.close(move set: FontSet) needs { Shaper } {
+    for face in set.faces { Shaper.close(face.handle) }
+}
+
+pub fn FontSet.face(set: FontSet, look: Look) -> view Face { set.faces[look.face.to_u64()] }
+
+fn lower(name: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(name.len())
+    for b in std.bytes.of_str(name) { out.push_byte(if b >= 65 && b <= 90 { b + 32 } else { b }) }
+    out.to_str() ?? name.clone()
+}
+
+fn generic_family(name: str) -> Option<str> {
+    match lower(name) {
+        "sans-serif" | "system-ui" | "ui-sans-serif" | "-apple-system" | "blinkmacsystemfont" => .Some(SANS.clone())
+        "serif" | "ui-serif" => .Some(SERIF.clone())
+        "monospace" | "ui-monospace" => .Some(MONO.clone())
+        _ => .None
+    }
+}
+
+fn weight_distance(wanted: u64, low: u64, high: u64) -> u64 {
+    if wanted >= low && wanted <= high { return 0 }
+    let above = low > wanted
+    let gap = if above { low - wanted } else { wanted - high }
+    let favoured = if wanted < 400 { !above } else if wanted > 500 { above } else { above && low <= 500 }
+    if favoured { return gap }
+    if wanted >= 400 && wanted <= 500 && above { return 20000 + gap }
+    10000 + gap
+}
+
+fn face_distance(face: Face, style: TextStyle) -> u64 {
+    let slope: u64 = if face.italic == style.italic { 0 } else { 100000 }
+    slope + weight_distance(style.weight, face.weight_min, face.weight_max)
+}
+
+fn look_at(face: Face, index: u64, style: TextStyle) -> Look {
+    let flags: i32 = 0
+    if style.weight >= 600 && face.weight_max < 600 { flags |= BOLD }
+    if style.italic && !face.italic { flags |= SLANT }
+    if style.letter_spacing != 0.0 { flags |= PLAIN }
+    Look {
+        face: index.to_u32()
+        weight: std.num.clamp(style.weight, face.weight_min, face.weight_max).to_i32()
+        optical: std.f64.round(std.f64.clamp(style.size, face.optical_min, face.optical_max) * UNIT).to_i32()
+        flags
+    }
+}
+
+fn FontSet.collect(set: FontSet, family: str, style: TextStyle, mut looks: Vec<Look>) -> bool {
+    let name = lower(family)
+    let best = std.u64.MAX
+    for face in set.faces { if lower(face.family) == name { best = std.num.min(best, face_distance(face, style)) } }
+    if best == std.u64.MAX { return false }
+    let index: u64 = 0
+    for face in set.faces {
+        if lower(face.family) == name && face_distance(face, style) == best {
+            let look = look_at(face, index, style)
+            if !looks.contains(look) { looks.push(look) }
+        }
+        index += 1
+    }
+    true
+}
+
+pub fn FontSet.resolve(set: FontSet, style: TextStyle) -> Choice {
+    let looks: Vec<Look> = []
+    let missing: Vec<str> = []
+    for family in style.families {
+        if set.collect(family, style, mut looks) { continue }
+        if generic_family(family) is .Some(actual) {
+            let _ = set.collect(actual, style, mut looks)
+        } else { missing.push(family.clone()) }
+    }
+    for family in [SANS, SERIF, MONO] { let _ = set.collect(family, style, mut looks) }
+    Choice { looks, missing }
+}
+
+pub fn FontSet.metrics_of(set: FontSet, look: Look, size: f64) -> Metrics needs { Shaper } {
+    let face = set.face(look)
+    let raw = [0i32, 0, 0, 0, 0, 0, 0]
+    Shaper.metrics(face.handle, look.weight, look.optical, look.flags, mut raw)
+    let k = size / (face.units * UNIT)
+    Metrics {
+        ascent: raw[0].to_f64() * k, descent: raw[1].to_f64() * k, line_gap: raw[2].to_f64() * k
+        x_height: raw[3].to_f64() * k, cap_height: raw[4].to_f64() * k
+        underline_offset: raw[5].to_f64() * k, underline_size: raw[6].to_f64() * k
+    }
+}
+
+pub fn FontSet.metrics(set: FontSet, style: TextStyle) -> Metrics needs { Shaper } {
+    let choice = set.resolve(style)
+    if choice.looks.is_empty() {
+        return Metrics { ascent: 0.0, descent: 0.0, line_gap: 0.0, x_height: 0.0, cap_height: 0.0, underline_offset: 0.0, underline_size: 0.0 }
+    }
+    set.metrics_of(choice.looks[0], style.size)
+}

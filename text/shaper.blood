@@ -1,0 +1,15 @@
+namespace text
+
+pub shareable extern service Shaper {
+    fn open(bytes: [u8], borrowed: i32) -> u64 = "bftext_open"
+    fn bundled(index: u32) -> u64 = "bftext_bundled"
+    fn close(face: u64) = "bftext_close"
+    fn units(face: u64) -> u32 = "bftext_units"
+    fn color(face: u64) -> u32 = "bftext_color"
+    fn glyph(face: u64, codepoint: u32) -> u32 = "bftext_glyph"
+    fn script(codepoint: u32) -> u32 = "bftext_script"
+    fn axis(face: u64, tag: u32, mut range: [f32]) -> i32 = "bftext_axis"
+    fn metrics(face: u64, weight: i32, optical: i32, flags: i32, mut out: [i32]) = "bftext_metrics"
+    fn shape(face: u64, weight: i32, optical: i32, flags: i32, text: [u8], mut out: [i32]) -> u64 = "bftext_shape"
+    fn outline(face: u64, weight: i32, optical: i32, flags: i32, glyph: u32, mut out: [f32]) -> u64 = "bftext_outline"
+}
