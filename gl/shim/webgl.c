@@ -8,6 +8,7 @@
 #define EGL_EGL_PROTOTYPES 0
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
+#include <EGL/eglext_angle.h>
 #include <GLES3/gl3.h>
 
 #ifndef GL_PACK_REVERSE_ROW_ORDER_ANGLE
@@ -27,6 +28,7 @@
 #define EGL_CONTEXT_CLIENT_ARRAYS_ENABLED_ANGLE 0x3452
 #endif
 
+enum { PROGRAM_CACHE_BYTES = 32 * 1024 * 1024 };
 enum { LARGEST_SIDE = 8192, MOST_PIXELS = 16777216, MOST_CONTEXTS = 16, LARGEST_UPLOAD_SIDE = 16384, MOST_NUMBERS = 65536, MOST_NOTES = 40, RING = 3 };
 static const uint64_t MOST_GPU_BYTES = 2147483648ull;
 #ifndef EGL_CONTEXT_WEBGL_COMPATIBILITY_ANGLE
@@ -124,7 +126,7 @@ struct BfGlHost {
 static SRWLOCK gpu = SRWLOCK_INIT;
 static EGLDisplay display;
 static EGLConfig config;
-static int slow_gpu, prefer_warp;
+static int slow_gpu, prefer_warp, keeps_programs;
 static wchar_t chosen_folder[1024];
 
 static void hold(BfGlHost *h) {
@@ -1478,7 +1480,8 @@ static JSValue create_context(JSContext *ctx, JSValueConst self, int argc, JSVal
     BfGl *g = calloc(1, sizeof *g);
     if (!g) return JS_ThrowOutOfMemory(ctx);
     const EGLint attributes[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 0, EGL_CONTEXT_WEBGL_COMPATIBILITY_ANGLE, EGL_TRUE,
-        EGL_ROBUST_RESOURCE_INITIALIZATION_ANGLE, EGL_TRUE, EGL_CONTEXT_CLIENT_ARRAYS_ENABLED_ANGLE, EGL_FALSE, EGL_NONE};
+        EGL_ROBUST_RESOURCE_INITIALIZATION_ANGLE, EGL_TRUE, EGL_CONTEXT_CLIENT_ARRAYS_ENABLED_ANGLE, EGL_FALSE,
+        keeps_programs ? EGL_CONTEXT_PROGRAM_BINARY_CACHE_ENABLED_ANGLE : EGL_NONE, EGL_TRUE, EGL_NONE};
     g->context = p_eglCreateContext(display, config, EGL_NO_CONTEXT, attributes);
     if (g->context == EGL_NO_CONTEXT) {
         free(g);
@@ -1773,6 +1776,14 @@ static EGLDisplay start_display(int warp) {
     return d != EGL_NO_DISPLAY && p_eglInitialize(d, NULL, NULL) ? d : EGL_NO_DISPLAY;
 }
 
+static int start_program_cache(EGLDisplay d) {
+    PFNEGLQUERYSTRINGPROC query = (PFNEGLQUERYSTRINGPROC)(void *)p_eglGetProcAddress("eglQueryString");
+    PFNEGLPROGRAMCACHERESIZEANGLEPROC resize = (PFNEGLPROGRAMCACHERESIZEANGLEPROC)(void *)p_eglGetProcAddress("eglProgramCacheResizeANGLE");
+    if (!query || !resize || !listed(query(d, EGL_EXTENSIONS), "EGL_ANGLE_program_cache_control")) return 0;
+    resize(d, PROGRAM_CACHE_BYTES, EGL_PROGRAM_CACHE_RESIZE_ANGLE);
+    return 1;
+}
+
 static int load_angle(char *message, size_t capacity) {
     static const wchar_t *const SYSTEM[] = {L"dxgi.dll", L"d3d11.dll", L"d3d9.dll", L"d3dcompiler_47.dll"};
     wchar_t folder[1100];
@@ -1807,6 +1818,7 @@ static int load_angle(char *message, size_t capacity) {
         EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_NONE};
     EGLint found = 0;
     if (!p_eglChooseConfig(d, want, &config, 1, &found) || !found) return fail(message, capacity, "eglChooseConfig", p_eglGetError());
+    keeps_programs = start_program_cache(d);
     display = d;
     return 1;
 }
