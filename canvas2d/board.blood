@@ -124,7 +124,7 @@ fn narrowed(clip: web.paint.Clip, path: canvas.Path, even_odd: bool, mut s: Scra
     }
     let wide = r.x1 - r.x0
     let cov = Vec.filled<u8>(wide * (r.y1 - r.y0), 0)
-    let shape = web.paint.prepare(path, r, mut s.acc)
+    let shape = web.paint.prepare(path, r, !even_odd, mut s.acc)
     for y in r.y0..r.y1 {
         let base = (y - r.y0) * wide
         web.paint.shape_row(shape, r, y, even_odd, mut s.acc, mut cov[base..base + wide])
@@ -209,7 +209,7 @@ fn Board.lay_shape(mut b: Board, path: canvas.Path, even_odd: bool, ink: Ink, so
     let found = canvas.path_region(path, area)
     let r = if fills_clip(mode) { area } else { found ?? return }
     let inner = found ?? canvas.Region { x0: r.x0, y0: r.y0, x1: r.x0, y1: r.y0 }
-    let shape = web.paint.prepare(path, inner, mut s.acc)
+    let shape = web.paint.prepare(path, inner, !even_odd, mut s.acc)
     let wide = r.x1 - r.x0
     web.paint.grow(mut s.cov, wide)
     b.touch()
@@ -245,7 +245,7 @@ fn Board.layer(mut b: Board, path: canvas.Path, even_odd: bool, style: Look, nee
     let ink = b.look_ink(style, canvas.Affine { e: -box.x0, f: -box.y0 }, source, book.pictures)
     let own = shifted(path, -box.x0, -box.y0)
     if !(ink is .Clear) && canvas.path_region(own, size) is .Some(r) {
-        let shape = web.paint.prepare(own, r, mut s.acc)
+        let shape = web.paint.prepare(own, r, !even_odd, mut s.acc)
         let wide = r.x1 - r.x0
         web.paint.grow(mut s.cov, wide)
         web.paint.grow(mut s.line, wide * 4)
@@ -404,7 +404,7 @@ fn Board.erase(mut b: Board, path: canvas.Path, mut s: Scratch) {
         b.wipe(r)
         return
     }
-    let shape = web.paint.prepare(path, r, mut s.acc)
+    let shape = web.paint.prepare(path, r, false, mut s.acc)
     web.paint.grow(mut s.cov, wide)
     b.touch()
     for y in r.y0..r.y1 {

@@ -1,5 +1,6 @@
 namespace web.compose
 
+const ROUNDING: f64 = 0.000001
 const MOST_DASHES: u64 = 20000
 
 fn numbers(text: str) -> Vec<f64> {
@@ -282,6 +283,14 @@ fn dash_line(line: [canvas.Pt], pattern: [f64], first: f64, mut out: Vec<web.pic
         index += 1
     }
     let room = std.f64.max(pattern[index] - left, 0.0)
+    let long = 0.0
+    for i in 1..line.len() { long += span(line[i - 1], line[i]) }
+    let nothing = long * ROUNDING
+    if index % 2 == 0 && left > 0.0 && room <= nothing {
+        index += 1
+        room = pattern[index]
+    }
+    let passed = 0.0
     let inked = index % 2 == 0
     let starts_inked = inked
     if inked { own.push(.Move { x: line[0].x, y: line[0].y }) }
@@ -295,10 +304,11 @@ fn dash_line(line: [canvas.Pt], pattern: [f64], first: f64, mut out: Vec<web.pic
             if inked { own.push(.Line { x: p.x, y: p.y }) }
             index = (index + 1) % pattern.len()
             room = pattern[index]
-            inked = index % 2 == 0
+            inked = index % 2 == 0 && long - passed - done > nothing
             if inked { own.push(.Move { x: p.x, y: p.y }) }
         }
         room -= size - done
+        passed += size
         if inked && size > done { own.push(.Line { x: line[i].x, y: line[i].y }) }
     }
     let last = line[line.len() - 1]

@@ -1,6 +1,7 @@
 namespace canvas2d
 
 const MOST_DASHES: f64 = 100000.0
+const ROUNDING: f64 = 0.000001
 const NEARLY_STRAIGHT: f64 = 0.9999
 const GENTLE: f64 = 0.8
 
@@ -206,6 +207,13 @@ fn Nib.dashes(nib: Nib, move leg: Leg) -> Vec<Leg> {
         index += 1
     }
     let left = std.f64.max(nib.dash[index] - at, 0.0)
+    let long = leg.length()
+    let nothing = long * ROUNDING
+    if index % 2 == 0 && at > 0.0 && left <= nothing {
+        index = (index + 1) % count
+        left = nib.dash[index]
+    }
+    let passed: f64 = 0.0
     let now = Leg.new(false)
     if index % 2 == 0 { now.add(leg.pts[0], false) }
     for i in 1..leg.pts.len() {
@@ -215,6 +223,7 @@ fn Nib.dashes(nib: Nib, move leg: Leg) -> Vec<Leg> {
         let done: f64 = 0.0
         while size - done > left {
             done += left
+            if index % 2 == 1 && long - passed - done <= nothing { return out }
             let p = canvas.pt(a.x + (b.x - a.x) * done / size, a.y + (b.y - a.y) * done / size)
             if index % 2 == 0 {
                 if now.pts.len() == 1 && same_place(now.pts[0], p) { now.pts.push(canvas.pt(p.x + (b.x - a.x) / size * 0.000001, p.y + (b.y - a.y) / size * 0.000001)) } else { now.add(p, false) }
@@ -228,6 +237,7 @@ fn Nib.dashes(nib: Nib, move leg: Leg) -> Vec<Leg> {
             left = nib.dash[index]
         }
         left -= size - done
+        passed += size
         if index % 2 == 0 { now.add(b, leg.smooth[i]) }
     }
     if index % 2 == 0 && now.pts.len() > 1 { out.push(move now) }
