@@ -76,6 +76,14 @@ fn Walk.add(mut w: Walk, url: str) needs { std.sys.Env, std.sys.Fs, std.sys.Proc
 
 fn Walk.add_css(mut w: Walk, css: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } {
     for url in web.sources.urls_in(css) { w.add(url) }
+    if !css.contains("@import") { return }
+    for wanted in web.css.Sheet.parse(css, "", 1).imports { w.add_sheet(wanted.href) }
+}
+
+fn Walk.add_sheet(mut w: Walk, url: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } {
+    if w.seen.len() >= MOST_FILES || !w.seen.insert("css $url") { return }
+    w.add(url)
+    if w.text_of(url) is .Some(css) { w.add_css(web.sources.rebased(css, w.store.address(url))) }
 }
 
 fn Walk.add_code(mut w: Walk, code: str, base: str) {
@@ -110,10 +118,7 @@ fn Walk.add_node(mut w: Walk, document: web.dom.Document, node: u64) needs { std
             let .Some(url) = document.attr(node, "href") else { return }
             let kind = web.css.lower(document.attr(node, "rel") ?? "").trim()
             match kind {
-                "stylesheet" => {
-                    w.add(url)
-                    if w.text_of(url) is .Some(css) { w.add_css(web.sources.rebased(css, w.store.address(url))) }
-                }
+                "stylesheet" => w.add_sheet(url)
                 "modulepreload" => w.waiting.push(url)
                 "preload" | "prefetch" => w.add(url)
                 _ => {}
