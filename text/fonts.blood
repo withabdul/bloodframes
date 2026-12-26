@@ -137,20 +137,31 @@ fn look_at(face: Face, index: u64, style: TextStyle) -> Look {
     }
 }
 
-fn FontSet.collect(set: FontSet, family: str, style: TextStyle, mut looks: Vec<Look>) -> bool {
-    let name = web.css.lower(family)
+fn FontSet.nearest(set: FontSet, name: str, style: TextStyle, supplied: bool) -> u64 {
     let best = std.u64.MAX
-    for face in set.faces { if face.is_named(name) { best = std.num.min(best, face_distance(face, style)) } }
-    if best == std.u64.MAX { return false }
+    for face in set.faces { if face.supplied == supplied && face.is_named(name) { best = std.num.min(best, face_distance(face, style)) } }
+    best
+}
+
+fn FontSet.collect_from(set: FontSet, name: str, style: TextStyle, supplied: bool, mut looks: Vec<Look>) {
+    let best = set.nearest(name, style, supplied)
     let index: u64 = 0
     for face in set.faces {
-        if face.is_named(name) && face_distance(face, style) == best {
+        if face.supplied == supplied && face.is_named(name) && face_distance(face, style) == best {
             let look = look_at(face, index, style)
             if !looks.contains(look) { looks.push(look) }
         }
         index += 1
     }
-    true
+}
+
+fn FontSet.collect_bundled(set: FontSet, family: str, style: TextStyle, mut looks: Vec<Look>) { set.collect_from(web.css.lower(family), style, false, mut looks) }
+
+fn FontSet.collect(set: FontSet, family: str, style: TextStyle, mut looks: Vec<Look>) {
+    let name = web.css.lower(family)
+    let film_first = set.nearest(name, style, true) <= set.nearest(name, style, false)
+    set.collect_from(name, style, film_first, mut looks)
+    set.collect_from(name, style, !film_first, mut looks)
 }
 
 fn Face.is_named(face: Face, name: str) -> bool { (face.supplied || !face.color) && web.css.lower(face.family) == name }
@@ -172,24 +183,24 @@ pub fn FontSet.resolve(set: FontSet, style: TextStyle) -> Choice {
     for i in 0..style.families.len() {
         let family = style.families[i]
         if set.knows(family) {
-            let _ = set.collect(family, style, mut choice.looks)
+            set.collect(family, style, mut choice.looks)
             continue
         }
         match alias_of(family) {
             .Some(.Generic(actual)) => {
                 settled = true
-                let _ = set.collect(actual, style, mut choice.looks)
+                set.collect_bundled(actual, style, mut choice.looks)
             }
             .Some(.Common(actual)) => {
                 if settled || set.knows_any(style.families.view_of()[i + 1..]) { continue }
-                let _ = set.collect(actual, style, mut choice.looks)
+                set.collect_bundled(actual, style, mut choice.looks)
                 choice.replaced.push((family.clone(), actual))
             }
             .Some(.Emoji) => {}
             .None => if !settled { choice.missing.push(family.clone()) }
         }
     }
-    for family in [SANS, SERIF, MONO] { let _ = set.collect(family, style, mut choice.looks) }
+    for family in [SANS, SERIF, MONO] { set.collect_bundled(family, style, mut choice.looks) }
     set.add_packed(style, mut choice.looks)
     choice
 }

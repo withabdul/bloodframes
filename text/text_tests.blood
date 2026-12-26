@@ -188,3 +188,75 @@ test "parallel workers share one font set" {
         set.close()
     }
 }
+
+fn first_face_supplied(set: FontSet, move style: TextStyle, c: u32) -> bool needs { Shaper } {
+    let choice = set.resolve(style)
+    if find_look(set, choice.looks, c, .Plain) is .Some(look) { set.face(look).supplied } else { false }
+}
+
+test "a font of the film wins over a bundled font with the same name" {
+    provide { Shaper, std.sys.Host } {
+        for family in [SANS, SERIF, MONO, LATIN_HAND] {
+            let set = FontSet.bundled()
+            let plain = measure(set, "AV", look(["sans-serif"], 2048.0))
+            set.add(FaceSource { family: family.clone() }, std.sys.Fs.read("text/testdata/tiny.ttf")?)?
+            assert first_face_supplied(set, look([family.clone()], 16.0), 65)
+            assert !first_face_supplied(set, look([family.clone()], 16.0), 113)
+            assert !first_face_supplied(set, TextStyle { families: [family.clone()], weight: 700 }, 65)
+            assert !first_face_supplied(set, look(["sans-serif"], 16.0), 65)
+            assert near(measure(set, "AV", look([family.clone()], 2048.0)), 2663.0)
+            assert near(measure(set, "AV", look(["sans-serif"], 2048.0)), plain)
+            set.close()
+        }
+    }
+}
+
+fn lettered(value: str, style: TextStyle, joins: bool) -> Vec<Item> {
+    let items: Vec<Item> = []
+    let at: u64 = 0
+    while at < value.len() {
+        let end = at + std.text.decode_char(value, at).len
+        items.push(.Gap { width: 0.0, opens: true, joins })
+        items.push(.Text { value: value[at..end].clone(), style: style.clone() })
+        items.push(.Gap { width: 0.0, opens: false, joins })
+        at = end
+    }
+    items
+}
+
+test "text split into letters keeps the kerning of the whole text" {
+    provide { Shaper } {
+        let set = FontSet.bundled()
+        for name in ["Inter", "Source Serif 4"] {
+            for value in ["AVATAR To", "office fi", "e\u{301}\u{301}To", "\u{645}\u{631}\u{62d}\u{628}\u{627}"] {
+                let style = look([name.clone()], 100.0)
+                let plain = TextStyle { split_letters: value.contains("fi"), ..style.clone() }
+                let whole = measure(set, value, plain)
+                let p = Paragraph.new(set, lettered(value, style, true), .Normal)
+                assert value.contains("\u{301}") || near(p.max_content(), whole)
+                let line = p.lines(set, 10000.0)[0].clone()
+                assert near(line.width, p.max_content())
+                assert line_text(p, line) == value
+            }
+        }
+        let style = look(["Inter"], 2048.0)
+        let apart = measure(set, "A", style) + measure(set, "V", style)
+        assert measure(set, "AV", style) < apart - 100.0
+        assert near(Paragraph.new(set, lettered("AV", style, false), .Normal).max_content(), apart)
+        let mixed: Vec<Item> = [.Text { value: "A", style: style.clone() }, .Text { value: "V", style: TextStyle { weight: 401, ..style.clone() } }]
+        assert Paragraph.new(set, mixed, .Normal).max_content() > apart - 100.0
+        set.close()
+    }
+}
+
+test "a line break between split letters gives each line its own shape" {
+    provide { Shaper } {
+        let set = FontSet.bundled()
+        let style = TextStyle { families: ["Inter"], size: 2048.0, wrapping: .Break }
+        let p = Paragraph.new(set, lettered("AVAV", style, true), .Normal)
+        let lines = p.lines(set, 2700.0)
+        assert lines.len() == 2
+        for line in lines { assert near(line.width, measure(set, "AV", style)) }
+        set.close()
+    }
+}

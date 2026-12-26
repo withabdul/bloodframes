@@ -138,6 +138,15 @@ fn edge_width(s: web.style.Style, base: f64, on_left: bool) -> f64 {
     if on_left { margin.left + border.left + padding.left } else { margin.right + border.right + padding.right }
 }
 
+fn has_edge(s: web.style.Style, on_left: bool) -> bool {
+    let margin = sides(s.margin, 1.0)
+    let border = sides(s.border, 1.0)
+    let padding = sides(s.padding, 1.0)
+    if on_left { margin.left != 0.0 || border.left != 0.0 || padding.left != 0.0 } else { margin.right != 0.0 || border.right != 0.0 || padding.right != 0.0 }
+}
+
+fn joins_text(s: web.style.Style, on_left: bool) -> bool { s.lift is .Baseline && !has_edge(s, on_left) }
+
 fn Scene.gather(scene: Scene, node: u64, backward: bool, mut pieces: Vec<Piece>, mut items: Vec<text.Item>) {
     if scene.page.document.nodes[node].kind is .Text { value } {
         pieces.push(Piece { node, kind: .Text })
@@ -164,14 +173,14 @@ fn Scene.gather(scene: Scene, node: u64, backward: bool, mut pieces: Vec<Piece>,
         return
     }
     pieces.push(Piece { node, kind: .Open })
-    items.push(.Gap { width: edge_width(s, 0.0, !backward), opens: true })
+    items.push(.Gap { width: edge_width(s, 0.0, !backward), opens: true, joins: joins_text(s, !backward) })
     if tag == "wbr" {
         pieces.push(Piece { node, kind: .Text })
         items.push(.Text { value: "\u{200b}", style: text_style(s) })
     }
     for child in scene.page.document.nodes[node].children { scene.gather(child, backward, mut pieces, mut items) }
     pieces.push(Piece { node, kind: .Close })
-    items.push(.Gap { width: edge_width(s, 0.0, backward), opens: false })
+    items.push(.Gap { width: edge_width(s, 0.0, backward), opens: false, joins: joins_text(s, backward) })
 }
 
 fn Work.take_run(mut w: Work, scene: Scene, nodes: [u64]) -> InlineRun needs { text.Shaper } {
