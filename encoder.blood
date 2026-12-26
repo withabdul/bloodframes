@@ -2,7 +2,15 @@ namespace bloodframes
 
 pub struct Sound { path: str = "", fade_out: f64 = 0.3 }
 
-pub struct Encode { width: u64, height: u64, fps: u64, frames: u64, output: str, sound: Sound = Sound {} }
+pub struct Encode { width: u64, height: u64, fps: u64, frames: u64, output: str, sound: Sound = Sound {}, tracks: Vec<media.sound.Track> = [] }
+
+fn mixed_tracks(o: Encode, seconds: f64) -> Vec<media.sound.Track> {
+    let tracks = o.tracks.clone()
+    if !o.sound.path.is_empty() {
+        tracks.push(media.sound.Track { path: o.sound.path.clone(), start: 0.0, duration: seconds, fade_in: 0.15, fade_out: o.sound.fade_out })
+    }
+    tracks
+}
 
 pub fn encoder_command(o: Encode, codec: str) -> std.sys.Command {
     let cmd = std.sys.command("ffmpeg")
@@ -12,7 +20,11 @@ pub fn encoder_command(o: Encode, codec: str) -> std.sys.Command {
         "-f", "rawvideo", "-pix_fmt", "nv12", "-color_range", "tv", "-colorspace", "bt709",
         "-s", "${o.width}x${o.height}", "-r", "${o.fps}", "-i", "-",
     ]
-    if !o.sound.path.is_empty() {
+    if !o.tracks.is_empty() {
+        let tracks = mixed_tracks(o, seconds)
+        for a in media.sound.input_args(tracks) { args.push(a.clone()) }
+        for a in ["-filter_complex", media.sound.mix_filter(tracks, 1), "-map", "0:v", "-map", "[mix]", "-c:a", "aac", "-b:a", "192k"] { args.push(a.clone()) }
+    } else if !o.sound.path.is_empty() {
         let fade = seconds - o.sound.fade_out
         for a in ["-i", o.sound.path.clone(), "-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "192k"] { args.push(a.clone()) }
         args.push("-af")
@@ -31,7 +43,7 @@ pub fn encoder_command(o: Encode, codec: str) -> std.sys.Command {
 }
 
 pub fn start_encoder(o: Encode, codec: str) -> std.sys.PipeChild needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
-    if (try std.path.parent(o.output)) is .Ok(folder) { std.sys.Fs.make_dir_all(folder)? }
+    if (try std.path.parent_in(std.path.host_flavor(), o.output)) is .Ok(folder) { std.sys.Fs.make_dir_all(folder)? }
     std.sys.spawn_stdin(encoder_command(o, codec))?
 }
 
