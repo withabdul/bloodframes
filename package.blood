@@ -4,7 +4,7 @@ Package {
     ffi: .Some { value: Ffi {
         symbols: ["bftext_*", "bfscript_*", "bfgl_*", "bfgpu_*", "bfguard_*"]
         common: Link {
-            c_sources: ["text/shim/shaper.cc", "text/shim/fonts.c", "script/shim/host.c", "gl/shim/webgl.c", "gpu/shim/lane.c", "gpu/shim/webgpu.c", "canvas2d/shim/recorder.c", "command/shim/guard.c"]
+            c_sources: ["text/shim/shaper.cc", "text/shim/fonts.c", "script/shim/host.c", "gl/shim/webgl.c", "gpu/shim/compiled.c", "gpu/shim/lane.c", "gpu/shim/webgpu.c", "canvas2d/shim/recorder.c", "command/shim/guard.c"]
             include_dirs: ["gl/vendor/include", "gpu/vendor/include"]
             c_flags: ["-w", "-O2"]
         }

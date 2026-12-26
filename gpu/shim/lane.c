@@ -1,4 +1,5 @@
 #include "lane.h"
+#include "compiled.h"
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -226,6 +227,7 @@ static int load_library(char *message, size_t capacity) {
     }
 #define LOAD_PROC(name) if (!(p_##name = (WGPUProc##name)(void *)GetProcAddress(library, "wgpu" #name))) return fail(message, capacity, "wgpu" #name, 0);
     PROCS(LOAD_PROC)
+    bfgpu_keep_compiled_shaders(library);
     if (!AddVectoredExceptionHandler(1, catch_panic)) return fail(message, capacity, "the exception handler", GetLastError());
     is_loaded = 1;
     return 1;
