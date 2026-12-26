@@ -2,7 +2,7 @@
   const bf = globalThis.__bf;
   const { Map, Number, Object, Promise, String } = globalThis;
   const dom = bf.dom;
-  const { all, dirty, reflowed, safe, touch, throwing, dropChanges, SVG, NodeList, Node, Text, DocumentFragment, DOMTokenList, Element, HTMLElement, Parent, elementsOf, build, make, CSSStyleDeclaration, DOMRect, DOMPoint, DOMMatrix, HTMLImageElement, HTMLCanvasElement, HTMLMediaElement, HTMLTemplateElement, SVGElement } = dom;
+  const { all, dirty, reflowed, safe, touch, throwing, dropChanges, SVG, NodeList, Node, Text, DocumentFragment, DOMTokenList, Element, HTMLElement, Parent, elementsOf, build, make, CSSStyleDeclaration, DOMRect, DOMPoint, DOMMatrix, HTMLImageElement, HTMLCanvasElement, HTMLMediaElement, HTMLTemplateElement, OffscreenCanvas, SVGElement } = dom;
 
   class Document extends Parent(Node) {
     get nodeType() { return 9; }
@@ -37,7 +37,7 @@
   document.fonts = fonts;
 
   Object.assign(globalThis, {
-    Node, Text, Element, HTMLElement, HTMLImageElement, HTMLCanvasElement, HTMLMediaElement, HTMLVideoElement: HTMLMediaElement, HTMLTemplateElement, SVGElement, SVGPathElement: SVGElement, SVGGraphicsElement: SVGElement,
+    Node, Text, Element, HTMLElement, HTMLImageElement, HTMLCanvasElement, OffscreenCanvas, HTMLMediaElement, HTMLVideoElement: HTMLMediaElement, HTMLTemplateElement, SVGElement, SVGPathElement: SVGElement, SVGGraphicsElement: SVGElement,
     Document, DocumentFragment, NodeList, HTMLCollection: NodeList, CSSStyleDeclaration, DOMTokenList, DOMRect, DOMPoint, DOMMatrix,
     Image: function (width, height) { const node = make("img", false, bf.newLine()); if (width) node.width = width; if (height) node.height = height; return node; },
     navigator: { userAgent: "bloodframes", platform: "bloodframes", language: "en-US", languages: ["en-US"], hardwareConcurrency: 1, maxTouchPoints: 0, onLine: false },

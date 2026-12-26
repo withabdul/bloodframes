@@ -1,0 +1,426 @@
+namespace canvas2d
+
+struct Command { op: u64, from: u64, count: u64 }
+
+struct Tape { ops: Vec<u8>, bytes: Vec<u8> }
+
+@inline(always)
+fn Tape.at(t: Tape, i: u64) -> f64 { std.f64.from_bits(std.bytes.load_u64_le(t.ops, i * 8)) }
+
+fn Tape.len(t: Tape) -> u64 { t.ops.len() / 8 }
+
+fn Tape.command(t: Tape, i: u64) -> Command {
+    let head = t.at(i).to_u64()
+    Command { op: head % 256, from: i + 1, count: std.num.min(head / 256, t.len() - i - 1) }
+}
+
+fn Tape.num(t: Tape, c: Command, i: u64) -> f64 {
+    if i >= c.count { return 0.0 }
+    let v = t.at(c.from + i)
+    if std.f64.is_finite(v) { v } else { 0.0 }
+}
+
+fn Tape.whole(t: Tape, c: Command, i: u64) -> u64 { t.num(c, i).to_u64() }
+
+fn Tape.pt(t: Tape, c: Command, i: u64) -> canvas.Pt { canvas.pt(t.num(c, i), t.num(c, i + 1)) }
+
+fn Tape.affine(t: Tape, c: Command, i: u64) -> canvas.Affine {
+    canvas.Affine { a: t.num(c, i), b: t.num(c, i + 1), c: t.num(c, i + 2), d: t.num(c, i + 3), e: t.num(c, i + 4), f: t.num(c, i + 5) }
+}
+
+fn Tape.rgba(t: Tape, c: Command, i: u64) -> web.style.Rgba { web.style.Rgba { r: t.num(c, i), g: t.num(c, i + 1), b: t.num(c, i + 2), a: t.num(c, i + 3) } }
+
+fn Tape.data(t: Tape, c: Command, i: u64) -> [u8] {
+    let from = std.num.min(t.whole(c, i), t.bytes.len())
+    let to = std.num.min(from + t.whole(c, i + 1), t.bytes.len())
+    t.bytes.view_of()[from..to]
+}
+
+fn Tape.words(t: Tape, c: Command, i: u64) -> str { std.text.from_utf8_slice(t.data(c, i)) ?? "" }
+
+fn trace_step(mut trail: Trail, t: Tape, c: Command, m: canvas.Affine) {
+    match c.op {
+        1 => trail.move_to(m.apply(t.pt(c, 0)))
+        2 => trail.line_to(m.apply(t.pt(c, 0)))
+        3 => trail.quad_to(m.apply(t.pt(c, 0)), m.apply(t.pt(c, 2)))
+        4 => trail.cubic_to(m.apply(t.pt(c, 0)), m.apply(t.pt(c, 2)), m.apply(t.pt(c, 4)))
+        5 => trail.close()
+        6 => trail.rect(m, t.num(c, 0), t.num(c, 1), t.num(c, 2), t.num(c, 3))
+        7 => trail.ellipse(m, t.pt(c, 0), t.num(c, 2), t.num(c, 2), 0.0, t.num(c, 3), t.num(c, 4), t.num(c, 5) != 0.0)
+        8 => trail.arc_to(m, t.pt(c, 0), t.pt(c, 2), t.num(c, 4))
+        9 => trail.ellipse(m, t.pt(c, 0), t.num(c, 2), t.num(c, 3), t.num(c, 4), t.num(c, 5), t.num(c, 6), t.num(c, 7) != 0.0)
+        10 => trail.round_rect(m, [t.num(c, i) for i in 0..12u64])
+        _ => {}
+    }
+}
+
+fn trace_all(mut trail: Trail, t: Tape, from: u64, to: u64, m: canvas.Affine) {
+    let own = m
+    let outer: Vec<canvas.Affine> = []
+    let i = from
+    while i < to {
+        let c = t.command(i)
+        match c.op {
+            11 => {
+                outer.push(own)
+                own = own.then(t.affine(c, 0))
+            }
+            12 => own = outer.pop() ?? m
+            _ => trace_step(mut trail, t, c, own)
+        }
+        i = c.from + c.count
+    }
+}
+
+fn Board.set_number(mut b: Board, c: Command, t: Tape) {
+    let v = t.num(c, 0)
+    match c.op {
+        29 => b.state.alpha = v
+        30 => b.state.mode = v.to_u64()
+        31 => b.state.width = v
+        32 => b.state.cap = if v == 1.0 { .Round } else if v == 2.0 { .Square } else { .Butt }
+        33 => b.state.join = if v == 1.0 { .Round } else if v == 2.0 { .Bevel } else { .Miter }
+        34 => b.state.miter = v
+        35 => {
+            b.state.dash_from = v
+            b.state.dash = [t.num(c, i) for i in 1..std.num.max(c.count, 1)]
+        }
+        37 => b.state.shade.blur = v
+        38 => b.state.shade.x = v
+        39 => b.state.shade.y = v
+        40 => b.state.smooth = v != 0.0
+        41 => b.state.filters = v.to_u64()
+        42 => b.state.font = v.to_u64()
+        43 => b.state.spacing = v
+        44 => b.state.align = v.to_u64()
+        45 => b.state.baseline = v.to_u64()
+        _ => {}
+    }
+}
+
+fn Board.set_style(mut b: Board, c: Command, t: Tape) {
+    let which = t.whole(c, 0)
+    if c.op == 26 {
+        let color = t.rgba(c, 1)
+        match which {
+            0 => b.state.fill = .Color(color)
+            1 => b.state.stroke = .Color(color)
+            _ => b.state.shade.color = color
+        }
+        return
+    }
+    if c.op == 28 {
+        let bits = t.whole(c, 2)
+        b.set_paint(which == 1, .Pattern(Pattern { picture: t.whole(c, 1), across: bits % 2 == 1, down: bits >= 2, m: t.affine(c, 3) }))
+        return
+    }
+    let kind = t.whole(c, 1)
+    let stops: Vec<Stop> = []
+    let i: u64 = 8
+    while i + 5 <= c.count {
+        stops.push(Stop { at: t.num(c, i), color: t.rgba(c, i + 1) })
+        i += 5
+    }
+    let gradient = Gradient { kind: if kind == 0 { .Linear } else if kind == 1 { .Radial } else { .Conic }, a: t.pt(c, 2), ra: t.num(c, 4), b: t.pt(c, 5), rb: t.num(c, 7), stops: move stops, ramp: [] }
+    b.set_paint(which == 1, .Gradient(move gradient))
+}
+
+fn Board.move_matrix(mut b: Board, c: Command, t: Tape) {
+    let x = t.num(c, 0)
+    let y = t.num(c, 1)
+    let (sin, cos) = std.f64.sin_cos(x)
+    b.state.m = match c.op {
+        24 => b.state.m.then(t.affine(c, 0))
+        25 => t.affine(c, 0)
+        46 => b.state.m.then(canvas.Affine { e: x, f: y })
+        47 => b.state.m.then(canvas.Affine { a: x, d: y })
+        _ => b.state.m.then(canvas.Affine { a: cos, b: sin, c: -sin, d: cos })
+    }
+}
+
+fn box_path(m: canvas.Affine, x: f64, y: f64, w: f64, h: f64) -> canvas.Path {
+    let path = canvas.Path.new()
+    path.start(within_reach(m.apply(canvas.pt(x, y))))
+    for (px, py) in [(x + w, y), (x + w, y + h), (x, y + h)] { path.pts.push(within_reach(m.apply(canvas.pt(px, py)))) }
+    path
+}
+
+fn Board.paint_rect(mut b: Board, c: Command, t: Tape, book: Book, mut s: Scratch) {
+    let x = t.num(c, 0)
+    let y = t.num(c, 1)
+    let w = t.num(c, 2)
+    let h = t.num(c, 3)
+    if c.op == 57 {
+        if w == 0.0 && h == 0.0 { return }
+        let trail = Trail.new()
+        if w == 0.0 || h == 0.0 {
+            trail.move_to(b.state.m.apply(canvas.pt(x, y)))
+            trail.line_to(b.state.m.apply(canvas.pt(x + w, y + h)))
+        } else { trail.rect(b.state.m, x, y, w, h) }
+        b.paint_path(trail.outline(b.nib(), b.state.m), false, true, book, mut s)
+        return
+    }
+    if w == 0.0 || h == 0.0 { return }
+    let path = box_path(b.state.m, x, y, w, h)
+    if c.op == 58 { b.erase(path, mut s) } else { b.paint_path(path, false, false, book, mut s) }
+}
+
+fn Board.paint_words(mut b: Board, words: Words, style: text.TextStyle, lines: Lines, c: Command, t: Tape, book: Book, mut s: Scratch) {
+    let limit = t.num(c, 3)
+    if words.steps.is_empty() || limit == 0.0 { return }
+    let squeeze = if limit > 0.0 && words.width > limit { limit / words.width } else { 1.0 }
+    let shift = lines.shift(b.state.baseline, style.size)
+    let place = canvas.Affine { a: squeeze, e: t.num(c, 1) + aligned(words.width, b.state.align) * squeeze, f: t.num(c, 2) + shift }
+    let trail = Trail.new()
+    trail.steps(b.state.m.then(place), words.steps)
+    if t.num(c, 0) == 0.0 { b.paint_path(trail.path, false, false, book, mut s) } else { b.paint_path(trail.outline(b.nib(), b.state.m), false, true, book, mut s) }
+}
+
+fn cut_to(img: canvas.Image, mut from: web.picture.Rect, mut to: web.picture.Rect) -> bool {
+    let x0 = std.f64.max(from.x, 0.0)
+    let y0 = std.f64.max(from.y, 0.0)
+    let x1 = std.f64.min(from.x + from.w, img.w.to_f64())
+    let y1 = std.f64.min(from.y + from.h, img.h.to_f64())
+    if x1 <= x0 || y1 <= y0 || from.w <= 0.0 || from.h <= 0.0 { return false }
+    let kx = to.w / from.w
+    let ky = to.h / from.h
+    to = web.picture.Rect { x: to.x + (x0 - from.x) * kx, y: to.y + (y0 - from.y) * ky, w: (x1 - x0) * kx, h: (y1 - y0) * ky }
+    from = web.picture.Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+    true
+}
+
+fn needs_levels(from: web.picture.Rect, to: web.picture.Rect, m: canvas.Affine) -> bool {
+    let wide = to.w * std.f64.hypot(m.a, m.b)
+    let high = to.h * std.f64.hypot(m.c, m.d)
+    from.w > wide * 1.5 || from.h > high * 1.5
+}
+
+fn add_levels(mut source: web.paint.Source) {
+    if source.levels.len() != 1 { return }
+    let image = source.levels.pop() ?? return
+    source = web.paint.Source.new(move image)
+}
+
+fn copied(img: canvas.Image, mut from: web.picture.Rect) -> web.paint.Source {
+    let x0 = std.f64.floor(from.x).to_u64()
+    let y0 = std.f64.floor(from.y).to_u64()
+    let x1 = std.num.min(std.f64.ceil(from.x + from.w).to_u64(), img.w)
+    let y1 = std.num.min(std.f64.ceil(from.y + from.h).to_u64(), img.h)
+    let out = canvas.Image.blank(x1 - x0, y1 - y0)
+    let wide = (x1 - x0) * 4
+    for y in y0..y1 {
+        let at = (y * img.w + x0) * 4
+        let to = (y - y0) * wide
+        for i in 0..wide / 4 { out.px.put_u32_le(to + i * 4, std.bytes.load_u32_le(img.px, at + i * 4)) }
+    }
+    from = web.picture.Rect { x: from.x - x0.to_f64(), y: from.y - y0.to_f64(), w: from.w, h: from.h }
+    web.paint.Source.flat(move out)
+}
+
+fn Boards.paint_image(mut b: Boards, mut board: Board, id: u64, c: Command, t: Tape) {
+    let own = t.whole(c, 1)
+    let from = web.picture.Rect { x: t.num(c, 2), y: t.num(c, 3), w: t.num(c, 4), h: t.num(c, 5) }
+    let to = web.picture.Rect { x: t.num(c, 6), y: t.num(c, 7), w: t.num(c, 8), h: t.num(c, 9) }
+    let m = board.state.m
+    if to.w <= 0.0 || to.h <= 0.0 || !can_undo(m) { return }
+    if t.num(c, 0) != 0.0 && own == id {
+        board.show_alpha()
+        if !cut_to(board.source.levels[0], mut from, mut to) { return }
+        let source = copied(board.source.levels[0], mut from)
+        if board.state.smooth && needs_levels(from, to, m) { add_levels(mut source) }
+        board.draw(box_path(m, to.x, to.y, to.w, to.h), false, .Picture { from, to, m }, source, b.book, mut b.scratch)
+        return
+    }
+    if t.num(c, 0) != 0.0 {
+        let other = b.known.remove(own) ?? return
+        other.show_alpha()
+        if cut_to(other.source.levels[0], mut from, mut to) {
+            if board.state.smooth && needs_levels(from, to, m) { add_levels(mut other.source) }
+            board.draw(box_path(m, to.x, to.y, to.w, to.h), false, .Picture { from, to, m }, other.source, b.book, mut b.scratch)
+        }
+        b.known.insert(own, move other)
+        return
+    }
+    let picture = b.book.pictures.remove(own) ?? return
+    if cut_to(picture.levels[0], mut from, mut to) {
+        if board.state.smooth && needs_levels(from, to, m) { add_levels(mut picture) }
+        board.draw(box_path(m, to.x, to.y, to.w, to.h), false, .Picture { from, to, m }, picture, b.book, mut b.scratch)
+    }
+    b.book.pictures.insert(own, move picture)
+}
+
+fn read_picture(data: [u8], w: u64, h: u64, premultiplied: bool) -> Option<canvas.Image> {
+    if w == 0 || h == 0 || w > 65535 || h > 65535 || data.len() < w * h * 4 { return .None }
+    let img = canvas.Image.blank(w, h)
+    let px = img.px.slice_mut(0, w * h * 4)
+    for i in 0..w * h {
+        let p = media.images.bgra(std.bytes.load_u32_le(data, i * 4))
+        std.bytes.store_u32_le_slice(mut px, i * 4, if premultiplied { p } else { media.images.premultiply(p) })
+    }
+    .Some(move img)
+}
+
+fn Board.put_pixels(mut b: Board, c: Command, t: Tape) {
+    let data = t.data(c, 8)
+    let wide = t.whole(c, 6)
+    let high = t.whole(c, 7)
+    if wide > 65535 || high > 65535 || data.len() < wide * high * 4 { return }
+    let dx = t.num(c, 0).to_i64()
+    let dy = t.num(c, 1).to_i64()
+    let w = b.width()
+    let h = b.height()
+    b.touch()
+    let px = b.source.levels[0].px.slice_mut(0, w * h * 4)
+    for y in t.whole(c, 3)..std.num.min(t.whole(c, 3) + t.whole(c, 5), high) {
+        let row = y.to_i64() + dy
+        if row < 0 || row >= h.to_i64() { continue }
+        for x in t.whole(c, 2)..std.num.min(t.whole(c, 2) + t.whole(c, 4), wide) {
+            let col = x.to_i64() + dx
+            if col < 0 || col >= w.to_i64() { continue }
+            let p = media.images.bgra(std.bytes.load_u32_le(data, (y * wide + x) * 4))
+            std.bytes.store_u32_le_slice(mut px, (row.to_u64() * w + col.to_u64()) * 4, media.images.premultiply(p))
+        }
+    }
+}
+
+fn Board.run(mut b: Board, c: Command, t: Tape, book: Book, mut s: Scratch) {
+    match c.op {
+        1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 => trace_step(mut b.trail, t, c, b.state.m)
+        21 => b.save()
+        22 => b.restore()
+        23 => b.trail.clear()
+        24 | 25 | 46 | 47 | 48 => b.move_matrix(c, t)
+        26 | 27 | 28 => b.set_style(c, t)
+        49 => b.resize(b.width(), b.height())
+        51 => b.paint_path(b.trail.outline(b.nib(), b.state.m), false, true, book, mut s)
+        50 | 52 => {
+            let trail = std.mem.replace(mut b.trail, Trail.new())
+            if c.op == 50 { b.paint_path(trail.path, t.num(c, 0) != 0.0, false, book, mut s) } else { b.narrow(trail.path, t.num(c, 0) != 0.0, mut s) }
+            b.trail = move trail
+        }
+        53 | 54 | 55 => {
+            let trail = Trail.new()
+            trace_all(mut trail, t, c.from + 1, c.from + c.count, b.state.m)
+            match c.op {
+                53 => b.paint_path(trail.path, t.num(c, 0) != 0.0, false, book, mut s)
+                54 => b.paint_path(trail.outline(b.nib(), b.state.m), false, true, book, mut s)
+                _ => b.narrow(trail.path, t.num(c, 0) != 0.0, mut s)
+            }
+        }
+        56 | 57 | 58 => b.paint_rect(c, t, book, mut s)
+        61 => b.put_pixels(c, t)
+        62 => {
+            s.trail.clear()
+            trace_all(mut s.trail, t, c.from + 1, c.from + c.count, b.state.m)
+        }
+        _ => b.set_number(c, t)
+    }
+}
+
+fn Boards.manage(mut b: Boards, c: Command, t: Tape) {
+    let id = t.whole(c, 0)
+    match c.op {
+        70 => b.known.insert(id, Board.new(t.whole(c, 3), t.whole(c, 1), t.whole(c, 2), t.num(c, 4) != 0.0))
+        71 => {
+            let board = b.known.remove(id) ?? return
+            board.resize(t.whole(c, 1), t.whole(c, 2))
+            b.known.insert(id, move board)
+        }
+        72 => if b.known.get_view(id) is .Some(board) && board.frame == 0 { let _ = b.known.remove(id) }
+        73 => if read_picture(t.data(c, 4), t.whole(c, 1), t.whole(c, 2), t.num(c, 3) != 0.0) is .Some(img) { b.book.pictures.insert(id, web.paint.Source.flat(move img)) }
+        74 => { let _ = b.book.pictures.remove(id) }
+        75 => if b.image(t.whole(c, 1)) is .Some(img) { b.book.pictures.insert(id, web.paint.Source.flat(img.to_owned())) }
+        _ => {}
+    }
+}
+
+pub fn Boards.play(mut b: Boards, fonts: text.FontSet, limit_ms: f64) -> bool needs { text.Shaper } {
+    let tape = Tape { ops: std.mem.take(mut b.ops), bytes: std.mem.take(mut b.bytes) }
+    let began = std.perf.now_ns()
+    let i: u64 = 0
+    let turn: u64 = 0
+    let id: u64 = 0
+    let now: Option<Board> = .None
+    let in_time = true
+    while i < tape.len() {
+        let c = tape.command(i)
+        i = c.from + c.count
+        turn += 1
+        if turn % DEADLINE_EVERY == 0 && (std.perf.now_ns() - began).to_f64() / 1000000.0 > limit_ms {
+            in_time = false
+            break
+        }
+        if c.op == 20 || c.op >= 70 {
+            if now is .Some(_) { if std.mem.replace(mut now, .None) is .Some(old) { b.known.insert(id, move old) } }
+            if c.op == 20 {
+                id = tape.whole(c, 0)
+                now = b.known.remove(id)
+            } else {
+                b.manage(c, tape)
+                now = b.known.remove(id)
+            }
+            continue
+        }
+        let board = std.mem.replace(mut now, .None) ?? continue
+        if c.op == 60 { b.paint_image(mut board, id, c, tape) } else if c.op == 59 {
+            let style = b.book.fonts[board.state.font].clone()
+            let words = set_words(tape.words(c, 4), style, board.state.spacing, fonts, mut b.outlines)
+            board.paint_words(words, style, lines_of(style, fonts), c, tape, b.book, mut b.scratch)
+        } else { board.run(c, tape, b.book, mut b.scratch) }
+        now = .Some(move board)
+    }
+    if std.mem.replace(mut now, .None) is .Some(old) { b.known.insert(id, move old) }
+    b.ops = move tape.ops
+    b.bytes = move tape.bytes
+    in_time
+}
+
+pub fn Boards.contains(b: Boards, id: u64, p: canvas.Pt, odd: bool, stroke: bool, own: bool) -> bool {
+    if b.known.get_view(id) is .Some(board) {
+        let trail = if own { b.scratch.trail } else { board.trail }
+        if !stroke { return trail.contains(p, odd) }
+        let outline = trail.outline(board.nib(), board.state.m)
+        return Trail { path: move outline, smooth: [], closed: [], ended: false }.contains(p, false)
+    }
+    false
+}
+
+fn straight(p: u32) -> u32 {
+    let turned = media.images.bgra(p)
+    let a = p >> 24
+    if a == 255 { return turned }
+    if a == 0 { return 0 }
+    let out = a << 24
+    for shift in [0u32, 8, 16] { out = out | (std.num.min((((turned >> shift) & 255) * 255 + a / 2) / a, 255) << shift) }
+    out
+}
+
+fn path_code(step: web.picture.Step) -> Vec<f64> {
+    match step {
+        .Move { x, y } => [1.0, x, y]
+        .Line { x, y } => [2.0, x, y]
+        .Quad { cx, cy, x, y } => [3.0, cx, cy, x, y]
+        .Cubic { ax, ay, bx, by, x, y } => [4.0, ax, ay, bx, by, x, y]
+        .Close => [5.0]
+    }
+}
+
+pub fn path_numbers(value: str) -> Vec<u8> {
+    let mistake: f64 = -1.0
+    let steps = web.svg_path.parse(value) catch {
+        web.svg_path.PathError.Syntax { at } => {
+            mistake = at.to_f64()
+            web.svg_path.parse(value[0..value.floor_char_boundary(std.num.min(at, value.len()))]) catch { web.svg_path.PathError.Syntax { .. } => [] }
+        }
+    }
+    let rows: Vec<f64> = [mistake]
+    for step in steps {
+        let code = path_code(step)
+        code[0] = code[0] + 256.0 * (code.len() - 1).to_f64()
+        for v in code { rows.push(v) }
+    }
+    let out = Vec.filled<u8>(rows.len() * 8, 0)
+    let to = out.slice_mut(0, rows.len() * 8)
+    for i in 0..rows.len() { std.bytes.store_u64_le_slice(mut to, i * 8, std.f64.to_bits(rows[i])) }
+    out
+}

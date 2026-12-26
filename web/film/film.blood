@@ -105,6 +105,7 @@ pub fn Film.from_text(html: str, path: str, store: media.assets.Store, fps: u64)
 }
 
 fn Film.with_scripts(move s: script.Scripted, fps: u64, mut report: web.sources.Report) -> Film needs { std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } {
+    s.set_fps(fps)
     let page = s.page.clone()
     let fonts = s.assets.fonts.clone()
     let found = s.assets.media.clone()
@@ -192,7 +193,7 @@ fn Film.sample_frames(film: Film, found: [web.sources.Media]) -> Vec<u64> {
     out
 }
 
-fn Film.visit(mut film: Film, frame: u64, found: [web.sources.Media], mut look: Look, printed: bool) -> str needs { text.Shaper, script.ScriptHost } {
+fn Film.visit(mut film: Film, frame: u64, found: [web.sources.Media], mut look: Look, printed: bool) -> str needs { std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } {
     let t = frame.to_f64() / film.fps.to_f64()
     let print = ""
     if film.scripted.is_empty() {
@@ -260,7 +261,7 @@ fn is_probe(index: u64, count: u64) -> bool {
     false
 }
 
-fn Film.keeps_state(mut film: Film, marks: [Mark]) -> bool needs { text.Shaper, script.ScriptHost } {
+fn Film.keeps_state(mut film: Film, marks: [Mark]) -> bool needs { std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } {
     if marks.is_empty() { return false }
     let unused = film.new_look()
     let last = marks.len() - 1

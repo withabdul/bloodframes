@@ -119,6 +119,7 @@
     bf.startTimers();
     baseline = { nodes: bf.saveDocument(), clock: bf.saveClock() };
     filmTime = -1;
+    bf.flushPens();
     return bf.flush();
   };
 
@@ -152,6 +153,7 @@
       show(0);
     }
     if (t > filmTime) show(t);
+    bf.flushPens();
     return bf.flush();
   };
   bf.fingerprint = () => bf.printOf(document);

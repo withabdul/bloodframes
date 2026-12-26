@@ -1,0 +1,191 @@
+namespace canvas2d
+
+const SOURCE_OVER: u64 = 0
+const SOURCE_IN: u64 = 1
+const SOURCE_OUT: u64 = 2
+const SOURCE_ATOP: u64 = 3
+const DESTINATION_OVER: u64 = 4
+const DESTINATION_IN: u64 = 5
+const DESTINATION_OUT: u64 = 6
+const DESTINATION_ATOP: u64 = 7
+const LIGHTER: u64 = 8
+const COPY: u64 = 9
+const XOR: u64 = 10
+const MULTIPLY: u64 = 11
+const SCREEN: u64 = 12
+const OVERLAY: u64 = 13
+const DARKEN: u64 = 14
+const LIGHTEN: u64 = 15
+const COLOR_DODGE: u64 = 16
+const COLOR_BURN: u64 = 17
+const HARD_LIGHT: u64 = 18
+const SOFT_LIGHT: u64 = 19
+const DIFFERENCE: u64 = 20
+const EXCLUSION: u64 = 21
+const HUE: u64 = 22
+const SATURATION: u64 = 23
+const COLOR: u64 = 24
+const LUMINOSITY: u64 = 25
+
+fn fills_clip(mode: u64) -> bool { mode == SOURCE_IN || mode == SOURCE_OUT || mode == DESTINATION_IN || mode == DESTINATION_ATOP || mode == COPY }
+
+@derive(Copy)
+struct Px { a: f32, r: f32, g: f32, b: f32 }
+
+@inline(always)
+fn px_of(p: u32) -> Px {
+    let k: f32 = 1.0 / 255.0
+    Px { a: (p >> 24).to_f32() * k, r: ((p >> 16) & 255).to_f32() * k, g: ((p >> 8) & 255).to_f32() * k, b: (p & 255).to_f32() * k }
+}
+
+@inline(always)
+fn level(v: f32) -> u32 { (std.f32.clamp(v, 0.0, 1.0) * 255.0 + 0.5).to_u32() }
+
+@inline(always)
+fn Px.pack(p: Px) -> u32 {
+    let a = level(p.a)
+    (a << 24) | (std.num.min(level(p.r), a) << 16) | (std.num.min(level(p.g), a) << 8) | std.num.min(level(p.b), a)
+}
+
+@inline(always)
+fn Px.scale(p: Px, k: f32) -> Px { Px { a: p.a * k, r: p.r * k, g: p.g * k, b: p.b * k } }
+
+@inline(always)
+fn weigh(s: Px, fs: f32, d: Px, fd: f32) -> Px { Px { a: s.a * fs + d.a * fd, r: s.r * fs + d.r * fd, g: s.g * fs + d.g * fd, b: s.b * fs + d.b * fd } }
+
+fn dodge(under: f32, top: f32) -> f32 { if under <= 0.0 { 0.0 } else if top >= 1.0 { 1.0 } else { std.f32.min(1.0, under / (1.0 - top)) } }
+
+fn burn(under: f32, top: f32) -> f32 { if under >= 1.0 { 1.0 } else if top <= 0.0 { 0.0 } else { 1.0 - std.f32.min(1.0, (1.0 - under) / top) } }
+
+fn hard_light(under: f32, top: f32) -> f32 { if top <= 0.5 { 2.0 * under * top } else { 1.0 - 2.0 * (1.0 - under) * (1.0 - top) } }
+
+fn blend_one(mode: u64, under: f32, top: f32) -> f32 {
+    match mode {
+        MULTIPLY => under * top
+        SCREEN => under + top - under * top
+        OVERLAY => hard_light(top, under)
+        DARKEN => std.f32.min(under, top)
+        LIGHTEN => std.f32.max(under, top)
+        COLOR_DODGE => dodge(under, top)
+        COLOR_BURN => burn(under, top)
+        HARD_LIGHT => hard_light(under, top)
+        SOFT_LIGHT => canvas.soft_light(under.to_f64(), top.to_f64()).to_f32()
+        DIFFERENCE => std.f32.abs(under - top)
+        EXCLUSION => under + top - 2.0 * under * top
+        _ => top
+    }
+}
+
+fn luminosity(p: Px) -> f32 { 0.3 * p.r + 0.59 * p.g + 0.11 * p.b }
+
+fn lowest(p: Px) -> f32 { std.f32.min(p.r, std.f32.min(p.g, p.b)) }
+
+fn highest(p: Px) -> f32 { std.f32.max(p.r, std.f32.max(p.g, p.b)) }
+
+fn pull(v: f32, middle: f32, k: f32) -> f32 { middle + (v - middle) * k }
+
+fn with_luminosity(p: Px, wanted: f32) -> Px {
+    let shift = wanted - luminosity(p)
+    let moved = Px { a: p.a, r: p.r + shift, g: p.g + shift, b: p.b + shift }
+    let middle = luminosity(moved)
+    let low = lowest(moved)
+    let high = highest(moved)
+    let k: f32 = 1.0
+    if low < 0.0 { k = middle / (middle - low) }
+    if high > 1.0 { k = std.f32.min(k, (1.0 - middle) / (high - middle)) }
+    Px { a: p.a, r: pull(moved.r, middle, k), g: pull(moved.g, middle, k), b: pull(moved.b, middle, k) }
+}
+
+fn with_saturation(p: Px, wanted: f32) -> Px {
+    let low = lowest(p)
+    let span = highest(p) - low
+    if span <= 0.0 { return Px { a: p.a, r: 0.0, g: 0.0, b: 0.0 } }
+    let k = wanted / span
+    Px { a: p.a, r: (p.r - low) * k, g: (p.g - low) * k, b: (p.b - low) * k }
+}
+
+fn saturation_of(p: Px) -> f32 { highest(p) - lowest(p) }
+
+fn blend_all(mode: u64, under: Px, top: Px) -> Px {
+    match mode {
+        HUE => with_luminosity(with_saturation(top, saturation_of(under)), luminosity(under))
+        SATURATION => with_luminosity(with_saturation(under, saturation_of(top)), luminosity(under))
+        COLOR => with_luminosity(top, luminosity(under))
+        LUMINOSITY => with_luminosity(under, luminosity(top))
+        _ => Px { a: top.a, r: blend_one(mode, under.r, top.r), g: blend_one(mode, under.g, top.g), b: blend_one(mode, under.b, top.b) }
+    }
+}
+
+fn blended(mode: u64, s: Px, d: Px) -> Px {
+    if s.a <= 0.0 { return d }
+    if d.a <= 0.0 { return s }
+    let mix = blend_all(mode, d.scale(1.0 / d.a), s.scale(1.0 / s.a))
+    let both = s.a * d.a
+    let rest = weigh(s, 1.0 - d.a, d, 1.0 - s.a)
+    Px { a: s.a + d.a - both, r: rest.r + mix.r * both, g: rest.g + mix.g * both, b: rest.b + mix.b * both }
+}
+
+fn combine(mode: u64, s: Px, d: Px) -> Px {
+    match mode {
+        SOURCE_IN => s.scale(d.a)
+        SOURCE_OUT => s.scale(1.0 - d.a)
+        SOURCE_ATOP => weigh(s, d.a, d, 1.0 - s.a)
+        DESTINATION_OVER => weigh(s, 1.0 - d.a, d, 1.0)
+        DESTINATION_IN => d.scale(s.a)
+        DESTINATION_OUT => d.scale(1.0 - s.a)
+        DESTINATION_ATOP => weigh(s, 1.0 - d.a, d, s.a)
+        COPY => s
+        XOR => weigh(s, 1.0 - d.a, d, 1.0 - s.a)
+        _ => blended(mode, s, d)
+    }
+}
+
+fn mode_row(mode: u64, mut line: [u8], cov: [u8], src: [u8], open: [u8]) {
+    let part: f32 = 1.0 / 255.0
+    let everywhere = fills_clip(mode)
+    for i in 0..cov.len() {
+        let room = if open.is_empty() { 255 } else { open[i] }
+        if room == 0 || (cov[i] == 0 && !everywhere) { continue }
+        let under = std.bytes.load_u32_le(line, i * 4)
+        let d = px_of(under)
+        let out = combine(mode, px_of(std.bytes.load_u32_le(src, i * 4)).scale(cov[i].to_f32() * part), d)
+        if room < 255 { out = weigh(out, room.to_f32() * part, d, 1.0 - room.to_f32() * part) }
+        std.bytes.store_u32_le_slice(mut line, i * 4, out.pack())
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+fn add_pixel(under: u32, top: u32, k: u32) -> u32 {
+    let even = (((top & 0x00ff00ff) * k + 0x00800080) >> 8) & 0x00ff00ff
+    let odd = ((((top >> 8) & 0x00ff00ff) * k + 0x00800080) >> 8) & 0x00ff00ff
+    let low = (under & 0x00ff00ff) + even
+    let high = ((under >> 8) & 0x00ff00ff) + odd
+    let low_full = ((low >> 8) & 0x00010001) * 255
+    let high_full = ((high >> 8) & 0x00010001) * 255
+    ((low | low_full) & 0x00ff00ff) | (((high | high_full) & 0x00ff00ff) << 8)
+}
+
+@overflow(wrap)
+fn add_row(mut line: [u8], cov: [u8], src: [u8]) {
+    for i in 0..cov.len() {
+        let k = cov[i].to_u32()
+        let top = std.bytes.load_u32_le(src, i * 4)
+        if k > 0 && top > 0 { std.bytes.store_u32_le_slice(mut line, i * 4, add_pixel(std.bytes.load_u32_le(line, i * 4), top, k + (k >> 7))) }
+    }
+}
+
+@overflow(wrap)
+fn erase_row(mut line: [u8], cov: [u8]) {
+    for i in 0..cov.len() {
+        if cov[i] > 0 { std.bytes.store_u32_le_slice(mut line, i * 4, faded(std.bytes.load_u32_le(line, i * 4), 255 - cov[i].to_u32())) }
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+fn faded(p: u32, k: u32) -> u32 {
+    let even = (p & 0x00ff00ff) * k + 0x00800080
+    let odd = ((p >> 8) & 0x00ff00ff) * k + 0x00800080
+    (((even + ((even >> 8) & 0x00ff00ff)) >> 8) & 0x00ff00ff) | ((odd + ((odd >> 8) & 0x00ff00ff)) & 0xff00ff00)
+}

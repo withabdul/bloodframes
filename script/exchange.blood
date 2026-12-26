@@ -17,7 +17,7 @@ fn Scripted.run(mut s: Scripted, kind: Kind, source: str, name: str) -> str need
     s.finish(state, kind, name)
 }
 
-fn Scripted.run_frame(mut s: Scripted, argument: str, name: str) -> str needs { text.Shaper, ScriptHost } {
+fn Scripted.run_frame(mut s: Scripted, argument: str, name: str) -> str needs { std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } {
     if s.engine.stopped { return "" }
     let state = s.start(.Call, argument, name, s.engine.limits.frame_ms)
     while state == ASKING {
@@ -32,7 +32,12 @@ fn Scripted.start(s: Scripted, kind: Kind, source: str, name: str, limit: f64) -
     ScriptHost.start(s.engine.handle, kind.code(), std.bytes.of_str(source).view_of(), std.bytes.of_str(name).view_of(), limit)
 }
 
-fn gives_bytes(question: str) -> bool { question.starts_with("bytes\u{1f}") || question.starts_with("pixels\u{1f}") }
+fn gives_bytes(question: str) -> bool {
+    match parted(question).0 {
+        "bytes" | "pixels" | "pen-read" | "pen-picture-bytes" | "path-code" => true
+        _ => false
+    }
+}
 
 fn Scripted.answer(s: Scripted, question: str, reply: Result<Vec<u8>, media.Failure>) -> u32 needs { ScriptHost } {
     match reply {
@@ -56,7 +61,7 @@ fn parted(question: str) -> (str, str) {
     (question[0..cut].clone(), if cut < question.len() { question[cut + 1..question.len()].clone() } else { "" })
 }
 
-fn Scripted.load(mut s: Scripted, question: str) -> Vec<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper } fails { media.Failure } {
+fn Scripted.load(mut s: Scripted, question: str) -> Vec<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper, ScriptHost } fails { media.Failure } {
     let (kind, url) = parted(question)
     match kind {
         "bytes" => {
@@ -67,6 +72,10 @@ fn Scripted.load(mut s: Scripted, question: str) -> Vec<u8> needs { std.sys.Env,
         }
         "pixels" => return media.images.straight(s.assets.store.locate("", url)?)?
         "address" => return std.bytes.of_str(s.assets.store.address(url))
+        "pen-picture" => {
+            let parts = fields(url, FIELD)
+            s.assets.paths.insert(parts[1].clone(), s.assets.store.locate("", parts[1])?)
+        }
         "load" => return std.bytes.of_str(s.read_code(url)?)
         "image" => {
             if s.assets.shelves.shelf.urls.lookup(url).is_none() {
@@ -84,8 +93,9 @@ fn Scripted.load(mut s: Scripted, question: str) -> Vec<u8> needs { std.sys.Env,
     s.reply(question)?
 }
 
-fn Scripted.reply(mut s: Scripted, question: str) -> Vec<u8> needs { text.Shaper } fails { media.Failure } {
+fn Scripted.reply(mut s: Scripted, question: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } fails { media.Failure } {
     let (kind, rest) = parted(question)
+    if s.draw_reply(kind, rest)? is .Some(bytes) { return bytes }
     std.bytes.of_str(match kind {
         "sync" => {
             s.apply(rest)

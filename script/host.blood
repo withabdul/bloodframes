@@ -11,8 +11,12 @@ pub shareable extern service ScriptHost {
     fn settle(handle: u64) -> u32 = "bfscript_settle"
     fn canvas_bytes(handle: u64) -> u64 = "bfscript_canvas_bytes"
     fn release(handle: u64, frame: u64) = "bfscript_release"
-    fn frame_size(frame: u64) -> u64 = "bfgl_frame_size"
-    fn copy_frame(frame: u64, mut out: [u8]) = "bfgl_copy_frame"
+    fn frame_size(frame: u64) -> u64 = "bfscript_frame_size"
+    fn copy_frame(frame: u64, mut out: [u8]) = "bfscript_copy_frame"
+    fn keep(handle: u64, width: u32, height: u32, pixels: [u8]) -> u64 = "bfscript_keep"
+    fn hold(frame: u64) = "bfscript_hold"
+    fn drawing_size(handle: u64, part: u32) -> u64 = "bfscript_drawing_size"
+    fn copy_drawing(handle: u64, part: u32, mut out: [u8]) = "bfscript_copy_drawing"
     fn prefer_gl(folder: [u8], warp: u32) = "bfgl_prefer"
 }
 

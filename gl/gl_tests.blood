@@ -108,7 +108,7 @@ test "WebGL problems become findings with their line" {
     provide { std.sys.Host, text.Shaper, script.ScriptHost } {
         let shader = "const gl = document.getElementById('a').getContext('webgl2');\nconst s = gl.createShader(gl.VERTEX_SHADER); gl.shaderSource(s, `#version 300 es\nvoid main() {\n  gl_Position = vec4(nothing, 1.0);\n}`);\ngl.compileShader(s);"
         let cases: Vec<(str, str, u64)> = [
-            ("document.getElementById('a').getContext('2d');", "unsupported-canvas", 3)
+            ("document.getElementById('a').getContext('webgpu');", "unsupported-canvas", 3)
             ("document.getElementById('a').getContext('webgl');", "unsupported-canvas", 3)
             (shader, "webgl-shader", 6)
             ("const gl = document.getElementById('a').getContext('webgl2');\ngl.beginQuery(1, 2);", "script-error", 4)
@@ -209,7 +209,7 @@ test "frames that are drawn but not read do not leak into the next frame" {
     }
 }
 
-fn sum_of(given: script.Scripted) -> str needs { text.Shaper, script.ScriptHost } {
+fn sum_of(given: script.Scripted) -> str needs { std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } {
     let own = given.clone()
     let sum = ""
     for t in [0.3f64, 0.9, 0.1, 1.5] {
