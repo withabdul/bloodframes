@@ -12,6 +12,7 @@ zip_tool=$(cygpath -u "$SYSTEMROOT")/System32/tar.exe
 recipe=gl/angle
 . "$recipe/record.sh"
 is_current_build "$angle" || stop "A release needs our own ANGLE files, made from the current recipe in $recipe. Run: sh gl/angle/build.sh"
+(. gpu/wgpu/pins.sh && is_current_wgpu "$(pwd)/gpu") || stop "A release needs our own wgpu-native file, made from the current recipe in gpu/wgpu. Run: sh gpu/wgpu/link.sh"
 mkdir -p "$out"
 stage=$(mktemp -d "$out/stage.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
@@ -22,7 +23,7 @@ case $version in ''|*[!0-9A-Za-z.-]*) stop "The program gave a wrong version: $v
 name=bloodframes-$version-windows-x64
 mkdir "$stage/$name"
 mv "$stage/bloodframes.exe" "$stage/$name/"
-cp "$angle/libEGL.dll" "$angle/libGLESv2.dll" LICENSE THIRD_PARTY_NOTICES "$stage/$name/"
+cp "$angle/libEGL.dll" "$angle/libGLESv2.dll" gpu/vendor/win-x64/wgpu_native.dll LICENSE THIRD_PARTY_NOTICES "$stage/$name/"
 cp -r release/sample "$stage/$name/sample"
 sed "s/VERSION/$version/" release/README.txt > "$stage/$name/README.txt"
 "$zip_tool" -a -cf "$stage/$name.zip" -C "$stage" "$name"

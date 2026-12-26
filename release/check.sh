@@ -13,13 +13,13 @@ trap 'cd / && rm -rf "$work"' EXIT
 "$windows/System32/tar.exe" -xf "$(cygpath -w "$package")" -C "$(cygpath -w "$work")"
 cd "$work/$name"
 
-for file in bloodframes.exe libEGL.dll libGLESv2.dll LICENSE THIRD_PARTY_NOTICES README.txt sample/film.html; do
+for file in bloodframes.exe libEGL.dll libGLESv2.dll wgpu_native.dll LICENSE THIRD_PARTY_NOTICES README.txt sample/film.html; do
     [ -s "$file" ] || stop "$file is missing in the package"
 done
 
-allowed=' api-ms-win-* bcrypt.dll d3d12.dll dcomp.dll dwmapi.dll dwrite.dll dxgi.dll gdi32.dll imm32.dll kernel32.dll ole32.dll oleaut32.dll user32.dll ws2_32.dll '
+allowed=' api-ms-win-* bcrypt.dll bcryptprimitives.dll d3d12.dll dcomp.dll dwmapi.dll dwrite.dll dxgi.dll gdi32.dll imm32.dll kernel32.dll ntdll.dll ole32.dll oleaut32.dll opengl32.dll setupapi.dll user32.dll ws2_32.dll '
 set -f
-for file in bloodframes.exe libEGL.dll libGLESv2.dll; do
+for file in bloodframes.exe libEGL.dll libGLESv2.dll wgpu_native.dll; do
     imports=$("$readobj" --coff-imports "$file" | sed -n 's/^ *Name: //p' | tr -d '\r' | tr 'A-Z' 'a-z' | sort -u)
     [ -n "$imports" ] || stop "The imports of $file could not be read"
     echo "$file imports:" $imports

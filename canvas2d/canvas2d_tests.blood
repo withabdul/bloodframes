@@ -256,7 +256,7 @@ test "canvas problems become findings with their line" {
             ("c.filter = 'url(#x)';", "unsupported-canvas"), ("c.drawElementImage(c.canvas, 0, 0);", "script-error"), ("c.letterSpacing = '5%';", "unsupported-canvas"), ("c.direction = 'rtl';", "unsupported-canvas"), ("c.wordSpacing = '4px';", "unsupported-canvas"), ("c.canvas.captureStream();", "script-error")
             ("c.font = '20px Missing, serif';", "missing-font"), ("c.fillText('\u{e123}', 5, 5);", "missing-glyph"), ("c.canvas.toDataURL('image/jpeg');", "canvas-format")
             ("c.canvas.width = 100000;", "canvas-size"), ("for (let i = 0; i < 50; i++) document.createElement('canvas').getContext('2d').canvas.width = 5000 + (document.querySelector('canvas').x = 0);", "none")
-            ("document.createElement('canvas').getContext('webgpu');", "unsupported-canvas")
+            ("document.createElement('canvas').getContext('bitmaprenderer');", "unsupported-canvas")
         ]
         let wrong: Vec<str> = []
         for each in cases {

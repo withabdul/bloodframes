@@ -6,7 +6,8 @@ fn needed() -> Vec<str> {
         "script/vendor/players/anime4.iife.min.js", "script/vendor/players/anime3.min.js", "script/vendor/players/lottie_light.min.js"
         "gl/vendor/three/0.170.0/three.module.js", "gl/vendor/three/0.188.0/three.module.js", "gl/vendor/three/0.188.0/three.core.js"
         "gl/vendor/three/0.188.0/jsm/loaders/GLTFLoader.js", "gl/vendor/three/0.188.0/jsm/utils/BufferGeometryUtils.js", "gl/vendor/three/0.188.0/jsm/utils/SkeletonUtils.js"
-        "gl/vendor/models/CesiumMan.glb", "gl/vendor/win-x64/libEGL.dll", "gl/vendor/win-x64/libGLESv2.dll"
+        "gl/vendor/three/0.188.0/three.webgpu.js", "gl/vendor/three/0.188.0/three.nodes.js", "gl/vendor/three/0.188.0/three.tsl.js", "gl/vendor/three/0.188.0/jsm/tsl/display/BloomNode.js"
+        "gl/vendor/models/CesiumMan.glb", "gl/vendor/win-x64/libEGL.dll", "gl/vendor/win-x64/libGLESv2.dll", "gpu/vendor/win-x64/wgpu_native.dll"
     ]
 }
 

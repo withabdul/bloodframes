@@ -170,7 +170,7 @@ test "script problems give findings with file and line" {
             ("setTimeout(() => {\n undefinedThing(); }, 5);", "script-error", 4)
             ("\nconsole.warn('careful');", "console", 4)
             ("\ndocument.querySelector('a:hover(');", "script-error", 4)
-            ("\ndocument.createElement('canvas').getContext('webgpu');", "unsupported-canvas", 4)
+            ("\ndocument.createElement('canvas').getContext('bitmaprenderer');", "unsupported-canvas", 4)
             ("\nfetch('https://example.test/a.json').catch((e) => { throw e; });", "script-error", 4)
             ("\ndocument.getElementById('root').style.filter = 'url(a.svg#a)';", "unsupported-value", 2)
             ("window.addEventListener('hf-seek', () => {\n new Image().src = 'x.png'; });", "asset", 4)
