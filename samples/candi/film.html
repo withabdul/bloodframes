@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <title>Borobudur</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.1/dist/gsap.min.js"></script>
+  <script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }</script>
+</head>
+<body>
+<div id="film" data-composition-id="candi" data-start="0" data-width="1920" data-height="1080" data-duration="8">
+  <div id="dawn" class="sky"></div>
+  <div id="day" class="sky"></div>
+  <div id="title"><span>B</span><span>O</span><span>R</span><span>O</span><span>B</span><span>U</span><span>D</span><span>U</span><span>R</span></div>
+  <canvas id="stage" width="1920" height="1080"></canvas>
+
+  <svg id="leaders" width="1920" height="1080" viewBox="0 0 1920 1080">
+    <g id="lead-foot" opacity="0"><path fill="none" stroke="#dfe9dd" stroke-width="8" d="M0 0"/><path fill="none" stroke="#0c1f26" stroke-width="2.5" d="M0 0"/><circle r="7" fill="#ffc46b" stroke="#0c1f26" stroke-width="2.5"/></g>
+    <g id="lead-body" opacity="0"><path fill="none" stroke="#dfe9dd" stroke-width="8" d="M0 0"/><path fill="none" stroke="#0c1f26" stroke-width="2.5" d="M0 0"/><circle r="7" fill="#ffc46b" stroke="#0c1f26" stroke-width="2.5"/></g>
+    <g id="lead-head" opacity="0"><path fill="none" stroke="#dfe9dd" stroke-width="8" d="M0 0"/><path fill="none" stroke="#0c1f26" stroke-width="2.5" d="M0 0"/><circle r="7" fill="#ffc46b" stroke="#0c1f26" stroke-width="2.5"/></g>
+  </svg>
+  <div class="label" id="foot" style="left: 96px; top: 850px"><b>Kamadhatu</b><p>Kaki candi, dunia hasrat</p></div>
+  <div class="label" id="body" style="left: 1530px; top: 800px"><b>Rupadhatu</b><p>Lima teras, dunia rupa</p></div>
+  <div class="label" id="head" style="left: 1530px; top: 440px"><b>Arupadhatu</b><p>72 stupa, dunia tanpa rupa</p></div>
+
+  <div id="plan">
+    <div class="line"><h2><span>Dari atas,</span></h2></div>
+    <div class="line"><h2><span>ia mandala.</span></h2></div>
+    <p>Sembilan teras dan satu stupa induk, disusun dari sekitar dua juta balok batu.</p>
+  </div>
+</div>
+
+<script type="module">
+import * as THREE from "three";
+
+const WIDTH = 1920, HEIGHT = 1080;
+const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById("stage"), antialias: true, alpha: true });
+renderer.setSize(WIDTH, HEIGHT, false);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.localClippingEnabled = true;
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(26, WIDTH / HEIGHT, 1, 80);
+const earth = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.001);
+
+let seed = 7;
+const random = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+
+const masonry = () => {
+  const size = 256, rows = 8, pixels = new Uint8Array(size * size * 4), row = size / rows;
+  for (let r = 0; r < rows; r++) {
+    const cuts = [0];
+    while (cuts[cuts.length - 1] < size - 44) cuts.push(cuts[cuts.length - 1] + 30 + Math.floor(random() * 26));
+    const tints = cuts.map(() => 0.78 + random() * 0.22);
+    for (let y = 0; y < row; y++) for (let x = 0; x < size; x++) {
+      let block = cuts.length - 1;
+      while (cuts[block] > x) block--;
+      const joint = y < 2 || x - cuts[block] < 2;
+      const light = (joint ? 0.5 : tints[block]) * (0.95 + random() * 0.05) * 255;
+      const at = ((r * row + y) * size + (x + r * 17) % size) * 4;
+      pixels[at] = pixels[at + 1] = pixels[at + 2] = light;
+      pixels[at + 3] = 255;
+    }
+  }
+  const texture = new THREE.DataTexture(pixels, size, size);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(0.75, 0.75);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.generateMipmaps = true;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.anisotropy = 8;
+  texture.needsUpdate = true;
+  return texture;
+};
+const stone = new THREE.MeshStandardMaterial({ color: 0xa8aca2, map: masonry(), roughness: 0.95, clippingPlanes: [earth], clipShadows: true });
+const smooth = new THREE.MeshStandardMaterial({ color: 0x8d938b, roughness: 0.9, clippingPlanes: [earth], clipShadows: true });
+
+const plan = (half) => {
+  const step = half * 0.085, side = [[half * 0.56, half], [half * 0.56, half - step], [half * 0.8, half - step], [half * 0.8, half - step * 2]];
+  const corner = [...side, [half - step * 2, half - step * 2], ...side.map(([x, y]) => [y, x]).reverse()];
+  const points = [];
+  for (let turn = 0; turn < 4; turn++) for (const [x, y] of corner.slice().reverse()) {
+    const [c, s] = [[1, 0], [0, 1], [-1, 0], [0, -1]][turn];
+    points.push(new THREE.Vector2(x * c - y * s, x * s + y * c));
+  }
+  return points;
+};
+const slab = (half, height, material) => {
+  const shape = new THREE.Shape(plan(half));
+  const geometry = new THREE.ExtrudeGeometry(shape, { depth: height, bevelEnabled: false });
+  geometry.rotateX(-Math.PI / 2);
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.castShadow = mesh.receiveShadow = true;
+  return mesh;
+};
+const drum = (radius, height, material) => {
+  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, height, 96), material);
+  mesh.position.y = height / 2;
+  mesh.castShadow = mesh.receiveShadow = true;
+  return mesh;
+};
+const parapet = (group, half, top) => {
+  const spots = [], points = plan(half - 0.09);
+  points.forEach((from, i) => {
+    const to = points[(i + 1) % points.length], length = from.distanceTo(to), count = Math.max(1, Math.round(length / 0.34));
+    for (let k = 0; k < count; k++) spots.push(from.clone().lerp(to, k / count));
+  });
+  const posts = new THREE.InstancedMesh(new THREE.BoxGeometry(0.15, 0.2, 0.15), smooth, spots.length);
+  const caps = new THREE.InstancedMesh(new THREE.ConeGeometry(0.1, 0.16, 8), smooth, spots.length);
+  const at = new THREE.Matrix4();
+  spots.forEach((spot, i) => {
+    posts.setMatrixAt(i, at.makeTranslation(spot.x, top + 0.1, -spot.y));
+    caps.setMatrixAt(i, at.makeTranslation(spot.x, top + 0.28, -spot.y));
+  });
+  for (const mesh of [posts, caps]) { mesh.castShadow = mesh.receiveShadow = true; group.add(mesh); }
+};
+const stairs = (group, half, height) => {
+  for (let turn = 0; turn < 4; turn++) for (let k = 0; k < 5; k++) {
+    const rise = height * (k + 1) / 5;
+    const tread = new THREE.Mesh(new THREE.BoxGeometry(0.62, rise, 0.075 * (5 - k)), smooth);
+    const reach = half + 0.0375 * (5 - k);
+    tread.position.set(Math.sin(turn * Math.PI / 2) * reach, rise / 2, Math.cos(turn * Math.PI / 2) * reach);
+    tread.rotation.y = turn * Math.PI / 2;
+    tread.castShadow = tread.receiveShadow = true;
+    group.add(tread);
+  }
+};
+
+const levels = [];
+const temple = new THREE.Group();
+scene.add(temple);
+const addLevel = (height, fill) => {
+  const group = new THREE.Group();
+  fill(group);
+  temple.add(group);
+  levels.push({ group, height, up: 0 });
+};
+[[5.5, 0.46], [4.85, 0.42], [4.25, 0.42], [3.65, 0.42], [3.05, 0.42], [2.5, 0.3]].forEach(([half, height], i) => addLevel(height, (group) => {
+  group.add(slab(half, height - 0.07, stone));
+  const lip = slab(half + 0.06, 0.07, smooth);
+  lip.position.y = height - 0.07;
+  group.add(lip);
+  if (i > 0) parapet(group, half, height);
+  stairs(group, half, height);
+}));
+[[1.98, 0.2], [1.46, 0.2], [0.94, 0.2]].forEach(([radius, height]) => addLevel(height, (group) => group.add(drum(radius, height, smooth))));
+
+const bell = (s) => new THREE.LatheGeometry([[0, 0], [1, 0], [1, 0.14], [0.86, 0.2], [0.9, 0.5], [0.78, 0.9], [0.48, 1.16], [0.24, 1.24], [0.24, 1.42], [0.1, 1.48], [0.05, 2.05], [0, 2.1]].map(([x, y]) => new THREE.Vector2(x * s, y * s)), 28);
+const rings = [[1.8, 32, 6], [1.28, 24, 7], [0.77, 16, 8]].map(([radius, count, level]) => {
+  const mesh = new THREE.InstancedMesh(bell(0.13), smooth, count);
+  mesh.castShadow = mesh.receiveShadow = true;
+  mesh.frustumCulled = false;
+  levels[level].group.add(mesh);
+  return { mesh, radius, count, top: levels[level].height };
+});
+const crown = new THREE.Mesh(bell(0.5), smooth);
+crown.castShadow = crown.receiveShadow = true;
+crown.position.y = 0.2;
+levels[8].group.add(crown);
+
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.ShadowMaterial({ color: 0x07191f, opacity: 0.5 }));
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+const sun = new THREE.DirectionalLight(0xffffff, 3);
+sun.castShadow = true;
+sun.shadow.mapSize.set(4096, 4096);
+sun.shadow.radius = 3;
+sun.shadow.normalBias = 0.02;
+Object.assign(sun.shadow.camera, { left: -9, right: 9, top: 9, bottom: -9, near: 1, far: 50 });
+const air = new THREE.HemisphereLight(0xbfd8dc, 0x51605a, 1);
+scene.add(sun, air);
+
+const view = { turn: 0.36, lift: 0.2, far: 27, aim: 1.5, shift: 0, sunTurn: 2.0, sunLift: 0.25, warm: 1, power: 2.6, air: 0.55, bells: 0, crown: 0 };
+const easeOut = (v) => 1 - (1 - Math.min(1, Math.max(0, v))) ** 3;
+const DAWN = new THREE.Color(0xff9a5c), NOON = new THREE.Color(0xfff3df);
+const place = new THREE.Matrix4(), spin = new THREE.Quaternion(), spot = new THREE.Vector3(), scale = new THREE.Vector3();
+
+const anchors = [
+  { name: "foot", level: 0, point: new THREE.Vector3(-3.1, 0.24, 5.5), end: [240, 838] },
+  { name: "body", level: 3, point: new THREE.Vector3(3.5, 0.3, -2.7), end: [1508, 834] },
+  { name: "head", level: 6, point: new THREE.Vector3(1.8 * Math.cos(0.2), 0.42, 1.8 * Math.sin(0.2)), end: [1508, 474] },
+].map((a) => ({ ...a, lines: document.querySelectorAll(`#lead-${a.name} path`), dot: document.querySelector(`#lead-${a.name} circle`), reach: 0 }));
+
+const draw = () => {
+  let base = 0;
+  for (const level of levels) {
+    level.group.position.y = base - (1 - level.up) * (level.height + 0.35);
+    level.group.visible = level.up > 0;
+    base += level.height * level.up;
+  }
+  let order = 0;
+  for (const ring of rings) {
+    for (let i = 0; i < ring.count; i++, order++) {
+      const angle = (i + 0.5) / ring.count * Math.PI * 2, grown = easeOut(view.bells * 2.2 - order / 72 * 1.2);
+      spot.set(Math.cos(angle) * ring.radius, ring.top, Math.sin(angle) * ring.radius);
+      ring.mesh.setMatrixAt(i, place.compose(spot, spin, scale.setScalar(Math.max(grown, 0.0001))));
+    }
+    ring.mesh.instanceMatrix.needsUpdate = true;
+  }
+  crown.scale.setScalar(Math.max(view.crown, 0.0001));
+
+  camera.position.set(Math.sin(view.turn) * Math.cos(view.lift) * view.far, view.aim + Math.sin(view.lift) * view.far, Math.cos(view.turn) * Math.cos(view.lift) * view.far);
+  camera.up.set(-Math.sin(view.turn) * Math.sin(view.lift), Math.cos(view.lift), -Math.cos(view.turn) * Math.sin(view.lift));
+  camera.lookAt(0, view.aim, 0);
+  camera.setViewOffset(WIDTH, HEIGHT, view.shift, 0, WIDTH, HEIGHT);
+  camera.updateMatrixWorld();
+  sun.position.set(Math.sin(view.sunTurn) * Math.cos(view.sunLift), Math.sin(view.sunLift), Math.cos(view.sunTurn) * Math.cos(view.sunLift)).multiplyScalar(24);
+  sun.color.lerpColors(NOON, DAWN, view.warm);
+  sun.intensity = view.power;
+  air.intensity = view.air;
+  scene.updateMatrixWorld();
+  renderer.render(scene, camera);
+
+  for (const a of anchors) {
+    const p = a.point.clone().applyMatrix4(levels[a.level].group.matrixWorld).project(camera);
+    const x = (p.x + 1) / 2 * WIDTH, y = (1 - p.y) / 2 * HEIGHT;
+    a.dot.setAttribute("cx", x.toFixed(2));
+    a.dot.setAttribute("cy", y.toFixed(2));
+    const path = `M${x.toFixed(2)} ${y.toFixed(2)} L${(x + (a.end[0] - x) * a.reach).toFixed(2)} ${(y + (a.end[1] - y) * a.reach).toFixed(2)}`;
+    for (const line of a.lines) line.setAttribute("d", path);
+  }
+};
+
+const tl = gsap.timeline({ paused: true });
+levels.forEach((level, i) => tl.to(level, { up: 1, duration: 0.9, ease: "power3.out" }, 0.15 + i * 0.2));
+tl.to(view, { bells: 1, duration: 1.3, ease: "none" }, 2.0)
+  .to(view, { crown: 1, duration: 0.8, ease: "back.out(1.4)" }, 2.7)
+  .to(view, { turn: 0.62, duration: 5.2, ease: "sine.inOut" }, 0)
+  .to(view, { sunTurn: -0.35, sunLift: 0.72, duration: 5.4, ease: "sine.inOut" }, 0)
+  .to(view, { warm: 0, power: 3.6, air: 1.25, duration: 3, ease: "sine.inOut" }, 0.6)
+  .to("#day", { opacity: 1, duration: 2.6, ease: "sine.inOut" }, 0.7)
+  .from("#title span", { y: 310, duration: 1.1, ease: "power4.out", stagger: { each: 0.06, from: "center" } }, 0.5);
+[["foot", 2.5], ["body", 2.8], ["head", 3.1]].forEach(([name, at], i) => {
+  tl.to(`#lead-${name}`, { opacity: 1, duration: 0.2 }, at)
+    .to(anchors[i], { reach: 1, duration: 0.5, ease: "power3.out" }, at)
+    .from(`#${name}`, { opacity: 0, x: i === 0 ? -30 : 30, duration: 0.5, ease: "power3.out" }, at + 0.25);
+});
+tl.to([".label", "#leaders"], { opacity: 0, duration: 0.35, ease: "power2.in" }, 5.0)
+  .to("#title span", { y: -430, duration: 0.8, ease: "power3.in", stagger: { each: 0.03, from: "center" } }, 4.95)
+  .to(view, { lift: Math.PI / 2 - 0.0001, turn: Math.PI / 4, far: 34, aim: 1, shift: -440, air: 1.9, duration: 1.7, ease: "power3.inOut" }, 5.1)
+  .from("#plan h2 span", { y: 110, duration: 0.8, ease: "power4.out", stagger: 0.12 }, 6.25)
+  .from("#plan p", { opacity: 0, y: 20, duration: 0.6, ease: "power2.out" }, 6.7)
+  .to(view, { turn: Math.PI / 4 + 0.09, sunTurn: -0.6, sunLift: 0.9, duration: 1.3, ease: "sine.out" }, 6.7);
+window.__timelines = { candi: tl };
+window.addEventListener("hf-seek", draw);
+draw();
+</script>
+</body>
+</html>
