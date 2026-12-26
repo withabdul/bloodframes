@@ -225,7 +225,7 @@ test "contours that overlap are filled as one shape" {
     let twice = Path.new()
     ring(mut twice, whole)
     ring(mut twice, whole)
-    assert differs(covered(once), covered(twice)) <= 8
+    assert differs(covered(once), covered(twice)) <= 1
     let holed = Path.new()
     ring(mut holed, whole)
     ring(mut holed, [(3.5, 3.5), (3.5, 7.5), (7.5, 7.5), (7.5, 3.5)])
@@ -239,4 +239,10 @@ test "contours that overlap are filled as one shape" {
     ring(mut bars, [(4.0, 1.5), (11.0, 1.5), (11.0, 8.5), (4.0, 8.5)])
     let both = covered(bars)
     for x in 1..11u64 { assert both[12 + x] == 128 && both[8 * 12 + x] == 128 && both[5 * 12 + x] == 255 }
+    let serif = Path.new()
+    ring(mut serif, [(4.0, 1.0), (8.0, 1.0), (8.0, 8.63), (4.0, 8.63)])
+    ring(mut serif, [(1.0, 7.37), (11.0, 7.37), (11.0, 9.71), (1.0, 9.71)])
+    let foot = covered(serif)
+    for y in 1..9u64 { assert foot[y * 12 + 5] == 255 }
+    assert foot[9 * 12 + 5] == foot[9 * 12 + 2]
 }

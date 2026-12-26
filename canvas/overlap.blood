@@ -81,12 +81,25 @@ fn cut_strip(edges: [Edge], live: [u64], r: Region, y0: f64, y1: f64, mut out: V
     }
 }
 
+fn add_level(mut levels: Vec<f64>, y: f64, top: f64) { if y > top && y < top + 1.0 { levels.push(y) } }
+
+fn find_levels(edges: [Edge], live: [u64], top: f64, mut levels: Vec<f64>) {
+    levels.clear()
+    for strip in 0..STRIPS + 1 { levels.push(top + strip.to_f64() / STRIPS.to_f64()) }
+    for index in live {
+        add_level(mut levels, edges[index].top.y, top)
+        add_level(mut levels, edges[index].bottom.y, top)
+    }
+    levels.sort_by_key { y => y }
+}
+
 fn extra_turns(turns: f64) -> f64 { if turns > 1.5 { turns - 1.0 } else if turns < -1.5 { turns + 1.0 } else { 0.0 } }
 
 fn trim_group(mut acc: [f32], r: Region, edges: [Edge], group: Group) {
     let stride = r.x1 - r.x0 + 2
     let crossings: Vec<Crossing> = []
     let live: Vec<u64> = []
+    let levels: Vec<f64> = []
     let next: u64 = 0
     let first = to_edge(std.f64.floor(group.y0), r.y0, r.y1)
     let last = to_edge(std.f64.ceil(group.y1), r.y0, r.y1)
@@ -99,10 +112,11 @@ fn trim_group(mut acc: [f32], r: Region, edges: [Edge], group: Group) {
         }
         if live.len() < 4 { continue }
         let base = (row - r.y0) * stride
-        let high = 1.0 / STRIPS.to_f64()
-        for strip in 0..STRIPS {
-            let y = top + strip.to_f64() * high
-            cut_strip(edges, live, r, y, y + high, mut crossings)
+        find_levels(edges, live, top, mut levels)
+        for i in 1..levels.len() {
+            let high = levels[i] - levels[i - 1]
+            if high <= 0.0 { continue }
+            cut_strip(edges, live, r, levels[i - 1], levels[i], mut crossings)
             let turns = 0.0
             for c in crossings {
                 let change = extra_turns(turns) - extra_turns(turns + c.turn)
