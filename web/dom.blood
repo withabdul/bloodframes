@@ -1,0 +1,17 @@
+namespace web.dom
+
+pub struct Attr { name: str, value: str }
+
+pub enum Kind {
+    Element { tag: str, attrs: Vec<Attr> }
+    Text { value: str }
+}
+
+pub struct Node { kind: Kind, parent: Option<u64>, children: Vec<u64>, line: u64 }
+
+pub struct Document { nodes: Vec<Node>, root: u64 }
+
+@derive(Copy, Eq, Show)
+pub enum Severity { Error, Warning }
+
+pub struct Finding { severity: Severity, code: str, message: str, file: str, line: u64 }

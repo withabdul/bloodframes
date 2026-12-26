@@ -1,0 +1,114 @@
+namespace web.style
+
+@derive(Copy)
+pub struct Rgba { r: f64 = 0.0, g: f64 = 0.0, b: f64 = 0.0, a: f64 = 0.0 }
+
+@derive(Copy)
+pub enum Length { Auto, Px(f64), Percent(f64) }
+
+@derive(Copy, Eq, Show)
+pub enum Display { None, Block, Inline, InlineBlock, Flex }
+
+@derive(Copy, Eq, Show)
+pub enum Position { Static, Relative, Absolute }
+
+@derive(Copy, Eq, Show)
+pub enum Direction { Row, RowReverse, Column, ColumnReverse }
+
+@derive(Copy, Eq, Show)
+pub enum Align { Auto, Start, Center, End, Stretch, Baseline, SpaceBetween, SpaceAround, SpaceEvenly }
+
+@derive(Copy, Eq, Show)
+pub enum TextAlign { Left, Center, Right, Justify }
+
+@derive(Copy, Eq, Show)
+pub enum WhiteSpace { Normal, NoWrap, Pre, PreWrap }
+
+@derive(Copy, Eq, Show)
+pub enum ObjectFit { Fill, Contain, Cover, None }
+
+@derive(Copy, Eq, Show)
+pub enum Blend { Normal, Multiply, Screen, Overlay, SoftLight, PlusLighter }
+
+pub struct Edges { top: Length = .Px(0.0), right: Length = .Px(0.0), bottom: Length = .Px(0.0), left: Length = .Px(0.0) }
+
+pub struct Corners { top_left: Length = .Px(0.0), top_right: Length = .Px(0.0), bottom_right: Length = .Px(0.0), bottom_left: Length = .Px(0.0) }
+
+@derive(Copy)
+pub struct Stop { at: f64, color: Rgba }
+
+pub enum Fill {
+    Color(Rgba)
+    Linear { degrees: f64, stops: Vec<Stop> }
+    Radial { x: Length, y: Length, rx: Length, ry: Length, stops: Vec<Stop> }
+    Image { url: str, fit: ObjectFit }
+}
+
+@derive(Copy)
+pub struct Shadow { x: f64, y: f64, blur: f64, spread: f64, color: Rgba, inset: bool = false }
+
+pub enum Transform {
+    Translate { x: Length, y: Length }
+    Scale { x: f64, y: f64 }
+    Rotate { degrees: f64 }
+    Skew { x: f64, y: f64 }
+    Matrix(canvas.Affine)
+}
+
+@derive(Copy)
+pub enum Filter { Blur(f64), Brightness(f64), Contrast(f64), Saturate(f64), Grayscale(f64) }
+
+pub struct Style {
+    display: Display = .Inline
+    position: Position = .Static
+    visible: bool = true
+    z_index: Option<i64> = .None
+    isolate: bool = false
+    width: Length = .Auto
+    height: Length = .Auto
+    min_width: Length = .Auto
+    min_height: Length = .Auto
+    max_width: Length = .Auto
+    max_height: Length = .Auto
+    border_box: bool = false
+    inset: Edges = Edges { top: .Auto, right: .Auto, bottom: .Auto, left: .Auto }
+    margin: Edges = Edges {}
+    padding: Edges = Edges {}
+    border: Edges = Edges {}
+    border_color: Rgba = Rgba {}
+    radius: Corners = Corners {}
+    clip: bool = false
+    direction: Direction = .Row
+    wrap: bool = false
+    justify: Align = .Start
+    align_items: Align = .Stretch
+    align_content: Align = .Stretch
+    align_self: Align = .Auto
+    grow: f64 = 0.0
+    shrink: f64 = 1.0
+    basis: Length = .Auto
+    order: i64 = 0
+    row_gap: Length = .Px(0.0)
+    column_gap: Length = .Px(0.0)
+    color: Rgba = Rgba { a: 1.0 }
+    background: Vec<Fill> = []
+    clip_background_to_text: bool = false
+    box_shadow: Vec<Shadow> = []
+    text_shadow: Vec<Shadow> = []
+    opacity: f64 = 1.0
+    transform: Vec<Transform> = []
+    origin_x: Length = .Percent(50.0)
+    origin_y: Length = .Percent(50.0)
+    filter: Vec<Filter> = []
+    blend: Blend = .Normal
+    object_fit: ObjectFit = .Fill
+    font_family: Vec<str> = []
+    font_size: f64 = 16.0
+    font_weight: u64 = 400
+    italic: bool = false
+    line_height: Option<f64> = .None
+    letter_spacing: f64 = 0.0
+    text_align: TextAlign = .Left
+    white_space: WhiteSpace = .Normal
+    underline: bool = false
+}

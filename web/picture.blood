@@ -1,0 +1,38 @@
+namespace web.picture
+
+@derive(Copy)
+pub struct Rect { x: f64, y: f64, w: f64, h: f64 }
+
+@derive(Copy)
+pub enum Step {
+    Move { x: f64, y: f64 }
+    Line { x: f64, y: f64 }
+    Quad { cx: f64, cy: f64, x: f64, y: f64 }
+    Cubic { ax: f64, ay: f64, bx: f64, by: f64, x: f64, y: f64 }
+    Close
+}
+
+pub enum Paint {
+    Color(web.style.Rgba)
+    Linear { x0: f64, y0: f64, x1: f64, y1: f64, stops: Vec<web.style.Stop> }
+    Radial { x: f64, y: f64, rx: f64, ry: f64, stops: Vec<web.style.Stop> }
+}
+
+pub struct Layer {
+    transform: canvas.Affine = canvas.Affine {}
+    opacity: f64 = 1.0
+    clip: Vec<Step> = []
+    filter: Vec<web.style.Filter> = []
+    blend: web.style.Blend = .Normal
+}
+
+pub enum Mark {
+    Fill { path: Vec<Step>, paint: Paint, even_odd: bool }
+    Stroke { path: Vec<Step>, paint: Paint, width: f64 }
+    Shadow { path: Vec<Step>, blur: f64, color: web.style.Rgba, inset: bool }
+    Image { source: u64, from: Rect, to: Rect }
+    Open(Layer)
+    Close
+}
+
+pub struct Picture { width: u64, height: u64, marks: Vec<Mark> }
