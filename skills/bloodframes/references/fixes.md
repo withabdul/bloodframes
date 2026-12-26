@@ -34,4 +34,4 @@ A finding from a file on a CDN, for example `touch-action` from a three.js addon
 
 ## Exit codes
 
-0 success, 1 the film has errors or a file is missing, 3 ffmpeg failed, 64 wrong command. ffmpeg must be in the `PATH`: `winget install Gyan.FFmpeg`.
+0 success, 1 the film has errors or a file is missing, 3 ffmpeg failed, 4 too much memory (`--memory-limit`), 64 wrong command. ffmpeg must be in the `PATH`: `winget install Gyan.FFmpeg`.

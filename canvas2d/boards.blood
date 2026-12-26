@@ -1,6 +1,8 @@
 namespace canvas2d
 
 const DEADLINE_EVERY: u64 = 32
+const FILTER_BYTES: u64 = 64
+const FONT_BYTES: u64 = 256
 const OPAQUE: web.style.Rgba = web.style.Rgba { a: 1.0 }
 
 pub struct Boards {
@@ -10,13 +12,17 @@ pub struct Boards {
     scratch: Scratch
     ops: Vec<u8>
     bytes: Vec<u8>
+    held: u64
 }
+
+@derive(Copy, Eq)
+pub enum Played { Done, Late, Full }
 
 pub fn Boards.new() -> Boards {
     Boards {
         known: Map.new<u64, Board>()
         book: Book { pictures: Map.new<u64, web.paint.Source>(), filters: [[]], fonts: [text.TextStyle { families: ["sans-serif"], size: 10.0 }] }
-        outlines: text.Outlines.new(), scratch: Scratch.new(), ops: [], bytes: []
+        outlines: text.Outlines.new(), scratch: Scratch.new(), ops: [], bytes: [], held: 0
     }
 }
 
@@ -33,6 +39,7 @@ pub fn Boards.add_picture(mut b: Boards, id: u64, move source: web.paint.Source)
 pub fn Boards.add_filters(mut b: Boards, value: str) -> Option<u64> {
     let list = web.css.filters(value, web.css.Units { em: 10.0 }, web.style.Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }) ?? return .None
     if list.is_empty() { return .Some(0) }
+    b.held += list.len() * FILTER_BYTES
     b.book.filters.push(move list)
     .Some(b.book.filters.len() - 1)
 }
@@ -44,6 +51,7 @@ pub fn Boards.add_font(mut b: Boards, value: str, fonts: text.FontSet) -> str ne
     let notices = [text.Notice.MissingFamily { family: name.clone() } for name in choice.missing]
     for pair in choice.replaced { notices.push(.ReplacedFamily { family: pair.0.clone(), actual: pair.1.clone() }) }
     for line in note_lines(notices) { out.push("\u{1f}$line") }
+    b.held += FONT_BYTES + value.len()
     b.book.fonts.push(move style)
     out
 }

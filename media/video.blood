@@ -5,6 +5,8 @@ const EARLY: f64 = 0.001
 const READ_SECONDS: u64 = 60
 const EXTENT_SECONDS: u64 = 60
 const MISSING: f64 = 0.5
+const BATCH_BYTES: u64 = 536870912
+const SHOWN_BYTES: u64 = 1073741824
 
 pub struct Info {
     width: u64
@@ -53,7 +55,11 @@ pub fn probe(path: str) -> Info needs { std.sys.Process } fails { media.Failure 
         "-show_entries", "stream=codec_type,codec_name,width,height,duration,pix_fmt,color_space:stream_tags=alpha_mode:stream_disposition=attached_pic:stream_side_data=rotation:format=duration"
         "-of", "default=nokey=0", path.clone()
     ], 30, path)?
-    read_info(text)
+    let info = read_info(text)
+    if info.has_picture && !media.images.is_sane_size(info.width, info.height) {
+        fail media.Failure { source: path.clone(), reason: "the video pictures are ${info.width} x ${info.height}, but they can have ${media.images.MAX_PIXELS / 1000000} million pixels at most" }
+    }
+    info
 }
 
 fn read_info(text: str) -> Info {
@@ -126,6 +132,25 @@ fn Clip.media_time(c: Clip, frame: u64, fps: u64) -> f64 {
 
 fn Clip.turns_at(c: Clip, frame: u64, fps: u64) -> bool { c.loops && frame > 0 && c.media_time(frame, fps) < c.media_time(frame - 1, fps) }
 
+fn Clip.frame_bytes(c: Clip) -> u64 { c.width * c.height * 4 }
+
+fn shown_bytes(clips: [Clip], frame: u64, fps: u64) -> u64 {
+    let bytes: u64 = 0
+    for c in clips { if c.covers(frame, fps) { bytes += c.frame_bytes() } }
+    bytes
+}
+
+pub fn batch_room(clips: [Clip], fps: u64, frames: u64, most: u64) -> u64 {
+    let largest: u64 = 1
+    for c in clips {
+        let first = std.f64.ceil(std.f64.max(c.start, 0.0) * fps.to_f64() - 0.000001).to_u64()
+        if first < frames { largest = std.num.max(largest, shown_bytes(clips, first, fps)) }
+    }
+    std.num.clamp(BATCH_BYTES / largest, 1, most)
+}
+
+pub fn read_ahead(w: u64, h: u64, most: u64) -> u64 { std.num.clamp(BATCH_BYTES / 2 / (w * h * 4), 1, most) }
+
 fn alpha_decoder(info: Info) -> Option<str> {
     if !info.alpha { return .None }
     match info.codec {
@@ -157,7 +182,7 @@ fn Reader.stop(mut r: Reader) needs { std.sys.Process } {
 }
 
 fn Reader.pull(mut r: Reader, c: Clip) -> Option<canvas.Image> fails { media.Failure } {
-    let size = c.width * c.height * 4
+    let size = c.frame_bytes()
     if r.child.is_empty() { return .None }
     let bytes = std.mem.replace(mut r.spare, std.bytes.Bytes.new())
     bytes.reserve(size + 65536)
@@ -307,6 +332,7 @@ fn load_strip(mut r: Reader, c: Clip, fps: u64, first: u64, count: u64) -> Strip
 }
 
 pub fn Reel.load(mut reel: Reel, first: u64, count: u64) -> Batch needs { std.sys.Process } fails { media.Failure } {
+    if shown_bytes(reel.clips, first, reel.fps) > SHOWN_BYTES { fail media.Failure { source: "", reason: "the videos on the screen at one time need more than ${SHOWN_BYTES >> 20} MB. Show fewer or smaller videos" } }
     let strips: Vec<Strip> = []
     for i in 0..reel.clips.len() {
         strips.push(load_strip(mut reel.readers[i], reel.clips[i], reel.fps, first, count)?)

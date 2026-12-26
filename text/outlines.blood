@@ -2,18 +2,21 @@ namespace text
 
 const MOST_OUTLINES: u64 = 8192
 const ROW: u64 = 7
+const MOST_STEPS: u64 = 1048576
+const MOST_GLYPH_ROWS: u64 = 2097152
 
 @derive(Copy, Eq, Hash)
 struct OutlineKey { look: Look, glyph: u32 }
 
-pub struct Outlines { priv known: Map<OutlineKey, Vec<web.picture.Step>>, priv drawings: Map<OutlineKey, Drawing> }
+pub struct Outlines { priv known: Map<OutlineKey, Vec<web.picture.Step>>, priv drawings: Map<OutlineKey, Drawing>, priv weight: u64 }
 
-pub fn Outlines.new() -> Outlines { Outlines { known: Map.new<OutlineKey, Vec<web.picture.Step>>(), drawings: Map.new<OutlineKey, Drawing>() } }
+pub fn Outlines.new() -> Outlines { Outlines { known: Map.new<OutlineKey, Vec<web.picture.Step>>(), drawings: Map.new<OutlineKey, Drawing>(), weight: 0 } }
 
 fn read_rows(set: FontSet, look: Look, glyph: u32) -> Vec<f32> needs { Shaper } {
     let handle = set.face(look).handle
     let rows = Vec.filled<f32>(ROW * 96, 0.0)
     let used = Shaper.outline(handle, look.weight, look.optical, look.flags, glyph, mut rows)
+    if used > MOST_GLYPH_ROWS { return [] }
     if used > rows.len() {
         rows = Vec.filled<f32>(used, 0.0)
         let _ = Shaper.outline(handle, look.weight, look.optical, look.flags, glyph, mut rows)
@@ -57,12 +60,15 @@ fn place(step: web.picture.Step, k: f64, x: f64, y: f64) -> web.picture.Step {
 
 fn Outlines.learn(mut cache: Outlines, set: FontSet, key: OutlineKey) needs { Shaper } {
     if cache.known.contains(key) { return }
-    if cache.known.len() >= MOST_OUTLINES { cache.clear() }
+    if cache.known.len() >= MOST_OUTLINES || cache.weight >= MOST_STEPS { cache.clear() }
     let rows = if set.face(key.look).color { paint_rows(set, key.look, key.glyph) } else { [] }
     if rows.is_empty() {
-        cache.known.insert(key, em_outline(set, key.look, key.glyph))
+        let steps = em_outline(set, key.look, key.glyph)
+        cache.weight += steps.len()
+        cache.known.insert(key, move steps)
         return
     }
+    cache.weight += rows.len() / ROW
     let drawing = read_drawing(rows, web.style.Rgba { a: 1.0 })
     cache.known.insert(key, drawing.shade.clone())
     cache.drawings.insert(key, move drawing)
@@ -71,6 +77,7 @@ fn Outlines.learn(mut cache: Outlines, set: FontSet, key: OutlineKey) needs { Sh
 fn Outlines.clear(mut cache: Outlines) {
     cache.known = Map.new<OutlineKey, Vec<web.picture.Step>>()
     cache.drawings = Map.new<OutlineKey, Drawing>()
+    cache.weight = 0
 }
 
 pub fn Outlines.append(mut cache: Outlines, set: FontSet, part: Part, x: f64, baseline: f64, mut path: Vec<web.picture.Step>) needs { Shaper } {

@@ -278,3 +278,8 @@ test "a missing tool gives an install hint" {
         assert found is .Err(f) && f.reason.contains("winget install")
     }
 }
+
+test "very large pictures and videos are refused before they are read" {
+    assert images.is_sane_size(8192, 8192) && !images.is_sane_size(65537, 1) && !images.is_sane_size(0, 5) && !images.is_sane_size(4294967296, 4294967296)
+    assert video.read_ahead(640, 360, 12) == 12 && video.read_ahead(8192, 8192, 12) == 1
+}

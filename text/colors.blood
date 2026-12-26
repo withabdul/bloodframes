@@ -335,6 +335,7 @@ fn paint_rows(set: FontSet, look: Look, glyph: u32) -> Vec<f32> needs { Shaper }
     let handle = set.face(look).handle
     let rows = Vec.filled<f32>(8192, 0.0)
     let used = Shaper.paint(handle, glyph, mut rows)
+    if used > MOST_GLYPH_ROWS { return [] }
     if used > rows.len() {
         rows = Vec.filled<f32>(used, 0.0)
         let _ = Shaper.paint(handle, glyph, mut rows)

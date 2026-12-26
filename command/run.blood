@@ -63,7 +63,18 @@ fn run_job(job: Job) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std
     0
 }
 
-pub fn run(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, std.sys.Stdio, std.tasks.Tasks, text.Shaper, script.ScriptHost, ui.WindowHost } fails { std.sys.IoError } {
+fn guarded(job: Job) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, std.sys.Stdio, std.tasks.Tasks, text.Shaper, script.ScriptHost, Guard } fails { std.sys.IoError, pipeline.RenderError, media.Failure } {
+    match job.memory_cap() {
+        .Ok(cap) => limit_memory(cap)
+        .Err(message) => {
+            std.sys.Stdio.eprintln(message)
+            return WRONG_COMMAND
+        }
+    }
+    run_job(job)?
+}
+
+pub fn run(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, std.sys.Stdio, std.tasks.Tasks, text.Shaper, script.ScriptHost, ui.WindowHost, Guard } fails { std.sys.IoError } {
     match read_command(args) {
         .Help => {
             std.sys.Stdio.write_out(std.bytes.of_str("$USAGE\n"))?
@@ -78,7 +89,7 @@ pub fn run(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, 
             WRONG_COMMAND
         }
         .Intro => run_intro(args[1..args.len()])?
-        .Film(job) => run_job(job) catch {
+        .Film(job) => guarded(job) catch {
             pipeline.RenderError.Surface => report(.Surface)
             pipeline.RenderError.Encoder => report(.Encoder)
             pipeline.RenderError.Output => report(.Output)

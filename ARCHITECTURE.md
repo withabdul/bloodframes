@@ -70,7 +70,7 @@ What the engine does not know stays a finding. Examples are `@container`, `@prop
 - anime.js and Lottie animations follow the film time in `script/js/extras.js`. Lottie time starts at the start of the nearest composition.
 - 2D canvas calls are only recorded. Blood draws them on the same thread when a script reads pixels, when the record is large, and at the end of each frame call. All 2D canvases share one record, so a copy from one to another sees the correct pixels.
 - Workers paint a batch while the main thread sends the last batch to ffmpeg and makes the next shots. Workers only read shots.
-- A batch has 12 frames. With WebGL it can be smaller, because each frame then keeps about four copies of the canvas size. `CANVAS_MEMORY` in `web/film/stage.blood` sets the limit.
+- A batch has 12 frames. It is smaller for pages with very many elements and for large videos. With WebGL it can be smaller, because each frame then keeps about four copies of the canvas size. `CANVAS_MEMORY` in `web/film/stage.blood` sets the limit.
 - The `intro` film uses the GPU window code in `pipeline/window.blood`. HTML films do not.
 
 ## State of a page with scripts
@@ -103,9 +103,14 @@ What the engine does not know stays a finding. Examples are `@container`, `@prop
 - A render or a snapshot writes to a `.part-NUMBER` file in the output folder. It gets the final name only after success, so a failure keeps the old file.
 - If a video file is damaged or cut off, and the film needs the missing part, the render stops with an error. A video that is only shorter than its clip keeps its last picture.
 - Scripts cannot load a new file after the first frame. This keeps each render the same.
-- `web/nest.blood` puts each file from `data-composition-src` into the film's document before the other steps. Styles, ids, scripts and variables of a nested file apply only inside its host. A line number of a nested file is `file number * 1048576 + line`, and `web.nest.located` changes it back to a file and a line. Nested files can go 20 levels deep, and the document can have 200000 elements.
+- `web/nest.blood` puts each file from `data-composition-src` into the film's document before the other steps. Styles, ids, scripts and variables of a nested file apply only inside its host. A line number of a nested file is `file number * 1048576 + line`, and `web.nest.located` changes it back to a file and a line. Nested files can go 20 levels deep, and the document can have 100000 elements.
 - `script/js/nest.js` gives each nested script its own `document`, `gsap` and variables. `script/js/extras.js` has the observers, `Element.animate` and the other small browser APIs.
 - Scripts have limits: 512 MB of memory with the files that they load, 512 levels of nested elements, 20 seconds for setup and 10 seconds for each frame call. WebGL has a limit of 2 GB for each runtime. All 2D canvases and their pictures together have 512 MB, and one 2D canvas can have 16,777,216 pixels.
+- One total has the memory of the script engine, the page text, the 2D recorder, `Path2D` objects, and saved canvas states. `Scripted.count_memory` gives the Blood part to `bfscript_hold_memory`, which lowers the QuickJS limit. Native buffers that a script can grow must use `js_realloc_rt`, so QuickJS counts them.
+- `command/shim/guard.c` puts the process and its children in a Windows job object. At the limit, it writes a message and ends all of them with exit code 4. A hard limit at 125% stops a very fast growth. Other systems have no such limit.
+- The limits stop hostile films, but a large film can still take hours. A service that renders films of other people must also set a time limit and use a separate account.
+- `web/rules.blood` sorts CSS rules by id, class and tag, so an element is compared only with rules that can match.
+- `bench/fuzz.blood` changes seed files and gives them to the parsers. Build it with `blood build bench.fuzz.main -o OUT`, then run `OUT TARGET SEED SECONDS FILES`. The targets are `woff`, `pam`, `probe`, `path`, `page` and `css`.
 - The program looks for the ANGLE files beside the executable. Without them, WebGL films give a finding. ANGLE compiles shaders with `d3dcompiler_47.dll`. Windows 10 and 11 have this file, and the program loads it only from the Windows system folder.
 
 ## Tests

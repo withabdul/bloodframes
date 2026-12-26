@@ -361,7 +361,10 @@ fn Boards.manage(mut b: Boards, c: Command, t: Tape) {
             board.resize(t.whole(c, 1), t.whole(c, 2))
             b.known.insert(id, move board)
         }
-        72 => if b.known.get_view(id) is .Some(board) && board.frame == 0 { let _ = b.known.remove(id) }
+        72 => if b.known.get_view(id) is .Some(board) && board.frame == 0 {
+            b.held -= board.counted
+            let _ = b.known.remove(id)
+        }
         73 => if read_picture(t.data(c, 4), t.whole(c, 1), t.whole(c, 2), t.num(c, 3) != 0.0) is .Some(img) { b.book.pictures.insert(id, web.paint.Source.flat(move img)) }
         74 => { let _ = b.book.pictures.remove(id) }
         75 => if b.image(t.whole(c, 1)) is .Some(img) { b.book.pictures.insert(id, web.paint.Source.flat(img.to_owned())) }
@@ -369,43 +372,60 @@ fn Boards.manage(mut b: Boards, c: Command, t: Tape) {
     }
 }
 
-fn Boards.run_on(mut b: Boards, mut board: Board, id: u64, tape: Tape, from: u64, fonts: text.FontSet, latest: u64) -> Option<u64> needs { text.Shaper } {
+const LONG_PATH: u64 = 2000
+
+struct Limits { latest: u64, memory: u64 }
+
+fn Boards.stops(mut b: Boards, mut board: Board, limits: Limits) -> Option<Played> {
+    let now = board.held()
+    b.held = b.held - board.counted + now
+    board.counted = now
+    if b.held > limits.memory { return .Some(.Full) }
+    if std.perf.now_ns() > limits.latest { .Some(.Late) } else { .None }
+}
+
+fn Boards.run_on(mut b: Boards, mut board: Board, id: u64, tape: Tape, from: u64, fonts: text.FontSet, limits: Limits) -> Result<u64, Played> needs { text.Shaper } {
     let i = from
     let turn: u64 = 0
     while i < tape.len() {
         let c = tape.command(i)
         if c.op == 20 || c.op >= 70 { break }
         i = c.from + c.count
-        turn += 1
-        if turn % DEADLINE_EVERY == 0 && std.perf.now_ns() > latest { return .None }
+        turn += 1 + (c.count + board.trail.path.pts.len()) / LONG_PATH
+        if turn >= DEADLINE_EVERY {
+            turn = 0
+            if b.stops(mut board, limits) is .Some(reason) { return .Err(reason) }
+        }
         if c.op == 60 { b.paint_image(mut board, id, c, tape) } else if c.op == 59 {
             let style = b.book.fonts[board.state.font].clone()
             let words = set_words(tape.words(c, 4), style, board.state.spacing, fonts, board.fill_tint(), mut b.outlines)
             board.paint_words(words, style, lines_of(style, fonts), c, tape, b.book, mut b.scratch)
         } else { board.run(c, tape, b.book, mut b.scratch) }
     }
-    .Some(i)
+    if b.stops(mut board, limits) is .Some(reason) { .Err(reason) } else { .Ok(i) }
 }
 
-pub fn Boards.play(mut b: Boards, fonts: text.FontSet, limit_ms: f64) -> bool needs { text.Shaper } {
+pub fn Boards.play(mut b: Boards, fonts: text.FontSet, limit_ms: f64, memory: u64) -> Played needs { text.Shaper } {
     let tape = Tape { ops: std.mem.take(mut b.ops), bytes: std.mem.take(mut b.bytes) }
-    let latest = std.perf.now_ns() + (limit_ms * 1000000.0).to_u64()
-    let next: Option<u64> = .Some(0)
+    let limits = Limits { latest: std.perf.now_ns() + (limit_ms * 1000000.0).to_u64(), memory }
+    let next: u64 = 0
     let id: u64 = 0
-    while next is .Some(i) {
-        if i >= tape.len() { break }
+    while next < tape.len() {
+        let i = next
         let c = tape.command(i)
         if c.op == 20 { id = tape.whole(c, 0) } else if c.op >= 70 { b.manage(c, tape) }
         let from = if c.op == 20 || c.op >= 70 { c.from + c.count } else { i }
         if b.known.remove(id) is .Some(found) {
             let board = move found
-            next = b.run_on(mut board, id, tape, from, fonts, latest)
+            let reached = b.run_on(mut board, id, tape, from, fonts, limits)
             b.known.insert(id, move board)
-        } else { next = .Some(tape.skip(from)) }
+            match reached {
+                .Ok(at) => { next = at }
+                .Err(reason) => return reason
+            }
+        } else { next = tape.skip(from) }
     }
-    b.ops = move tape.ops
-    b.bytes = move tape.bytes
-    next is .Some(_)
+    .Done
 }
 
 pub fn Boards.contains(b: Boards, id: u64, p: canvas.Pt, odd: bool, stroke: bool, own: bool) -> bool {

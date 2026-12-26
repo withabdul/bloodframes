@@ -1,0 +1,37 @@
+namespace command
+
+pub shareable extern service Guard {
+    fn start(bytes: u64) -> i32 = "bfguard_start"
+}
+
+const LEAST_MEGABYTES: u64 = 256
+const MOST_MEGABYTES: u64 = 1048576
+const MEMORY_VARIABLE: str = "BLOODFRAMES_MEMORY_LIMIT"
+
+enum Cap {
+    Normal
+    Off
+    Megabytes(u64)
+}
+
+fn read_cap(name: str, value: str) -> Result<Cap, str> {
+    if value == "off" { return .Ok(.Off) }
+    let size = std.num.parse_u64(value) ?? 0
+    if size < LEAST_MEGABYTES || size > MOST_MEGABYTES { return .Err("`$name` must be a number of MB from $LEAST_MEGABYTES to $MOST_MEGABYTES, or `off`") }
+    .Ok(.Megabytes(size))
+}
+
+fn limit_memory(cap: Cap) needs { std.sys.Stdio, Guard } {
+    let bytes: u64 = match cap {
+        .Off => return
+        .Normal => 0
+        .Megabytes(size) => size << 20
+    }
+    if Guard.start(bytes) == 0 { std.sys.Stdio.eprintln("The memory limit could not be set, so this run has no memory limit") }
+}
+
+fn Job.memory_cap(job: Job) -> Result<Cap, str> needs { std.sys.Env } {
+    if !job.memory.is_empty() { return read_cap("--memory-limit", job.memory) }
+    if std.sys.Env.var(MEMORY_VARIABLE) is .Some(value) && !value.is_empty() { return read_cap(MEMORY_VARIABLE, value) }
+    .Ok(.Normal)
+}

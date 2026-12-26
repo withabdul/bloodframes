@@ -174,12 +174,28 @@ fn Scene.gather(scene: Scene, node: u64, backward: bool, mut pieces: Vec<Piece>,
     items.push(.Gap { width: edge_width(s, 0.0, backward), opens: false })
 }
 
+const MOST_LETTERS: u64 = 200000
+
+fn letters_in(items: [text.Item]) -> u64 {
+    let count: u64 = 0
+    for item in items {
+        if item is .Text { value, .. } { for i in 0..value.len() { if value.byte(i) & 0xc0 != 0x80 { count += 1 } } }
+    }
+    count
+}
+
 fn Work.take_run(mut w: Work, scene: Scene, nodes: [u64]) -> InlineRun needs { text.Shaper } {
     if w.runs.remove(nodes[0]) is .Some(found) && found.nodes == nodes { return move found }
     let pieces: Vec<Piece> = []
     let items: Vec<text.Item> = []
     let backward = scene.style(scene.page.document.nodes[nodes[0]].parent ?? nodes[0]).backward
     for node in nodes { scene.gather(node, backward, mut pieces, mut items) }
+    if w.counted.insert(nodes[0]) { w.letters += letters_in(items) }
+    if w.letters > MOST_LETTERS {
+        w.note(scene, scene.page.document.root, .Error, "too-much-text", "The page shows more than $MOST_LETTERS characters at one time. Show less text, or hide the other text with `display: none`")
+        pieces.clear()
+        items.clear()
+    }
     let paragraph = w.shape(scene, items, backward)
     for note in text.notes_for(paragraph.notices) { w.note(scene, nodes[0], .Warning, note.code, note.message) }
     InlineRun { nodes: nodes.to_vec(), pieces, paragraph, backward }

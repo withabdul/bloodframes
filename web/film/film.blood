@@ -31,7 +31,7 @@ pub struct Film {
 }
 
 fn read_film(path: str) -> str needs { std.sys.Fs } fails { media.Failure } {
-    std.sys.Fs.read_text(path) catch { _ => fail media.Failure { source: path.clone(), reason: "the film could not be read as UTF-8 text" } }
+    media.read_text(path, path, "the film could not be read as UTF-8 text")?
 }
 
 fn sound_track(page: web.cascade.Page, m: web.sources.Media, film_end: f64, mut report: web.sources.Report) -> Option<media.sound.Track> {
@@ -374,11 +374,12 @@ pub fn Film.render(move film: Film, output: str) -> Vec<web.dom.Finding> needs {
     let known = film.findings.len()
     let all = web.sources.Report { file: film.page.file.clone(), findings: film.findings.clone() }
     let scripted = std.mem.take(mut film.scripted)
+    let nodes = film.page.document.nodes.len()
     let handle: u64 = if scripted.is_empty() { 0 } else { scripted[0].engine.handle }
     defer { if handle != 0 { script.ScriptHost.close(handle) } }
     let marks = film.pace.marks.clone()
     let files = film.files.clone()
-    provide { FilmPainter(move film) } { render_stage(target, move clips, mut scripted, marks)? }
+    provide { FilmPainter(move film) } { render_stage(target, move clips, mut scripted, marks, nodes)? }
     for s in scripted { all.add_all(web.nest.located(files, s.report.findings)) }
     all.findings[known..all.findings.len()].to_vec()
 }

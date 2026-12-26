@@ -136,6 +136,11 @@ fn Scripted.set_attribute(mut s: Scripted, node: u64, name: str, value: Option<s
 
 fn Scripted.add_node(mut s: Scripted, id: u64, move kind: web.dom.Kind, line: u64) {
     if id != s.page.source.nodes.len() { return }
+    if id >= web.dom.MOST_NODES {
+        s.engine.stopped = true
+        s.note(.Error, "too-many-elements", web.dom.too_many_nodes(), s.page.file.clone(), line)
+        return
+    }
     s.page.source.nodes.push(web.dom.Node { kind: move kind, parent: .None, children: [], line: std.num.max(line, 1) })
     s.due.styles = .Everything
 }
@@ -159,9 +164,20 @@ fn Scripted.set_text(mut s: Scripted, node: u64, value: str) {
     s.now.tree = .None
 }
 
-fn Scripted.apply(mut s: Scripted, ops: str) {
+const TEXT_WEIGHT: u64 = 8
+const WEIGH_AFTER: u64 = 67108864
+
+fn Scripted.weigh_page(mut s: Scripted) needs { ScriptHost } {
+    s.text = PageText { held: s.page.source.held(), fresh: 0 }
+    s.count_memory()
+}
+
+fn Scripted.apply(mut s: Scripted, ops: str) needs { ScriptHost } {
     if ops.is_empty() { return }
+    s.text.fresh += ops.len() * TEXT_WEIGHT
+    if s.text.fresh > WEIGH_AFTER { s.weigh_page() }
     for row in fields(ops, RECORD) {
+        if s.engine.stopped { return }
         let parts = fields(row, FIELD)
         if parts.len() < 2 { continue }
         let node = id_of(parts[1])

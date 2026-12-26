@@ -70,7 +70,7 @@ fn place_of(tree: web.box.Tree, node: u64) -> Option<u64> {
 }
 
 fn Scripted.computed(mut s: Scripted, node: u64, name: str) -> str needs { text.Shaper } {
-    if name.starts_with("--") { return s.page.vars[node].lookup(name) ?? "" }
+    if name.starts_with("--") { return s.page.vars[s.page.vars_from[node]].lookup(name) ?? "" }
     let draft = s.page.drafts[node]
     if name.starts_with("-webkit-") && web.css.plain_name(name) != name { return s.computed(node, web.css.plain_name(name)) }
     match name {

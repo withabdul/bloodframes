@@ -22,7 +22,7 @@ pub struct Sheet {
 }
 
 fn Sheet.note(mut s: Sheet, severity: web.dom.Severity, code: str, message: str, line: u64) {
-    s.findings.push(web.dom.Finding { severity, code: code.clone(), message: message.clone(), file: s.file.clone(), line })
+    web.dom.keep_finding(mut s.findings, web.dom.Finding { severity, code: code.clone(), message: message.clone(), file: s.file.clone(), line })
 }
 
 fn newlines(text: str) -> u64 { text.count("\n") }
@@ -231,6 +231,7 @@ pub fn content_text(value: str, owner: Option<(web.dom.Document, u64)>) -> Optio
 }
 
 const MOST_NESTED: u64 = 20000
+const MOST_CONDITIONS: u64 = 32
 
 pub fn Sheet.parse(text: str, file: str, line: u64) -> Sheet {
     let s = Sheet { file: file.clone() }
@@ -299,11 +300,16 @@ fn Sheet.add_at_rule(mut s: Sheet, block: Block, parent: str, when: [Query]) {
     kind = kind[0..paren].clone()
     if kind == "@charset" || kind == "@page" { return }
     if kind == "@import" && !block.has_body && parent.is_empty() && when.is_empty() { return s.add_import(block) }
+    if (kind == "@media" || kind == "@supports") && block.has_body && when.len() >= MOST_CONDITIONS {
+        s.note(.Error, "unsupported-at-rule", "`${block.prelude}` is inside more than $MOST_CONDITIONS other conditions", block.line)
+        return
+    }
     if (kind == "@media" || kind == "@supports") && block.has_body {
         let text = block.prelude[kind.len()..block.prelude.len()].trim()
         if (if kind == "@media" { media_query(text) } else { supports_query(text) }) is .Some(query) {
             let inner = when.to_vec()
-            if query.settled() is .Some(v) { if !v { return } } else { inner.push(query) }
+            if query.settled() is .Some(v) && !v { return }
+            inner.push(query)
             if parent.is_empty() { s.add_blocks(block.body, block.body_line, inner) } else { s.add_body(block, parent, selectors(parent), inner) }
             return
         }

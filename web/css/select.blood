@@ -57,6 +57,7 @@ fn selector(text: str) -> Option<Selector> {
             i += 1
             gap = true
         }
+        if i == text.len() { break }
         let b = text.byte(i)
         if b == 62 || b == 43 || b == 126 {
             if out.compounds.is_empty() { return .None }
@@ -217,7 +218,7 @@ fn pseudo_class(name: str, args: str, mut compound: Compound, mut out: Selector)
             let link: Link = if part.starts_with(">") { .Child } else if part.starts_with("+") { .Next } else if part.starts_with("~") { .Following } else { .Descendant }
             let bare = if link == .Descendant { part.clone() } else { part[1..part.len()].trim() }
             let .Some(inner) = selector(bare) else { return false }
-            if inner.compounds.len() != 1 || inner.pseudo != .Itself { return false }
+            if inner.compounds.len() != 1 || inner.pseudo != .Itself || lower(part).contains(":has(") { return false }
             best = std.num.max(best, inner.weight)
             tests.push(.Has { link, inner })
         }
@@ -276,25 +277,15 @@ fn has_near(d: web.dom.Document, node: u64, link: Link, inner: Selector) -> bool
             false
         }
         .Next | .Following => {
-            let (all, at) = sibling_place(d, node)
-            for i in at + 1..all.len() {
-                if inner.matches(d, all[i]) { return true }
+            let later = d.place(node).after
+            while later is .Some(after) {
+                if inner.matches(d, after) { return true }
                 if link == .Next { return false }
+                later = d.place(after).after
             }
             false
         }
     }
-}
-
-fn siblings(d: web.dom.Document, node: u64) -> Vec<u64> {
-    let .Some(parent) = d.nodes[node].parent else { return [node] }
-    [child for child in d.nodes[parent].children if d.is_element(child) && !d.tag(child).starts_with("::")]
-}
-
-fn sibling_place(d: web.dom.Document, node: u64) -> (Vec<u64>, u64) {
-    let all = siblings(d, node)
-    let at = all.index_of(node) ?? 0
-    (all, at)
 }
 
 fn passes(d: web.dom.Document, node: u64, check: Test) -> bool {
@@ -329,12 +320,9 @@ fn passes(d: web.dom.Document, node: u64, check: Test) -> bool {
             true
         }
         .Nth { step, offset, from_end, same_tag } => {
-            let (all, at) = sibling_place(d, node)
-            if same_tag {
-                all = [each for each in all if d.tag(each) == d.tag(node)]
-                at = all.index_of(node) ?? 0
-            }
-            let place = (if from_end { all.len() - at } else { at + 1 }).to_i64()
+            let own = d.place(node)
+            let (at, count) = if same_tag { (own.tag_at, own.tag_count) } else { (own.at, own.count) }
+            let place = (if from_end { count - at } else { at + 1 }).to_i64()
             let distance = place - offset
             if step == 0 { return distance == 0 }
             distance % step == 0 && distance / step >= 0
@@ -347,6 +335,29 @@ fn passes(d: web.dom.Document, node: u64, check: Test) -> bool {
 fn matches_any(d: web.dom.Document, node: u64, list: [Selector]) -> bool {
     for one in list { if one.matches(d, node) { return true } }
     false
+}
+
+pub enum Key {
+    Id(str)
+    Class(str)
+    Tag(str)
+    Any
+}
+
+pub fn Selector.key(s: Selector) -> Key {
+    let tag: Option<str> = .None
+    let class: Option<str> = .None
+    for check in s.compounds[s.compounds.len() - 1].tests {
+        match check {
+            .Id(name) => return .Id(name.clone())
+            .Class(name) => { class = .Some(name.clone()) }
+            .Tag(name) => { tag = .Some(name.clone()) }
+            _ => {}
+        }
+    }
+    if class is .Some(name) { return .Class(name) }
+    if tag is .Some(name) { return .Tag(name) }
+    .Any
 }
 
 pub fn Selector.reads(s: Selector, name: str) -> bool {
@@ -366,33 +377,36 @@ pub fn Selector.matches(s: Selector, d: web.dom.Document, node: u64) -> bool {
 }
 
 @derive(Copy, Eq, Show)
-enum Verdict { Yes, No, Hopeless }
+enum Verdict { Yes, No, Alone, Hopeless }
 
 fn matches_from(s: Selector, d: web.dom.Document, node: u64, at: u64) -> Verdict {
     for check in s.compounds[at].tests { if !passes(d, node, check) { return .No } }
     if at == 0 { return .Yes }
     match s.compounds[at].link {
-        .Child => if d.nodes[node].parent is .Some(parent) { matches_from(s, d, parent, at - 1) } else { .Hopeless }
+        .Child => if d.nodes[node].parent is .Some(parent) {
+            let found = matches_from(s, d, parent, at - 1)
+            if found == .No { .Alone } else { found }
+        } else { .Hopeless }
         .Descendant => {
             let above = d.nodes[node].parent
             while above is .Some(parent) {
                 let found = matches_from(s, d, parent, at - 1)
-                if found != .No { return found }
+                if found == .Yes || found == .Hopeless { return found }
                 above = d.nodes[parent].parent
             }
             .Hopeless
         }
         .Next => {
-            let (all, place) = sibling_place(d, node)
-            if place > 0 { matches_from(s, d, all[place - 1], at - 1) } else { .No }
+            if d.place(node).before is .Some(before) { matches_from(s, d, before, at - 1) } else { .Alone }
         }
         .Following => {
-            let (all, place) = sibling_place(d, node)
-            for i in 0..place {
-                let found = matches_from(s, d, all[place - 1 - i], at - 1)
+            let earlier = d.place(node).before
+            while earlier is .Some(before) {
+                let found = matches_from(s, d, before, at - 1)
                 if found != .No { return found }
+                earlier = d.place(before).before
             }
-            .No
+            .Alone
         }
     }
 }

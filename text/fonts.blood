@@ -14,7 +14,9 @@ const EVEN: i32 = 8
 const BACKWARD: i32 = 16
 
 @derive(Eq, Show)
-pub enum FontError { Unreadable, BadWoff }
+pub enum FontError { Unreadable, BadWoff, TooMuch }
+
+pub const MOST_FONT_BYTES: u64 = 268435456
 
 pub struct FaceSource { family: str, weight_min: u64 = 400, weight_max: u64 = 400, italic: bool = false }
 
@@ -34,7 +36,7 @@ pub struct Face {
     priv optical_max: f64
 }
 
-pub struct FontSet { priv faces: Vec<Face> }
+pub struct FontSet { priv faces: Vec<Face>, priv held: u64 }
 
 pub struct TextStyle { families: Vec<str> = [], size: f64 = 16.0, weight: u64 = 400, italic: bool = false, letter_spacing: f64 = 0.0, white_space: Option<web.style.WhiteSpace> = .None, wrapping: web.style.WordWrap = .Normal, tab: f64 = 8.0, even_digits: bool = false, split_letters: bool = false }
 
@@ -66,7 +68,7 @@ fn new_face(source: FaceSource, handle: u64) -> Face needs { Shaper } {
     }
 }
 
-pub fn FontSet.empty() -> FontSet { FontSet { faces: [] } }
+pub fn FontSet.empty() -> FontSet { FontSet { faces: [], held: 0 } }
 
 pub fn FontSet.bundled() -> FontSet needs { Shaper } {
     let set = FontSet.empty()
@@ -95,10 +97,13 @@ pub fn FontSet.bundled() -> FontSet needs { Shaper } {
 }
 
 pub fn FontSet.add(mut set: FontSet, source: FaceSource, bytes: [u8]) needs { Shaper } fails { FontError } {
-    let handle = if is_woff(bytes) { Shaper.open(unpack_woff(bytes)?, 0) } else { Shaper.open(bytes, 0) }
+    let plain = if is_woff(bytes) { unpack_woff(bytes)? } else { bytes.to_vec() }
+    if set.held + plain.len() > MOST_FONT_BYTES { fail FontError.TooMuch }
+    let handle = Shaper.open(plain, 0)
     if handle == 0 { fail FontError.Unreadable }
     let face = new_face(source, handle)
     face.supplied = true
+    set.held += plain.len()
     set.faces.push(move face)
 }
 
