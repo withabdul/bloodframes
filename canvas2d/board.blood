@@ -237,7 +237,7 @@ struct Layer { source: web.paint.Source, at: canvas.Pt }
 
 fn Board.layer(mut b: Board, path: canvas.Path, even_odd: bool, style: Look, needed: web.paint.Box, source: web.paint.Source, book: Book, mut s: Scratch) -> Option<Layer> {
     let filters = book.filters[b.state.filters].view_of()
-    let reach = std.f64.min(web.paint.blur_reach(filters, 1.0), LARGEST_REACH)
+    let reach = std.f64.min(web.paint.filter_reach(filters, 1.0), LARGEST_REACH)
     let box = rounded_out(path_box(path).meet(needed.grown(reach))).grown(reach)
     if box.is_empty() { return .None }
     let size = canvas.Region { x0: 0, y0: 0, x1: (box.x1 - box.x0).to_u64(), y1: (box.y1 - box.y0).to_u64() }
@@ -256,7 +256,7 @@ fn Board.layer(mut b: Board, path: canvas.Path, even_odd: bool, style: Look, nee
             web.paint.lay_row(mut image.px[base..base + wide * 4], s.cov[0..wide], s.line[0..wide * 4])
         }
     }
-    for filter in filters { web.paint.apply_filter(mut image, filter, 1.0) }
+    for filter in filters { web.paint.apply_filter(mut image, filter, canvas.Affine {}) }
     .Some(Layer { source: web.paint.Source.flat(move image), at: canvas.pt(box.x0, box.y0) })
 }
 

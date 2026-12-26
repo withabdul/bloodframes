@@ -156,6 +156,16 @@ for (const mode of ['source-over', 'source-in', 'source-out', 'destination-in', 
     }
 }
 
+test "canvas filters include drop shadows and color turns" {
+    provide { std.sys.Host, text.Shaper, script.ScriptHost } {
+        let wrong = mistakes("fresh(); c.filter = 'drop-shadow(12px 6px 0 #f00)'; c.fillStyle = '#00f'; c.fillRect(2, 2, 8, 8); say(px(5, 5), px(18, 12), px(12, 5)); fresh(); c.filter = 'drop-shadow(10px 0 0)'; c.fillRect(-9, 2, 8, 8); say(px(3, 5), px(20, 5));
+fresh(); c.filter = 'invert(1)'; c.fillStyle = '#f00'; c.fillRect(0, 0, 9, 9); say(px(4, 4)); fresh(); c.filter = 'hue-rotate(360deg)'; c.fillStyle = '#f00'; c.fillRect(0, 0, 9, 9); say(px(4, 4));", [
+            "0,0,255,255 255,0,0,255 0,0,0,0", "0,0,0,255 0,0,0,0", "0,255,255,255", "255,0,0,255"
+        ])
+        assert wrong == ""
+    }
+}
+
 test "gradients, patterns, shadows and filters paint the expected colors" {
     provide { std.sys.Host, text.Shaper, script.ScriptHost } {
         let wrong = mistakes("const near = (x, y, ...want) => { const got = px(x, y).split(',').map(Number); return got.every((v, i) => Math.abs(v - want[i]) <= 3) ? 'ok' : got.join(); };
