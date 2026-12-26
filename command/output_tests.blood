@@ -45,7 +45,7 @@ test "an output name without a folder goes to the current folder" {
         let film = dir.join("film.html")?
         std.sys.write_text(film, film_page("0.2", ""))?
         for (verb, name) in [(Verb.Render, "bf-bare-name-test.mp4"), (Verb.Snapshot, "bf-bare-name-test.png")] {
-            let code = failed(Job { verb: verb.clone(), film: film.clone(), output: name.clone(), times: [0.0] })
+            let code = failed(Job { verb, film: film.clone(), output: name.clone(), times: [0.0] })
             let bytes = (std.sys.Fs.read(name) ?? []).len()
             try std.sys.Fs.remove(name)
             assert !code && bytes > 60
