@@ -11,7 +11,7 @@ fn blank_lines(count: u64) -> str {
     out
 }
 
-fn Scripted.read_program(mut s: Scripted, node: u64, module: bool) -> Option<Program> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+fn Scripted.read_program(mut s: Scripted, node: u64, module: bool) -> Option<Program> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } {
     let line = s.page.source.nodes[node].line
     if s.page.source.attr(node, "src") is .Some(url) {
         match try s.read_code(url) {
@@ -28,12 +28,12 @@ fn Scripted.read_program(mut s: Scripted, node: u64, module: bool) -> Option<Pro
     .Some(Program { node, code: "${blank_lines(first - std.num.min(first, 1))}${s.page.source.text(node)}", name: PAGE.clone(), module })
 }
 
-fn Scripted.read_code(s: Scripted, url: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { media.Failure } {
+fn Scripted.read_code(s: Scripted, url: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } fails { media.Failure } {
     let path = s.assets.store.locate("", url)?
     std.sys.Fs.read_text(path) catch { _ => fail media.Failure { source: url.clone(), reason: "the script is not readable UTF-8 text" } }
 }
 
-fn Scripted.run_programs(mut s: Scripted) needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } {
+fn Scripted.run_programs(mut s: Scripted) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper, ScriptHost } {
     let now: Vec<Program> = []
     let later: Vec<Program> = []
     for node in s.page.source.in_order() {

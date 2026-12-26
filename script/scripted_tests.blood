@@ -6,7 +6,7 @@ fn here(offline: bool) -> media.assets.Store needs { std.sys.Fs } {
     media.assets.Store { folder: std.path.resolve("script") ?? "script", cache: ".blood/no-cache", rules: media.assets.Rules { offline } }
 }
 
-fn open_film(html: str) -> Scripted needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } {
+fn open_film(html: str) -> Scripted needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper, ScriptHost } {
     Scripted.open(web.markup.parse(html, "film.html").document, "film.html", here(true), Limits { setup_ms: 4000.0, frame_ms: 1000.0 })
 }
 
@@ -234,6 +234,42 @@ setTimeout(() => { window.__timelines = { root: { pause() {}, duration: () => 4,
         let never = open_film("<html><body>\n<div id=\"root\" data-composition-id=\"root\" data-width=\"4\" data-height=\"2\" data-duration=\"1\"></div><script>const timeline = 1;</script></body></html>")
         assert has(never, "missing-timeline", 2)
         never.close()
+    }
+}
+
+fn save_copy(store: media.assets.Store, url: str, address: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = store.copy_path(url)
+    let bytes = std.bytes.of_str(text)
+    std.sys.Fs.write_atomic(path, bytes)?
+    std.sys.Fs.write_atomic("$path.json", std.bytes.of_str("{\"url\":\"$url\",\"hash\":\"${media.assets.key_of(bytes)}\",\"address\":\"$address\"}"))?
+}
+
+test "scripts use only the web files that the page names" {
+    provide { std.sys.Host, text.Shaper, ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfnet")?
+        defer dir.close_quiet()
+        let folder = std.path.resolve(dir.join(".")?)?
+        let store = media.assets.Store { folder: folder.clone(), cache: folder, rules: media.assets.Rules { offline: true } }
+        save_copy(store, "https://cdn.test/lib", "https://cdn.test/v2/lib.js", "import { two } from './two.js'; export const four = two * 2;")?
+        save_copy(store, "https://cdn.test/v2/two.js", "", "export const two = 2;")?
+        save_copy(store, "https://cdn.test/named.json", "", "7")?
+        save_copy(store, "https://cdn.test/hidden.json", "", "8")?
+        let html = r#"<html><head><script type="importmap">{ "imports": { "lib": "https://cdn.test/lib" } }</script><link rel="preload" href="https://cdn.test/named.json"></head><body>
+<div id="root" data-composition-id="root" data-no-timeline data-width="400" data-height="200" data-duration="4"><p id="p">-</p></div>
+<script type="module">import { four } from "lib"; const read = async (url) => { try { return await (await fetch(url)).text(); } catch (e) { return e.message.includes("--allow-script-network") ? "refused" : e.message.includes("offline") ? "offline" : e.message; } };
+const host = "https://cdn.test/"; const late = await import(host + "hidden.js").then(() => "loaded", (e) => e.message.includes("--allow-script-network") ? "refused" : "failed");
+document.getElementById("p").textContent = [four, await read(host + "named.json"), await read(host + "hidden.json"), await read(host + "other.json"), late].join(" ");</script></body></html>"#
+        let s = Scripted.open(web.markup.parse(html, "film.html").document, "film.html", store.clone(), Limits {})
+        assert content(s.at(0.0), "p") == "4 7 refused refused refused"
+        s.close()
+        let open = media.assets.Store { rules: media.assets.Rules { offline: true, script_network: true }, ..store.clone() }
+        let free = Scripted.open(web.markup.parse(html, "film.html").document, "film.html", open, Limits {})
+        assert content(free.at(0.0), "p") == "4 7 8 offline failed"
+        free.close()
+        let picture = html.replace("<script type=\"module\">", "<script>const img = new Image(); img.src = 'https://cdn.test/' + 'a.png'; document.body.append(img);</script><script type=\"module\">")
+        let shown = Scripted.open(web.markup.parse(picture, "film.html").document, "film.html", store, Limits {})
+        assert list(shown).contains("error[asset]") && list(shown).contains("--allow-script-network")
+        shown.close()
     }
 }
 

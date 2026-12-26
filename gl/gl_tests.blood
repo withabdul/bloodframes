@@ -3,14 +3,14 @@ namespace gl
 const THREE_170: str = "vendor/three/0.170.0/three.module.js"
 const THREE_188: str = "vendor/three/0.188.0/three.module.js"
 
-fn open(body: str, scripts: str) -> web.film.Film needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } {
+fn open(body: str, scripts: str) -> web.film.Film needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper, script.ScriptHost } {
     script.ScriptHost.prefer_gl(std.bytes.of_str(std.path.resolve("gl/vendor/win-x64") ?? "").view_of(), 0)
     let store = media.assets.Store { folder: std.path.resolve("gl") ?? "gl", cache: "out/gl-cache", rules: media.assets.Rules { offline: true } }
     let html = "<html><body style=\"margin:0;background:#0000ff\">\n<div id=\"r\" data-composition-id=\"r\" data-no-timeline data-start=\"0\" data-width=\"160\" data-height=\"80\" data-duration=\"2\" style=\"position:relative;width:160px;height:80px\">$body</div>\n$scripts</body></html>"
     web.film.Film.from_text(html, "film.html", store, 30)
 }
 
-fn drawn(body: str, code: str) -> web.film.Film needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } { open(body, "<script>$code</script>") }
+fn drawn(body: str, code: str) -> web.film.Film needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper, script.ScriptHost } { open(body, "<script>$code</script>") }
 
 fn listing(film: web.film.Film) -> str { web.advice.as_text(film.findings) }
 
@@ -143,7 +143,7 @@ if (missed.length) console.warn('missed', missed.join());")
     }
 }
 
-fn three(library: str, setup: str) -> web.film.Film needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } {
+fn three(library: str, setup: str) -> web.film.Film needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper, script.ScriptHost } {
     open("<canvas id=\"a\" width=\"160\" height=\"80\"></canvas>", "<script type=\"importmap\">{ \"imports\": { \"three\": \"$library\", \"three/addons/\": \"vendor/three/0.188.0/jsm/\" } }</script>\n<script type=\"module\">import * as THREE from 'three';\nconst renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('a'), antialias: true }); const scene = new THREE.Scene(); const camera = new THREE.PerspectiveCamera(40, 2, 0.1, 50); camera.position.set(0, 0.8, 4);\nlet move;\n$setup\nconst renderAt = (t) => { move(t); renderer.render(scene, camera); };\naddEventListener('hf-seek', (e) => renderAt(e.detail.time)); renderAt(window.__hfThreeTime ?? 0);</script>")
 }
 
@@ -159,7 +159,7 @@ fn count_changes(img: canvas.Image) -> u64 {
     n
 }
 
-fn check_order(library: str, setup: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } fails { media.Failure } {
+fn check_order(library: str, setup: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper, script.ScriptHost } fails { media.Failure } {
     let film = three(library, setup)
     assert listing(film) == "0 errors, 0 warnings"
     let straight = [film.draw_at(i.to_f64() / 10.0)? for i in 0..12u64]
@@ -190,7 +190,7 @@ test "animated glTF models give the same bytes in any seek order" {
     provide { std.sys.Host, text.Shaper, script.ScriptHost } { check_order(THREE_188, MODEL)? }
 }
 
-fn unread_frames_change_nothing(setup: str) -> u64 needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } fails { media.Failure } {
+fn unread_frames_change_nothing(setup: str) -> u64 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper, script.ScriptHost } fails { media.Failure } {
     let film = three(THREE_188, setup)
     let truth = film.draw_at(1.4)?
     let wrong: u64 = 0

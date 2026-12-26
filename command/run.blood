@@ -3,7 +3,14 @@ namespace command
 const FILM_ERRORS: u8 = 1
 const WRONG_COMMAND: u8 = 64
 
-fn save_snapshots(mut film: web.film.Film, job: Job) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, text.Shaper, script.ScriptHost } fails { std.sys.IoError, media.Failure } {
+fn save_snapshot(mut film: web.film.Film, at: f64, output: str) needs { std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } fails { std.sys.IoError, pipeline.RenderError, media.Failure } {
+    let draft = pipeline.Draft.start(output)
+    defer draft.discard()
+    film.snapshot(at, draft.part)?
+    draft.keep()?
+}
+
+fn save_snapshots(mut film: web.film.Film, job: Job) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, text.Shaper, script.ScriptHost } fails { std.sys.IoError, pipeline.RenderError, media.Failure } {
     let end = film.frames.to_f64() / film.fps.to_f64()
     for at in job.times {
         if at > end {
@@ -13,14 +20,14 @@ fn save_snapshots(mut film: web.film.Film, job: Job) -> u8 needs { std.sys.Fs, s
     }
     for i in 0..job.times.len() {
         let output = job.snapshot_path(i)
-        film.snapshot(job.times[i], output)?
+        save_snapshot(mut film, job.times[i], output)?
         std.sys.Stdio.eprintln("wrote $output")
     }
     0
 }
 
-fn run_job(job: Job) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, text.Shaper, script.ScriptHost } fails { std.sys.IoError, pipeline.RenderError, media.Failure } {
-    let rules = media.assets.Rules { offline: job.offline, allow_outside: job.allow_outside }
+fn run_job(job: Job) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, std.sys.Stdio, std.tasks.Tasks, text.Shaper, script.ScriptHost } fails { std.sys.IoError, pipeline.RenderError, media.Failure } {
+    let rules = media.assets.Rules { offline: job.offline, allow_outside: job.allow_outside, script_network: job.script_network }
     let film = web.film.Film.open(job.film, web.film.Options { fps: job.fps, rules })?
     let failed = film.has_errors()
     if job.verb == .Lint {
@@ -39,15 +46,21 @@ fn run_job(job: Job) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std
         film.close()
         return code
     }
-    let late = film.render(job.output)?
+    let draft = pipeline.Draft.start(job.output)
+    defer draft.discard()
+    let late = film.render(draft.part)?
+    if !late.is_empty() { std.sys.Stdio.eprintln(web.advice.as_text(late)) }
+    for f in late {
+        if f.severity != .Error { continue }
+        std.sys.Stdio.eprintln("${job.output} was not written, because the film has errors")
+        return FILM_ERRORS
+    }
+    draft.keep()?
     std.sys.Stdio.eprintln("wrote ${job.output}")
-    if late.is_empty() { return 0 }
-    std.sys.Stdio.eprintln(web.advice.as_text(late))
-    for f in late { if f.severity == .Error { return FILM_ERRORS } }
     0
 }
 
-pub fn run(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, text.Shaper, script.ScriptHost, ui.WindowHost } fails { std.sys.IoError } {
+pub fn run(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, std.sys.Stdio, std.tasks.Tasks, text.Shaper, script.ScriptHost, ui.WindowHost } fails { std.sys.IoError } {
     match read_command(args) {
         .Help => {
             std.sys.Stdio.write_out(std.bytes.of_str("$USAGE\n"))?
@@ -61,6 +74,7 @@ pub fn run(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, 
         .Film(job) => run_job(job) catch {
             pipeline.RenderError.Surface => report(.Surface)
             pipeline.RenderError.Encoder => report(.Encoder)
+            pipeline.RenderError.Output => report(.Output)
             media.Failure { source, reason } => {
                 std.sys.Stdio.eprintln(media.Failure { source, reason }.text())
                 FILM_ERRORS

@@ -1,0 +1,39 @@
+namespace command
+
+fn film_page(length: str, body: str) -> str { "<html><body style=\"margin:0\"><div data-composition-id=\"r\" data-start=\"0\" data-width=\"64\" data-height=\"64\" data-duration=\"$length\">$body</div></body></html>" }
+
+fn failed(job: Job) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, std.sys.Stdio, std.tasks.Tasks, text.Shaper, script.ScriptHost } {
+    let code: Option<u8> = try run_job(job)
+    (code ?? 1) != 0
+}
+
+test "a good file survives every failed render and snapshot" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfkeep")?
+        defer dir.close_quiet()
+        let whole = dir.join("whole.mp4")?
+        let _ = media.run_tool("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=30:d=6", "-c:v", "libx264", "-g", "30", "-movflags", "+faststart", whole.clone()], 60, "test media")?
+        let bytes = std.sys.Fs.read(whole)?
+        std.sys.Fs.write_atomic(dir.join("cut.mp4")?, bytes[0..bytes.len() * 45 / 100].to_vec())?
+        let good = dir.join("good.html")?
+        let broken = dir.join("broken.html")?
+        std.sys.write_text(good, film_page("0.5", ""))?
+        std.sys.write_text(broken, film_page("6", "<video data-start=\"0\" src=\"cut.mp4\" style=\"width:64px;height:64px\"></video>"))?
+        let out = dir.join("out")?
+        std.sys.Fs.make_dir_all("$out/taken.mp4/inside")?
+        std.sys.Fs.make_dir_all("$out/taken.png/inside")?
+        for name in ["old.mp4", "old.png", "old.unknown"] { std.sys.write_text("$out/$name", "old")? }
+        let render = Job { verb: .Render, film: broken.clone(), output: "$out/old.mp4", times: [] }
+        assert failed(render)
+        assert failed(Job { film: good.clone(), output: "$out/old.unknown", ..render.clone() })
+        assert failed(Job { film: good.clone(), output: "$out/taken.mp4", ..render.clone() })
+        assert failed(Job { verb: .Snapshot, output: "$out/old.png", times: [5.0], ..render.clone() })
+        assert failed(Job { verb: .Snapshot, film: good.clone(), output: "$out/taken.png", times: [0.0], ..render.clone() })
+        for name in ["old.mp4", "old.png", "old.unknown"] { std.r#test.assert_eq(name, std.sys.Fs.read_text("$out/$name")?, "old") }
+        std.r#test.assert_eq("files left", std.sys.Fs.list(out)?.len(), 5)
+        assert !failed(Job { film: good.clone(), ..render.clone() })
+        assert !failed(Job { verb: .Snapshot, film: good, output: "$out/old.png", times: [0.0], ..render })
+        assert std.sys.Fs.read("$out/old.mp4")?.len() > 500 && std.sys.Fs.read("$out/old.png")?.len() > 60
+        std.r#test.assert_eq("files at the end", std.sys.Fs.list(out)?.len(), 5)
+    }
+}

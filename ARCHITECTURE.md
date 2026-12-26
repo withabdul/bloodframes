@@ -64,6 +64,10 @@ SVG shapes have one source: `web.compose.shape_steps`. The painter uses it, and 
 - A film can read files in its own folder only. `--allow-outside` removes this limit. Network paths are not allowed.
 - Only `file`, `data`, `http` and `https` addresses work. A download from `https` cannot continue on `http`.
 - A download can have 256 MB and take 60 seconds. It goes to `bloodframes/assets` in the user's local data folder, with a hash that is checked before each use. `--offline` uses only this cache.
+- Before a film script starts, `web/prefetch.blood` downloads the web files that the HTML, the linked CSS and the import maps name, and the modules that these files import with a literal name. After that, scripts can use only these files. A script cannot send data out, because no new request is possible. `--allow-script-network` removes this limit.
+- A download to a loopback, private, link-local or reserved address is always refused. The program resolves the host itself, checks each address, and gives curl only these addresses. It does this again for each redirect. Relative addresses in downloaded CSS and modules use the address after the redirects.
+- A render or a snapshot writes to a `.part-NUMBER` file in the output folder. It gets the final name only after success, so a failure keeps the old file.
+- If a video file is damaged or cut off, and the film needs the missing part, the render stops with an error. A video that is only shorter than its clip keeps its last picture.
 - Scripts cannot load a new file after the first frame. This keeps each render the same.
 - Scripts have limits: 512 MB of memory, 20 seconds for setup and 10 seconds for each frame call. WebGL has a limit of 2 GB for each runtime.
 - The program looks for the ANGLE files beside the executable. Without them, WebGL films give a finding.

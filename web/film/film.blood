@@ -60,13 +60,13 @@ fn box_of(tree: web.box.Tree, node: u64) -> Option<web.picture.Rect> {
     .None
 }
 
-pub fn Film.open(path: str, move options: Options) -> Film needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } fails { media.Failure } {
+pub fn Film.open(path: str, move options: Options) -> Film needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper, script.ScriptHost } fails { media.Failure } {
     media.check_tools()?
     let store = media.assets.Store.open(path, media.assets.default_cache(), options.rules.clone())?
     Film.from_text(read_film(path)?, path, store, options.fps)
 }
 
-pub fn Film.from_text(html: str, path: str, store: media.assets.Store, fps: u64) -> Film needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } {
+pub fn Film.from_text(html: str, path: str, store: media.assets.Store, fps: u64) -> Film needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper, script.ScriptHost } {
     let parsed = web.markup.parse(html, path)
     let report = web.sources.Report { file: path.clone(), findings: [] }
     report.add_all(parsed.findings)
