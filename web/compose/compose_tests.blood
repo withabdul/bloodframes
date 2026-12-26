@@ -360,3 +360,15 @@ test "the deepest allowed trees render on the main thread and on workers" {
         fonts.close()
     }
 }
+
+fn words(inner: str) -> str { "<svg id=a viewBox=\"0 0 100 60\"><text x=0 y=40 font-size=40>$inner</text></svg>" }
+
+test "opacity of an svg text part fades that part only" {
+    provide { text.Shaper } {
+        let place = [at("a", 0.0, 0.0, 100.0, 60.0)]
+        let full = dark_count(shown(words("<tspan>HH</tspan>"), place))
+        let half = dark_count(shown(words("H<tspan style=\"opacity:0\">H</tspan>"), place))
+        let nested = dark_count(shown(words("<tspan style=\"opacity:0\"><tspan>HH</tspan></tspan>"), place))
+        assert full > 100 && half * 2 > full * 8 / 10 && half * 2 < full * 12 / 10 && nested == 0
+    }
+}

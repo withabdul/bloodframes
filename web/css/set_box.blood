@@ -6,7 +6,7 @@ fn put_length(mut target: web.style.Length, value: str, units: Units, can_auto: 
     match v {
         .Auto => { if !can_auto { return false } }
         .Px(n) | .Percent(n) => { if n < 0.0 && !can_shrink { return false } }
-        .Calc { .. } | .Content(_) => {}
+        .Calc { .. } | .Between { .. } | .Content(_) => {}
     }
     target = v
     true
@@ -120,10 +120,12 @@ fn put_align(mut target: web.style.Align, given: str, normal: web.style.Align) -
     true
 }
 
+const MOST_WHOLE: f64 = 2147483647.0
+
 fn whole(value: str) -> Option<i64> {
     let .Some(v) = number(value) else { return .None }
-    if v != std.f64.trunc(v) || std.f64.abs(v) > 1_000_000_000.0 { return .None }
-    .Some(v.to_i64())
+    if v != std.f64.trunc(v) { return .None }
+    .Some(std.f64.clamp(v, -MOST_WHOLE, MOST_WHOLE).to_i64())
 }
 
 fn Draft.set_arrangement(mut d: Draft, name: str, value: str, units: Units) -> Option<bool> {

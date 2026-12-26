@@ -16,6 +16,7 @@ fn px(length: web.style.Length, base: Option<f64>) -> Option<f64> {
         .Px(v) => .Some(v)
         .Percent(p) => if base is .Some(b) { .Some(b * p / 100.0) } else { .None }
         .Calc { px: v, percent } => if percent == 0.0 { .Some(v) } else if base is .Some(b) { .Some(v + b * percent / 100.0) } else { .None }
+        .Between { low, high, px: v, percent } => if base is .Some(b) { .Some(web.style.held_between(low, high, v + b * percent / 100.0)) } else { .None }
     }
 }
 
@@ -23,6 +24,7 @@ fn is_relative(length: web.style.Length) -> bool {
     match length {
         .Percent(_) => true
         .Calc { percent, .. } => percent != 0.0
+        .Between { .. } => true
         _ => false
     }
 }

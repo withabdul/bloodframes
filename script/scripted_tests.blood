@@ -310,3 +310,34 @@ test "gsap animates clip paths, 3D turns, grid tracks and masks" {
         assert list(s) == CLEAN
     }
 }
+
+test "the computed origin of a shape is in pixels of its reference box" {
+    provide { std.sys.Host, text.Shaper, ScriptHost } {
+        let markup = "<svg viewBox=\"0 0 400 200\"><circle id=\"c\" cx=\"100\" cy=\"50\" r=\"10\" style=\"transform-origin:50% 50%\"/><rect id=\"q\" x=\"10\" y=\"10\" width=\"40\" height=\"20\" style=\"transform-box:fill-box;transform-origin:50% 50%\"/><rect id=\"z\" width=\"4\" height=\"4\"/></svg>"
+        let code = """
+const origin = (id) => getComputedStyle(document.getElementById(id)).transformOrigin;
+const seen = ['c', 'q', 'z'].map(origin).join('|');
+if (seen !== '200px 100px|20px 10px|0px 0px') throw new Error(seen);
+"""
+        let s = open_film(plain(markup, code))
+        assert list(s) == CLEAN
+        s.close()
+    }
+}
+
+test "a tween that starts inside another one takes the value of that moment" {
+    provide { std.sys.Host, text.Shaper, ScriptHost } {
+        let body = "<div id=\"a\" class=\"b\"></div>"
+        let first = "tl.to('#a', { x: 400, duration: 1, ease: 'none' }, 0);"
+        let s = open_film(stage(body, "$first tl.to('#a', { x: 0, duration: 1, ease: 'none', overwrite: 'auto' }, 0.5);"))
+        defer s.close()
+        assert list(s) == CLEAN && s.call("fingerprint", "") != s.call("fingerprint", "")
+        for t in [0.0f64, 0.25, 0.5] { let _ = s.at(t) }
+        assert near(slide(s.at(1.0), "a"), 100.0)
+        for later in ["tl.to('#a', { x: 0, duration: 1 }, 1);", "tl.to('#a', { opacity: 0.5, duration: 1 }, 0.5);"] {
+            let calm = open_film(stage(body, "$first $later"))
+            assert calm.call("fingerprint", "") == calm.call("fingerprint", "")
+            calm.close()
+        }
+    }
+}

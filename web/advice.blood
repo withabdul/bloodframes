@@ -41,7 +41,7 @@ pub fn hint(code: str) -> str {
         "invalid-variables" => "Write `data-composition-variables` as a JSON list of `{\"id\", \"type\", \"default\"}` and `data-variable-values` as a JSON object"
         "unsupported-list-marker" => "Add `list-style: none` and draw the marker as text or with `::before`"
         "missing-composition" => "Add `data-composition-id`, `data-start=\"0\"`, `data-width`, `data-height` and `data-duration` to one root element"
-        "missing-size" => "Add for example `data-width=\"1920\" data-height=\"1080\"`"
+        "missing-size" | "default-size" => "Add for example `data-width=\"1920\" data-height=\"1080\"`"
         "missing-duration" => "Add `data-duration` in seconds"
         "missing-start" => "Add `data-start` in seconds"
         "missing-id" => "Add a unique `id`"
