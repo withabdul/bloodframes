@@ -2,6 +2,8 @@ namespace web.markup
 
 pub struct Page { document: web.dom.Document, findings: Vec<web.dom.Finding> }
 
+pub const MOST_LEVELS: u64 = 512
+
 struct Builder {
     text: str
     file: str
@@ -10,6 +12,7 @@ struct Builder {
     nodes: Vec<web.dom.Node> = []
     open: Vec<u64> = []
     has_body: bool = false
+    too_deep: bool = false
     findings: Vec<web.dom.Finding> = []
 }
 
@@ -58,7 +61,7 @@ fn Builder.tag_at(b: Builder, node: u64) -> str {
 fn Builder.current(b: Builder) -> u64 { b.open[b.open.len() - 1] }
 
 fn Builder.add(mut b: Builder, move kind: web.dom.Kind, line: u64) -> u64 {
-    let parent = b.current()
+    let parent = b.open[std.num.min(b.open.len(), MOST_LEVELS - 1) - 1]
     let id = b.nodes.len()
     b.nodes.push(web.dom.Node { kind: move kind, parent: .Some(parent), children: [], line })
     b.nodes[parent].children.push(id)
@@ -103,7 +106,7 @@ fn Builder.add_text(mut b: Builder, end: u64) {
     let raw = b.text[b.at..end].clone()
     let line = b.line
     let blank = raw.trim().is_empty()
-    if !blank && !b.is_open("template") { b.need_body() }
+    if !blank && !b.has_body && !b.is_open("template") { b.need_body() }
     if (!blank || b.has_body) && !raw.is_empty() {
         let value = b.decode(raw, line)
         let _ = b.add(.Text { value }, line)
@@ -283,6 +286,10 @@ fn Builder.start_tag(mut b: Builder, name_from: u64) {
         b.has_body = true
     } else if !b.has_body && !is_head_only(tag) && !b.is_open("template") { b.need_body() }
     b.imply_ends(tag)
+    if b.open.len() >= MOST_LEVELS && !b.too_deep {
+        b.too_deep = true
+        b.note(.Error, "nesting-too-deep", "`<$tag>` is more than $MOST_LEVELS levels deep. Deeper elements are drawn at the last level", line)
+    }
     let node = b.add(.Element { tag: tag.clone(), attrs }, line)
     if is_void(tag) { return }
     if closed {
@@ -310,12 +317,16 @@ fn Builder.start_tag(mut b: Builder, name_from: u64) {
     b.open.push(node)
 }
 
+fn Builder.ends_name(b: Builder, at: u64) -> bool {
+    at >= b.text.len() || web.css.is_space(b.text.byte(at)) || b.text.byte(at) == 47 || b.text.byte(at) == 62
+}
+
 fn Builder.raw_end(b: Builder, tag: str) -> u64 {
     let i = b.at
     while i < b.text.len() {
         let found = b.text.find_from("</", i) catch { NotFound => return b.text.len() }
         let stop = found + 2 + tag.len()
-        if stop <= b.text.len() && b.text.is_char_boundary(stop) && web.css.lower(b.text[found + 2..stop]) == tag { return found }
+        if stop <= b.text.len() && b.text.is_char_boundary(stop) && web.css.lower(b.text[found + 2..stop]) == tag && b.ends_name(stop) { return found }
         i = found + 2
     }
     b.text.len()
@@ -374,7 +385,7 @@ pub fn parse(text: str, file: str) -> Page {
         }
         if mark == 47 { b.end_tag(next + 2) } else { b.start_tag(next + 1) }
     }
-    for i in 1..b.open.len() {
+    for i in 1..std.num.min(b.open.len(), MOST_LEVELS) {
         let tag = b.tag_at(b.open[i])
         if tag != "body" && tag != "head" && tag != "p" && tag != "li" {
             let line = b.nodes[b.open[i]].line
