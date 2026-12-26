@@ -1,0 +1,470 @@
+namespace web.layout
+
+struct Item {
+    node: u64
+    slot: u64
+    order: i64
+    margin: web.box.Sides
+    edges_w: f64
+    edges_h: f64
+    base: f64 = 0.0
+    low: f64 = 0.0
+    high: f64 = std.f64.INFINITY
+    main: f64 = 0.0
+    cross: f64 = 0.0
+    first: Option<f64> = .None
+    align: web.style.Align = .Stretch
+    grow: f64 = 0.0
+    shrink: f64 = 1.0
+    frozen: bool = false
+    frag: Option<Frag> = .None
+}
+
+struct Row { from: u64, to: u64, cross: f64 = 0.0, rise: f64 = 0.0, at: f64 = 0.0 }
+
+fn is_row(s: web.style.Style) -> bool { s.direction is .Row | .RowReverse }
+fn is_reversed(s: web.style.Style) -> bool { s.direction is .RowReverse | .ColumnReverse }
+
+fn Item.around(item: Item, row: bool) -> f64 { if row { across(item.margin) } else { along(item.margin) } }
+
+fn key_of(v: f64) -> i64 { std.f64.round(v * 1024.0).to_i64() }
+fn key_of_maybe(v: Option<f64>) -> i64 { if v is .Some(x) { key_of(x) } else { -1 } }
+
+fn Work.measure(mut w: Work, scene: Scene, node: u64, sp: Space) -> (Sized, Option<Frag>) needs { text.Shaper } {
+    let key = SizeKey { node, width: key_of_maybe(sp.w), height: if scene.minds_height(node) { key_of_maybe(sp.cb_h) } else { -1 }, base: key_of(sp.cb_w), bare: sp.auto_h }
+    if w.heights.lookup(key) is .Some(found) { return (found, .None) }
+    let f = w.lay(scene, node, sp)
+    let size = Sized { h: f.h, first: f.first }
+    w.heights.insert(key, size)
+    (size, .Some(move f))
+}
+
+fn spacing(mode: web.style.Align, free: f64, count: u64) -> (f64, f64) {
+    let n = count.to_f64()
+    match mode {
+        .Center => (free * 0.5, 0.0)
+        .End => (free, 0.0)
+        .SpaceBetween => if free > 0.0 && count > 1 { (0.0, free / (n - 1.0)) } else { (0.0, 0.0) }
+        .SpaceAround => if free > 0.0 { (free / n * 0.5, free / n) } else { (0.0, 0.0) }
+        .SpaceEvenly => if free > 0.0 { (free / (n + 1.0), free / (n + 1.0)) } else { (0.0, 0.0) }
+        _ => (0.0, 0.0)
+    }
+}
+
+fn share_of(mode: web.style.Align) -> f64 {
+    match mode {
+        .Center | .SpaceAround | .SpaceEvenly => 0.5
+        .End => 1.0
+        _ => 0.0
+    }
+}
+
+fn Scene.item(scene: Scene, node: u64, slot: u64, owner: web.style.Style, cw: f64) -> Item {
+    if scene.is_text(node) { return Item { node, slot, order: 0, margin: web.box.Sides {}, edges_w: 0.0, edges_h: 0.0, align: owner.align_items } }
+    let s = scene.styles[node]
+    let border = sides(s.border, cw)
+    let padding = sides(s.padding, cw)
+    Item {
+        node, slot, order: s.order, margin: sides(s.margin, cw), edges_w: across(border) + across(padding), edges_h: along(border) + along(padding)
+        align: if s.align_self == .Auto { owner.align_items } else { s.align_self }, grow: s.grow, shrink: s.shrink
+    }
+}
+
+fn Scene.auto_margins(scene: Scene, node: u64, row: bool) -> (bool, bool) {
+    if scene.is_text(node) { return (false, false) }
+    let m = scene.styles[node].margin
+    if row { (is_auto(m.left), is_auto(m.right)) } else { (is_auto(m.top), is_auto(m.bottom)) }
+}
+
+fn Scene.is_stretched(scene: Scene, item: Item, row: bool) -> bool {
+    if item.align != .Stretch { return false }
+    if scene.is_text(item.node) { return true }
+    let (a, b) = scene.auto_margins(item.node, !row)
+    if a || b { return false }
+    let s = scene.styles[item.node]
+    is_auto(if row { s.height } else { s.width })
+}
+
+fn Work.fit_width(mut w: Work, scene: Scene, item: Item, cw: f64, ch: Option<f64>, stretch: bool) -> f64 needs { text.Shaper } {
+    let room = more(cw - across(item.margin), 0.0)
+    if scene.is_text(item.node) {
+        if stretch { return room }
+        let own = w.widths(scene, item.node)
+        return more(own.min, less(own.max, room))
+    }
+    let s = scene.styles[item.node]
+    let bounds = limits(s, s.min_width, s.max_width, .Some(cw), item.edges_w)
+    if stretch { return bounds.fit(room) }
+    if scene.is_picture(item.node) {
+        let (width, _) = w.picture_box(scene, item.node, Space { cb_w: cw, cb_h: ch })
+        return width
+    }
+    if px(s.width, .Some(cw)) is .Some(v) { return bounds.fit(outer(s, v, item.edges_w)) }
+    let own = w.widths(scene, item.node)
+    bounds.fit(more(own.min, less(own.max, room)))
+}
+
+fn Work.size_row_item(mut w: Work, scene: Scene, mut item: Item, cw: f64, ch: Option<f64>) needs { text.Shaper } {
+    let own = w.widths(scene, item.node)
+    if scene.is_text(item.node) {
+        item.base = own.max
+        item.low = own.min
+        return
+    }
+    let s = scene.styles[item.node]
+    let at = Option.Some(cw)
+    let bounds = limits(s, s.min_width, s.max_width, at, item.edges_w)
+    let picture = scene.is_picture(item.node)
+    let natural = if picture {
+        let stretch: Option<f64> = if scene.is_stretched(item, true) && !s.wrap { ch } else { .None }
+        let (width, _) = w.picture_box(scene, item.node, Space { cb_w: cw, cb_h: ch, h: if stretch is .Some(v) { .Some(more(v - along(item.margin), 0.0)) } else { .None } })
+        width
+    } else { own.max }
+    let wanted = if px(s.basis, at) is .Some(v) { Option.Some(v) } else { px(s.width, at) }
+    item.base = if wanted is .Some(v) { outer(s, v, item.edges_w) } else { natural }
+    item.high = bounds.high
+    item.low = if is_auto(s.min_width) && !s.clip {
+        let content = if picture { natural } else { w.content_widths(scene, item.node).min + item.edges_w }
+        let set = if px(s.width, at) is .Some(v) { less(content, outer(s, v, item.edges_w)) } else { content }
+        less(set, bounds.high)
+    } else { bounds.low }
+}
+
+fn Work.size_column_item(mut w: Work, scene: Scene, mut item: Item, cw: f64, ch: Option<f64>, wrap: bool) needs { text.Shaper } {
+    item.cross = w.fit_width(scene, item, cw, ch, scene.is_stretched(item, false) && !wrap)
+    if scene.is_text(item.node) {
+        let (size, _) = w.measure(scene, item.node, Space { cb_w: cw, w: .Some(item.cross) })
+        item.base = size.h
+        item.low = size.h
+        return
+    }
+    let s = scene.styles[item.node]
+    let bounds = limits(s, s.min_height, s.max_height, ch, item.edges_h)
+    let wanted = if px(s.basis, ch) is .Some(v) { Option.Some(v) } else { px(s.height, ch) }
+    let auto_low = is_auto(s.min_height) && !s.clip
+    let content = 0.0
+    if wanted.is_none() || auto_low {
+        if scene.is_picture(item.node) {
+            let (_, tall) = w.picture_box(scene, item.node, Space { cb_w: cw, cb_h: ch, w: .Some(item.cross), auto_h: true })
+            content = tall
+        } else {
+            let (size, _) = w.measure(scene, item.node, Space { cb_w: cw, cb_h: ch, w: .Some(item.cross), auto_h: true })
+            content = size.h
+        }
+    }
+    item.base = if wanted is .Some(v) { outer(s, v, item.edges_h) } else { content }
+    item.high = bounds.high
+    item.low = if auto_low {
+        let set = if px(s.height, ch) is .Some(v) { less(content, outer(s, v, item.edges_h)) } else { content }
+        less(set, bounds.high)
+    } else { bounds.low }
+}
+
+fn Item.clamped(item: Item, v: f64) -> f64 { more(item.low, less(item.high, v)) }
+
+fn Item.edges(item: Item, row: bool) -> f64 { if row { item.edges_w } else { item.edges_h } }
+
+fn flex_line(mut items: [Item], room: f64, gap: f64, row: bool) {
+    let gaps = gap * (items.len() - 1).to_f64()
+    let wanted = gaps
+    for item in items { wanted += item.clamped(item.base) + item.around(row) }
+    let growing = wanted < room
+    for i in 0..items.len() {
+        let target = items[i].clamped(items[i].base)
+        items[i].main = target
+        let factor = if growing { items[i].grow } else { items[i].shrink }
+        items[i].frozen = factor <= 0.0 || (growing && items[i].base > target) || (!growing && items[i].base < target)
+    }
+    let start = free_room(items, room - gaps, row)
+    for _ in 0..items.len() + 1 {
+        let left: u64 = 0
+        let factors = 0.0
+        let scaled = 0.0
+        for item in items {
+            if item.frozen { continue }
+            left += 1
+            factors += if growing { item.grow } else { item.shrink }
+            scaled += item.shrink * more(item.base - item.edges(row), 0.0)
+        }
+        if left == 0 { break }
+        let free = free_room(items, room - gaps, row)
+        if factors < 1.0 && std.f64.abs(start * factors) < std.f64.abs(free) { free = start * factors }
+        let excess = 0.0
+        for i in 0..items.len() {
+            if items[i].frozen { continue }
+            let part = if growing { items[i].grow / factors } else if scaled > 0.0 { items[i].shrink * more(items[i].base - items[i].edges(row), 0.0) / scaled } else { 0.0 }
+            let target = items[i].base + free * part
+            items[i].main = items[i].clamped(more(target, items[i].edges(row)))
+            excess += items[i].main - target
+        }
+        for i in 0..items.len() {
+            if items[i].frozen { continue }
+            let part = if growing { items[i].grow / factors } else if scaled > 0.0 { items[i].shrink * more(items[i].base - items[i].edges(row), 0.0) / scaled } else { 0.0 }
+            let off = items[i].main - (items[i].base + free * part)
+            if std.f64.abs(excess) < 0.000001 || (excess > 0.0 && off > 0.0) || (excess < 0.0 && off < 0.0) { items[i].frozen = true }
+        }
+    }
+}
+
+fn free_room(items: [Item], room: f64, row: bool) -> f64 {
+    let free = room
+    for item in items { free -= item.around(row) + (if item.frozen { item.main } else { item.base }) }
+    free
+}
+
+fn break_rows(items: [Item], room: Option<f64>, gap: f64, row: bool) -> Vec<Row> {
+    let rows: Vec<Row> = []
+    let from: u64 = 0
+    let used = 0.0
+    for i in 0..items.len() {
+        let size = more(items[i].clamped(items[i].base), 0.0) + items[i].around(row)
+        if i > from && room is .Some(limit) && used + gap + size > limit + 0.01 {
+            rows.push(Row { from, to: i })
+            from = i
+            used = size
+        } else { used += size + (if i > from { gap } else { 0.0 }) }
+    }
+    if from < items.len() { rows.push(Row { from, to: items.len() }) }
+    rows
+}
+
+fn Work.flex(mut w: Work, scene: Scene, node: u64, cw: f64, ch: Option<f64>, tall: Limits) -> Flow needs { text.Shaper } {
+    let s = scene.styles[node]
+    let row = is_row(s)
+    let main_gap = px(if row { s.column_gap } else { s.row_gap }, if row { .Some(cw) } else { ch }) ?? 0.0
+    let cross_gap = px(if row { s.row_gap } else { s.column_gap }, if row { ch } else { .Some(cw) }) ?? 0.0
+    let out = Flow { empty: false }
+    let slots: Vec<Option<Frag>> = []
+    let items: Vec<Item> = []
+    let outs: Vec<(u64, u64)> = []
+    for child in scene.page.document.nodes[node].children {
+        if scene.is_flex_item(child) {
+            items.push(scene.item(child, slots.len(), s, cw))
+            slots.push(.None)
+        } else if !scene.is_text(child) && scene.styles[child].display != .None {
+            outs.push((child, slots.len()))
+            slots.push(.None)
+        }
+    }
+    items.sort_by_key { item => (item.order, item.slot) }
+    for i in 0..items.len() {
+        if row { w.size_row_item(scene, mut items[i], cw, ch) } else { w.size_column_item(scene, mut items[i], cw, ch, s.wrap) }
+    }
+    let limit: Option<f64> = if row { .Some(cw) } else if ch is .Some(v) { .Some(v) } else if std.f64.is_finite(tall.high) { .Some(tall.high) } else { .None }
+    let rows: Vec<Row> = if s.wrap { break_rows(items, limit, main_gap, row) } else if items.is_empty() { [] } else { [Row { from: 0, to: items.len() }] }
+    let main_room = if row { cw } else if ch is .Some(v) { v } else {
+        let most = 0.0
+        for r in rows {
+            let sum = main_gap * (r.to - r.from - 1).to_f64()
+            for i in r.from..r.to { sum += items[i].clamped(items[i].base) + items[i].around(false) }
+            most = more(most, sum)
+        }
+        tall.fit(most)
+    }
+    for r in rows { flex_line(mut items.slice_mut(r.from, r.to), main_room, main_gap, row) }
+    let cross_room = if row { ch } else { Option.Some(cw) }
+    if row {
+        for i in 0..items.len() {
+            let (size, f) = w.measure(scene, items[i].node, Space { cb_w: cw, cb_h: ch, w: .Some(items[i].main) })
+            items[i].cross = size.h
+            items[i].first = size.first
+            items[i].frag = move f
+        }
+    }
+    for k in 0..rows.len() {
+        let up = 0.0
+        let down = 0.0
+        let most = 0.0
+        for i in rows[k].from..rows[k].to {
+            let item = items[i]
+            most = more(most, item.cross + item.around(!row))
+            if row && item.align == .Baseline {
+                let at = (item.first ?? item.cross) + item.margin.top
+                up = more(up, at)
+                down = more(down, item.cross + along(item.margin) - at)
+            }
+        }
+        rows[k].rise = up
+        rows[k].cross = more(most, up + down)
+    }
+    if !s.wrap && rows.len() == 1 { rows[0].cross = if cross_room is .Some(v) { v } else { tall.fit(rows[0].cross) } }
+    let used = if rows.is_empty() { 0.0 } else { cross_gap * (rows.len() - 1).to_f64() }
+    for r in rows { used += r.cross }
+    let cross_size = if cross_room is .Some(v) { v } else { tall.fit(used) }
+    if s.wrap && s.align_content == .Stretch && cross_size > used {
+        let extra = (cross_size - used) / rows.len().to_f64()
+        for i in 0..rows.len() { rows[i].cross += extra }
+    }
+    let (lead, between) = if s.wrap && !rows.is_empty() { spacing(s.align_content, cross_size - used, rows.len()) } else { (0.0f64, 0.0f64) }
+    let pen = lead
+    for i in 0..rows.len() {
+        rows[i].at = pen
+        pen += rows[i].cross + cross_gap + between
+    }
+    for r in rows { w.place_row(scene, s, mut items, r, main_room, main_gap, cw, ch, mut slots) }
+    if !rows.is_empty() { out.first = first_baseline(items, rows[0], slots, row) }
+    if !rows.is_empty() { out.last = first_baseline(items, rows[rows.len() - 1], slots, row) }
+    out.height = if row { cross_size } else { main_room }
+    let ax = share_of(s.justify)
+    for pair in outs {
+        let own = scene.styles[pair.0].align_self
+        let ay = share_of(if own == .Auto { s.align_items } else { own })
+        let main_share = if is_reversed(s) { 1.0 - ax } else { ax }
+        let (fx, fy) = if row { (main_share, ay) } else { (ay, main_share) }
+        slots[pair.1] = .Some(wait_for(pair.0, cw * fx, more(ch ?? 0.0, tall.fit(out.height)) * fy, fx, fy))
+    }
+    for slot in move slots { if move slot is .Some(f) { out.children.push(move f) } }
+    out
+}
+
+fn first_baseline(items: [Item], r: Row, slots: [Option<Frag>], row: bool) -> Option<f64> {
+    let chosen = r.from
+    if row { for i in r.from..r.to { if items[i].align == .Baseline {
+        chosen = i
+        break
+    } } }
+    if slots[items[chosen].slot] is .Some(f) { return .Some(f.y + (f.first ?? f.h)) }
+    .None
+}
+
+fn Work.place_row(mut w: Work, scene: Scene, s: web.style.Style, mut items: Vec<Item>, r: Row, main_room: f64, gap: f64, cw: f64, ch: Option<f64>, mut slots: Vec<Option<Frag>>) needs { text.Shaper } {
+    let row = is_row(s)
+    let count = r.to - r.from
+    let free = main_room - gap * (count - 1).to_f64()
+    let autos: u64 = 0
+    for i in r.from..r.to {
+        free -= items[i].main + items[i].around(row)
+        let (a, b) = scene.auto_margins(items[i].node, row)
+        autos += (if a { 1 } else { 0 }) + (if b { 1 } else { 0 })
+    }
+    let each = if autos > 0 && free > 0.0 { free / autos.to_f64() } else { 0.0 }
+    let (lead, between) = if each > 0.0 { (0.0f64, 0.0f64) } else { spacing(s.justify, free, count) }
+    let pen = lead
+    for i in r.from..r.to {
+        let node = items[i].node
+        let stretch = scene.is_stretched(items[i], row)
+        let around = items[i].around(!row)
+        if stretch && (row || s.wrap) {
+            let size = more(r.cross - around, 0.0)
+            items[i].cross = if scene.is_text(node) { size } else {
+                let own = scene.styles[node]
+                if row { limits(own, own.min_height, own.max_height, ch, items[i].edges_h).fit(size) } else { limits(own, own.min_width, own.max_width, .Some(cw), items[i].edges_w).fit(size) }
+            }
+        }
+        let held = items[i].frag.take()
+        let same = if held is .Some(f) { std.f64.abs(f.h - items[i].cross) < 0.001 && !(stretch && scene.has_relative_child(node)) } else { false }
+        let f = if row {
+            let forced: Option<f64> = if stretch || scene.is_picture(node) { .Some(items[i].cross) } else { .None }
+            if same && move held is .Some(kept) { move kept } else { w.lay(scene, node, Space { cb_w: cw, cb_h: ch, w: .Some(items[i].main), h: forced }) }
+        } else { w.lay(scene, node, Space { cb_w: cw, cb_h: ch, w: .Some(items[i].cross), h: .Some(items[i].main) }) }
+        let cross_size = if row { f.h } else { f.w }
+        let (before, after) = scene.auto_margins(node, row)
+        let (over, under) = scene.auto_margins(node, !row)
+        if before { pen += each }
+        let m = items[i].margin
+        let start = pen + (if row { m.left } else { m.top })
+        let main_at = if is_reversed(s) { main_room - pen - (if row { m.right } else { m.bottom }) - items[i].main } else { start }
+        pen += items[i].main + items[i].around(row) + gap + between + (if after { each } else { 0.0 })
+        let spare = r.cross - cross_size - around
+        let cross_lead = if row { m.top } else { m.left }
+        let cross_at = r.at + cross_lead + (if over || under { more(free_margins(spare, over, under, true), 0.0) } else if items[i].align == .Baseline && row {
+            r.rise - m.top - (f.first ?? f.h)
+        } else { spare * share_of(items[i].align) })
+        let (dx, dy) = scene.nudge(node, cw, ch)
+        f.x = (if row { main_at } else { cross_at }) + dx
+        f.y = (if row { cross_at } else { main_at }) + dy
+        slots[items[i].slot] = .Some(move f)
+    }
+}
+
+fn Scene.minds_height(scene: Scene, node: u64) -> bool {
+    if scene.is_text(node) { return false }
+    let s = scene.styles[node]
+    is_relative(s.height) || is_relative(s.min_height) || is_relative(s.max_height) || is_relative(s.basis)
+}
+
+fn Scene.has_relative_child(scene: Scene, node: u64) -> bool {
+    if scene.is_text(node) { return false }
+    for child in scene.page.document.nodes[node].children {
+        if scene.minds_height(child) { return true }
+    }
+    false
+}
+
+fn Work.grid(mut w: Work, scene: Scene, node: u64, cw: f64, ch: Option<f64>, tall: Limits) -> Flow needs { text.Shaper } {
+    let s = scene.styles[node]
+    let out = Flow { empty: false }
+    let slots: Vec<Option<Frag>> = []
+    let items: Vec<Item> = []
+    let outs: Vec<(u64, u64)> = []
+    for child in scene.page.document.nodes[node].children {
+        if scene.is_flex_item(child) {
+            items.push(scene.item(child, slots.len(), s, cw))
+            slots.push(.None)
+        } else if !scene.is_text(child) && scene.styles[child].display != .None {
+            outs.push((child, slots.len()))
+            slots.push(.None)
+        }
+    }
+    items.sort_by_key { item => (item.order, item.slot) }
+    let column = cw
+    if s.justify != .Start && s.justify != .Stretch && !items.is_empty() {
+        let own = w.content_widths(scene, node)
+        column = more(own.min, less(own.max, cw))
+    }
+    let (left, _) = spacing(s.justify, cw - column, 1)
+    let gap = px(s.row_gap, ch) ?? 0.0
+    let sides_of: Vec<web.style.Align> = []
+    let used = if items.is_empty() { 0.0 } else { gap * (items.len() - 1).to_f64() }
+    for i in 0..items.len() {
+        let n = items[i].node
+        let side = if scene.is_text(n) || scene.styles[n].justify_self == .Auto { s.justify_items } else { scene.styles[n].justify_self }
+        sides_of.push(side)
+        let (a, b) = scene.auto_margins(n, true)
+        let fills = side == .Stretch && !a && !b && !scene.is_picture(n) && (scene.is_text(n) || is_auto(scene.styles[n].width))
+        items[i].main = w.fit_width(scene, items[i], column, .None, fills)
+        let (size, _) = w.measure(scene, n, Space { cb_w: column, w: .Some(items[i].main) })
+        items[i].cross = size.h
+        used += size.h + along(items[i].margin)
+    }
+    let total = if ch is .Some(v) { v } else { tall.fit(used) }
+    let extra = if s.align_content == .Stretch && total > used && !items.is_empty() { (total - used) / items.len().to_f64() } else { 0.0 }
+    let (lead, between) = if items.is_empty() { (0.0f64, 0.0f64) } else { spacing(s.align_content, total - used, items.len()) }
+    let pen = lead
+    for i in 0..items.len() {
+        let n = items[i].node
+        let m = items[i].margin
+        let area = items[i].cross + along(m) + extra
+        let stretch = scene.is_stretched(items[i], true) && !scene.is_picture(n)
+        let forced: Option<f64> = .None
+        if stretch {
+            let size = more(area - along(m), 0.0)
+            forced = .Some(if scene.is_text(n) { size } else {
+                let own = scene.styles[n]
+                limits(own, own.min_height, own.max_height, .Some(area), items[i].edges_h).fit(size)
+            })
+        }
+        let f = w.lay(scene, n, Space { cb_w: column, cb_h: .Some(area), w: .Some(items[i].main), h: forced })
+        let (a, b) = scene.auto_margins(n, true)
+        let (over, under) = scene.auto_margins(n, false)
+        let wide = column - f.w - across(m)
+        let high = area - f.h - along(m)
+        let (dx, dy) = scene.nudge(n, column, .Some(area))
+        f.x = left + m.left + dx + (if a || b { more(free_margins(wide, a, b, true), 0.0) } else { wide * share_of(sides_of[i]) })
+        let y = pen + m.top + (if over || under { more(free_margins(high, over, under, true), 0.0) } else { high * share_of(items[i].align) })
+        f.y = y + dy
+        if i == 0 { out.first = .Some(y + (f.first ?? f.h)) }
+        out.last = .Some(y + (f.last ?? f.h))
+        slots[items[i].slot] = .Some(move f)
+        pen += area + gap + between
+    }
+    out.height = total
+    for pair in outs {
+        let own = scene.styles[pair.0]
+        let fx = share_of(if own.justify_self == .Auto { s.justify_items } else { own.justify_self })
+        let fy = share_of(if own.align_self == .Auto { s.align_items } else { own.align_self })
+        slots[pair.1] = .Some(wait_for(pair.0, cw * fx, total * fy, fx, fy))
+    }
+    for slot in move slots { if move slot is .Some(f) { out.children.push(move f) } }
+    out
+}

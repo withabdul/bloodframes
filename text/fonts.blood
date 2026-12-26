@@ -30,7 +30,7 @@ pub struct Face {
 
 pub struct FontSet { priv faces: Vec<Face> }
 
-pub struct TextStyle { families: Vec<str> = [], size: f64 = 16.0, weight: u64 = 400, italic: bool = false, letter_spacing: f64 = 0.0 }
+pub struct TextStyle { families: Vec<str> = [], size: f64 = 16.0, weight: u64 = 400, italic: bool = false, letter_spacing: f64 = 0.0, white_space: Option<web.style.WhiteSpace> = .None }
 
 @derive(Copy, Eq, Hash, Show)
 pub struct Look { face: u32, weight: i32, optical: i32, flags: i32 }
