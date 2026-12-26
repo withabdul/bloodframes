@@ -1,0 +1,66 @@
+# Film: timing, media, parts
+
+## Timing
+
+```html
+<h2 id="one" data-start="0" data-duration="2">First</h2>
+<h2 id="two" data-start="one" data-duration="2">Starts at 2, when "one" ends</h2>
+<h2 id="three" data-start="two - 0.5" data-duration="2">Starts at 3.5</h2>
+```
+
+- `data-start="one"` means the **end** of `one`. Write spaces around `+` and `-`.
+- A clip inside a clip still uses film time, not time from the outer clip.
+- A CSS animation starts when its nearest clip starts. `animation-delay: 0.5s` in a clip that starts at 3 begins at 3.5.
+- A clip disappears at its end in one frame. To fade it out, animate its opacity before the end.
+- For a cross-fade, let two clips overlap. The later one in the file is on top.
+- For a wipe or a slide, the old clip ends only when the new one covers the full screen: not before the end of its entrance tween. This is also true for parts in the old scene.
+- Root without `data-duration`: the film has the length of the root's GSAP timeline.
+- `data-track-index` and `class="clip"` do nothing.
+
+## Media
+
+```html
+<video id="shot" src="clip.mp4" muted data-start="1" data-duration="3" data-media-start="0.5" style="width: 100%; height: 100%; object-fit: cover"></video>
+<audio id="music" src="music.m4a" data-start="0" data-duration="8" data-volume="0.6" data-fade-in="0.5" data-fade-out="1"></audio>
+<img src="photo.png" alt="" style="width: 320px; height: 200px">
+```
+
+- `data-media-start` skips the start of the file. `data-playback-rate` is the speed, 0.1 to 10. `loop` needs `data-duration`.
+- `data-volume` is 0 to 3.98, normal is 1.
+- Pictures: PNG, JPEG, WebP, GIF (first frame). An SVG **file** does not work: put the `<svg>` in the HTML.
+- Scripts cannot play or move media.
+
+## Parts and variables
+
+`parts/card.html`:
+
+```html
+<template>
+  <div data-composition-id="card" data-width="400" data-height="200" data-duration="2" data-no-timeline
+       data-composition-variables='[{"id": "name", "type": "string", "default": "Name"}, {"id": "tone", "type": "color", "default": "#2463eb"}]'>
+    <style>.box { width: 400px; height: 200px; background: var(--tone); color: white; }</style>
+    <div class="box" data-var-text="name"></div>
+  </div>
+</template>
+```
+
+In the film:
+
+```html
+<div id="ana" data-composition-id="card" data-composition-src="parts/card.html" data-start="0" data-duration="2" data-variable-values='{"name": "Ana", "tone": "#c2410c"}'></div>
+```
+
+- Times in the part count from the start of its host. Its styles and ids stay inside it.
+- Use one part many times. Give each host its own `id`, and the `data-composition-id` of the part.
+- A name in `data-variable-values` that the part does not declare gives **no finding**, and the default stays. Check the spelling.
+- Without GSAP, write `data-no-timeline` as above. With GSAP, load the library one time in the film, and put this inside the root of the part:
+
+  ```js
+  const tl = gsap.timeline({ paused: true });
+  tl.from(".box", { y: 40, opacity: 0, duration: 0.5 }, 0);
+  window.__timelines = window.__timelines || {};
+  window.__timelines["card"] = tl;
+  ```
+
+  The selector finds only elements of this copy, and time 0 is the start of the host.
+- `data-var-src="photo"` sets a `src`. Scripts read `window.__hyperframes.getVariables()`.

@@ -1,0 +1,17 @@
+# Known limits
+
+- **Windows only.** The program is for 64-bit Windows 10 and 11, on a processor with AVX2. It was tested on Windows 11.
+- **Not a browser.** The engine has its own layout, text and painting. The result is close to a browser, but not equal in each pixel. Always look at snapshots.
+- **HTML and CSS are not complete.** [css.md](css.md) has the list. What is missing gives a finding.
+- **JavaScript runs without a JIT compiler.** Heavy calculations in each frame are much slower than in a browser. Calculate once while the page starts.
+- **No sound from scripts.** Sound comes only from `<audio>` and `<video>`.
+- **Output is H.264 MP4 only**, with even sizes up to 8192 pixels, 4:2:0 colour and no transparency. Thin red or blue lines lose some sharpness, as in most video.
+- **A film that keeps a state is slow to check.** For a snapshot at 20 seconds, the engine must first run all earlier frames.
+- **Right-to-left text in the 2D canvas** always starts with `direction = "ltr"`.
+- **WebGL pictures can be a little different** on different graphics cards.
+- **The sizes of the parts are limited.** See the table in [scripts.md](scripts.md#limits). A CSS picture can have 67 million pixels, and a nested file 16 MB.
+- **Attributes that the engine does not know give no finding.** A mistake such as `data-durration` is silent, so look at your snapshots.
+
+## Not a protected sandbox
+
+A film is code. The engine limits what a film can read and download, but it has had no independent security review. Do not render films from people that you do not trust on a machine with secrets.
