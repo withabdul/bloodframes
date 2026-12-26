@@ -15,4 +15,9 @@ All commands: .\bloodframes.exe help
 Keep libEGL.dll, libGLESv2.dll and wgpu_native.dll beside bloodframes.exe.
 WebGL films need the first two, and WebGPU films need the last one.
 
+Documents: the docs folder. Start with docs\film-format.md.
+
+For AI agents: copy skills\bloodframes to the skills folder of your agent, for
+example .claude\skills\bloodframes, and add this folder to your PATH.
+
 License: Apache 2.0, see LICENSE. Work of other people: THIRD_PARTY_NOTICES.

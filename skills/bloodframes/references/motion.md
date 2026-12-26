@@ -111,7 +111,7 @@ three.js (0.170.0 and 0.188.0 are tested):
 
 ## WebGPU
 
-`navigator.gpu`, `webgpu` canvases and `WebGPURenderer` with TSL work. Import `three` and `three/webgpu` from `build/three.webgpu.js`, and `three/tsl` from `build/three.tsl.js`. Call `await renderer.init()` in the module, and draw in `hf-seek` from `event.detail.time`. Do not use `timestamp-query` or external textures.
+`navigator.gpu`, `webgpu` canvases and `WebGPURenderer` with TSL work. Import `three` and `three/webgpu` from `build/three.webgpu.js`, and `three/tsl` from `build/three.tsl.js`. Call `await renderer.init()` in the module, and draw in `hf-seek` from `event.detail.time`. Do not use `timestamp-query` or external textures. Start from [webgpu-dust.html](../examples/webgpu-dust.html).
 
 ## anime.js and Lottie
 

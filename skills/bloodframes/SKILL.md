@@ -69,9 +69,9 @@ Options: `--fps 60` (normal is 30), `--offline` (use only files that are already
 
 ## References
 
-- [film.md](references/film.md): timing, video, sound, nested files, variables. Read it when the film has media or more than one file.
+- [film.md](references/film.md): timing, video, sound, speed ramps, nested files, variables. Read it when the film has media or more than one file.
 - [css.md](references/css.md): what CSS, SVG and HTML do not work, and what to use.
-- [motion.md](references/motion.md): GSAP, canvas, three.js, anime.js and Lottie. Read it before you write a script.
+- [motion.md](references/motion.md): GSAP, canvas, three.js, WebGPU, anime.js and Lottie. Read it before you write a script.
 - [fixes.md](references/fixes.md): findings and pictures that are hard to understand. Read it when a hint is not enough.
 
 ## Examples
@@ -82,3 +82,5 @@ Each one passes `lint` without findings.
 - [kinetic-text.html](examples/kinetic-text.html): GSAP. Words that move, a counter, and changes between scenes.
 - [chart.html](examples/chart.html): canvas 2D. A chart that draws itself from data.
 - [three-scene.html](examples/three-scene.html): three.js. A lit 3D scene with HTML text on top.
+- [liquid-title.html](examples/liquid-title.html): SVG filters with GSAP. Liquid text, drops that join, and film grain.
+- [webgpu-dust.html](examples/webgpu-dust.html): WebGPU with three.js and TSL. 40,000 particles that follow the film time.

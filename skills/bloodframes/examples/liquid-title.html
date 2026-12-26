@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Low tide</title>
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.1/dist/gsap.min.js"></script>
+  <style>
+    body, h1, p { margin: 0; }
+    #film { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: linear-gradient(170deg, #f2b27c, #c9506b 55%, #3a1d4d); color: #fff4e6; font-family: Inter, sans-serif; }
+    #filters { position: absolute; width: 0; height: 0; }
+    .title { position: absolute; left: 0; top: 330px; width: 1920px; text-align: center; font-size: 300px; font-weight: 800; line-height: 1.2; letter-spacing: -0.05em; filter: url(#liquid); }
+    .drops { position: absolute; left: 0; top: 730px; width: 1920px; height: 220px; filter: url(#goo); }
+    .drop { position: absolute; left: 900px; top: 50px; width: 120px; height: 120px; border-radius: 50%; background: #fff4e6; }
+    .note { position: absolute; left: 0; top: 960px; width: 1920px; text-align: center; font-size: 40px; }
+    .grain { position: absolute; inset: 0; filter: url(#grain); mix-blend-mode: overlay; opacity: 0.35; }
+  </style>
+</head>
+<body>
+<div id="film" data-composition-id="main" data-start="0" data-width="1920" data-height="1080" data-duration="5">
+  <svg id="filters">
+    <filter id="liquid" x="-10%" y="-30%" width="120%" height="160%">
+      <feTurbulence id="water" type="fractalNoise" baseFrequency="0.008 0.02" numOctaves="2" seed="4" result="noise"/>
+      <feDisplacementMap id="push" in="SourceGraphic" in2="noise" scale="0" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+    <filter id="goo" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="14"/>
+      <feColorMatrix values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -9"/>
+    </filter>
+    <filter id="grain" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.8" numOctaves="2" seed="9"/>
+      <feColorMatrix type="saturate" values="0"/>
+      <feComponentTransfer><feFuncA type="discrete" tableValues="1"/></feComponentTransfer>
+    </filter>
+  </svg>
+  <h1 class="title">Low tide</h1>
+  <div class="drops"><div class="drop"></div><div class="drop"></div><div class="drop"></div></div>
+  <p class="note">The sea steps back at 6.40</p>
+  <div class="grain"></div>
+</div>
+<script>
+  const tl = gsap.timeline({ paused: true });
+  tl.fromTo("#push", { attr: { scale: 260 } }, { attr: { scale: 0 }, duration: 2, ease: "power3.out" }, 0)
+    .fromTo(".title", { opacity: 0 }, { opacity: 1, duration: 0.6 }, 0)
+    .to(".drop", { x: (i) => (i - 1) * 190, duration: 1.4, ease: "back.out(1.6)" }, 1.2)
+    .from(".note", { opacity: 0, y: 24, duration: 0.7, ease: "power2.out" }, 2)
+    .to(".drop", { x: 0, duration: 0.9, ease: "power2.in" }, 3.6)
+    .to("#push", { attr: { scale: 220 }, duration: 1, ease: "power2.in" }, 4)
+    .to([".title", ".drops", ".note"], { opacity: 0, duration: 0.5 }, 4.5);
+  window.__timelines = window.__timelines || {};
+  window.__timelines["main"] = tl;
+</script>
+</body>
+</html>

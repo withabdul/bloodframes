@@ -13,7 +13,7 @@ trap 'cd / && rm -rf "$work"' EXIT
 "$windows/System32/tar.exe" -xf "$(cygpath -w "$package")" -C "$(cygpath -w "$work")"
 cd "$work/$name"
 
-for file in bloodframes.exe libEGL.dll libGLESv2.dll wgpu_native.dll LICENSE THIRD_PARTY_NOTICES README.txt sample/film.html; do
+for file in bloodframes.exe libEGL.dll libGLESv2.dll wgpu_native.dll LICENSE THIRD_PARTY_NOTICES README.txt sample/film.html docs/film-format.md skills/bloodframes/SKILL.md; do
     [ -s "$file" ] || stop "$file is missing in the package"
 done
 

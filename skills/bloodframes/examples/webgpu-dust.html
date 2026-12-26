@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Dust</title>
+  <script type="importmap">{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.webgpu.js",
+    "three/webgpu": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.webgpu.js",
+    "three/tsl": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.tsl.js"
+  } }</script>
+  <style>
+    body, h1, p { margin: 0; }
+    #film { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: #07090d; color: #f3ead8; font-family: Inter, sans-serif; }
+    canvas { position: absolute; left: 0; top: 0; }
+    .words { position: absolute; left: 130px; bottom: 120px; }
+    h1 { font-size: 150px; font-weight: 700; line-height: 1; letter-spacing: -0.04em; animation: rise 0.9s cubic-bezier(0.16, 1, 0.3, 1) both; }
+    .words p { margin-top: 28px; font-size: 40px; color: #ffb56b; animation: rise 0.9s cubic-bezier(0.16, 1, 0.3, 1) 0.2s both; }
+    @keyframes rise { from { opacity: 0; transform: translateY(50px); } to { opacity: 1; transform: translateY(0); } }
+  </style>
+</head>
+<body>
+<div id="film" data-composition-id="main" data-start="0" data-width="1920" data-height="1080" data-duration="6">
+  <canvas id="stage" width="1920" height="1080"></canvas>
+  <div id="words" class="words" data-start="1" data-duration="5">
+    <h1>A new disc</h1>
+    <p>Forty thousand grains, moved on the GPU</p>
+  </div>
+</div>
+<script type="module">
+  import * as THREE from "three/webgpu";
+  import { color, cos, float, hash, instanceIndex, mix, sin, uniform, vec3 } from "three/tsl";
+
+  const renderer = new THREE.WebGPURenderer({ canvas: document.getElementById("stage"), antialias: true });
+  renderer.setSize(1920, 1080, false);
+  await renderer.init();
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x07090d);
+  const camera = new THREE.PerspectiveCamera(34, 1920 / 1080, 0.1, 100);
+
+  const time = uniform(0);
+  const gather = uniform(0);
+  const distance = hash(instanceIndex).pow(0.7).mul(5.2).add(1.3);
+  const angle = hash(instanceIndex.add(50000)).mul(Math.PI * 2).add(time.mul(1.6).div(distance));
+  const height = hash(instanceIndex.add(100000)).sub(0.5).mul(mix(float(7), distance.mul(0.09), gather));
+
+  const material = new THREE.SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+  material.positionNode = vec3(cos(angle).mul(distance), height, sin(angle).mul(distance));
+  material.scaleNode = hash(instanceIndex.add(150000)).mul(0.022).add(0.008);
+  material.colorNode = mix(color(0xffd9a0), color(0x4a6bff), distance.sub(1.3).div(5.2));
+  material.opacityNode = float(0.55);
+
+  const dust = new THREE.Sprite(material);
+  dust.count = 40000;
+  dust.frustumCulled = false;
+  const sun = new THREE.Mesh(new THREE.SphereGeometry(0.62, 64, 48), new THREE.MeshBasicNodeMaterial({ color: 0xffe2b5 }));
+  const disc = new THREE.Group();
+  disc.add(dust, sun);
+  disc.position.set(1.8, 0.9, 0);
+  disc.rotation.z = -0.22;
+  scene.add(disc);
+
+  const ease = (k) => 1 - (1 - Math.min(1, Math.max(0, k))) ** 3;
+
+  window.addEventListener("hf-seek", (event) => {
+    time.value = event.detail.time;
+    gather.value = ease(event.detail.time / 3.5);
+    camera.position.set(0, 4.6 - event.detail.time * 0.2, 15);
+    camera.lookAt(0, 0, 0);
+    renderer.render(scene, camera);
+  });
+</script>
+</body>
+</html>

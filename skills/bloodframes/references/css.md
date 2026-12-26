@@ -31,4 +31,4 @@ Things that surprise:
 - In `@keyframes`, use the same transform functions in the same order in each frame.
 - SVG `<filter>` with `filter: url(#id)` works: grain, glow, goo and distortion. GSAP can animate its attributes with `attr: {}`. Use `color-interpolation-filters="sRGB"` for colours as in CSS.
 - `feTurbulence` that changes in each frame, `backdrop-filter`, large `blur()` and many shadows work, but make the render slower.
-- Attributes with a spelling mistake give no finding. Look at the snapshot.
+- `lint` finds spelling mistakes in timing attributes such as `data-duration`, but not in most other attributes. Look at the snapshot.
