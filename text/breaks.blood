@@ -1,0 +1,44 @@
+namespace text
+
+const BOX: u32 = 0xfffc
+
+fn is_space(c: u32) -> bool { c == 32 || c == 9 }
+
+fn is_glue(c: u32) -> bool { c == 0xa0 || c == 0x202f || c == 0x2060 || c == 0xfeff || c == 0x200d }
+
+fn is_digit(c: u32) -> bool { c >= 48 && c <= 57 }
+
+fn is_ideograph(c: u32) -> bool {
+    (c >= 0x2e80 && c <= 0x303e) || (c >= 0x3041 && c <= 0x33ff) || (c >= 0x3400 && c <= 0x4dbf) || (c >= 0x4e00 && c <= 0x9fff)
+        || (c >= 0xac00 && c <= 0xd7a3) || (c >= 0xf900 && c <= 0xfaff) || (c >= 0xff00 && c <= 0xff60) || (c >= 0x1f300 && c <= 0x1faff)
+        || (c >= 0x20000 && c <= 0x3fffd)
+}
+
+fn is_opening(c: u32) -> bool {
+    match c {
+        40 | 91 | 123 | 0xab | 0x2018 | 0x201c | 0x3008 | 0x300a | 0x300c | 0x300e | 0x3010 | 0x3014 | 0xff08 | 0xff3b | 0xff5b => true
+        _ => false
+    }
+}
+
+fn cannot_start(c: u32) -> bool {
+    match c {
+        33 | 34 | 39 | 41 | 44 | 46 | 58 | 59 | 63 | 93 | 125 | 37 | 0xbb | 0x2019 | 0x201d | 0x2026 => true
+        0x3001 | 0x3002 | 0x3005 | 0x3009 | 0x300b | 0x300d | 0x300f | 0x3011 | 0x3015 | 0x30fb | 0x30fc => true
+        0x3041 | 0x3043 | 0x3045 | 0x3047 | 0x3049 | 0x3063 | 0x3083 | 0x3085 | 0x3087 => true
+        0x30a1 | 0x30a3 | 0x30a5 | 0x30a7 | 0x30a9 | 0x30c3 | 0x30e3 | 0x30e5 | 0x30e7 => true
+        0xff01 | 0xff09 | 0xff0c | 0xff0e | 0xff1a | 0xff1b | 0xff1f | 0xff3d | 0xff5d => true
+        _ => false
+    }
+}
+
+fn can_break(earlier: u32, last: u32, next: u32) -> bool {
+    if is_space(next) || is_glue(last) || is_glue(next) { return false }
+    if is_space(last) || last == 0x200b { return true }
+    if last == BOX || next == BOX { return true }
+    if cannot_start(next) || is_opening(last) { return false }
+    if last == 45 { return next != 45 && !is_digit(next) && earlier != 0 && !is_space(earlier) && earlier != 45 }
+    if last == 0x2010 || last == 0x2013 { return true }
+    if last == 0x2014 || next == 0x2014 { return last != next }
+    is_ideograph(last) || is_ideograph(next)
+}

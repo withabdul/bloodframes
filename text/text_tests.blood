@@ -1,0 +1,186 @@
+namespace text
+
+fn near(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.02 }
+
+fn look(move families: Vec<str>, size: f64) -> TextStyle { TextStyle { families, size } }
+
+fn line_text(p: Paragraph, line: Line) -> str {
+    let out = std.bytes.Bytes.new()
+    for part in line.parts { out.push_bytes(std.bytes.of_str(p.texts[part.item]).view_of()[part.start..part.end]) }
+    out.to_str() ?? "?"
+}
+
+fn broken(set: FontSet, value: str, width: f64, mode: web.style.WhiteSpace) -> str needs { Shaper } {
+    let p = Paragraph.new(set, [Item.Text { value: value.clone(), style: look(["monospace"], 10.0) }], mode)
+    let rows: Vec<str> = []
+    for line in p.lines(set, width) { rows.push(line_text(p, line)) }
+    std.text.join(rows, "|")
+}
+
+fn tiny(set: FontSet, value: str) -> f64 needs { Shaper } { measure(set, value, look(["Tiny"], 2048.0)) }
+
+test "advances and kerning match the font tables" {
+    provide { Shaper } {
+        let set = FontSet.bundled()
+        let style = look(["Inter"], 16.0)
+        let k = 16.0 / 2048.0
+        assert near(measure(set, "A", style), 1405.0 * k)
+        assert near(measure(set, "AV", style), (1405.0 + 1405.0 - 147.0) * k)
+        assert near(measure(set, "To", style), (1314.0 + 1216.0 - 169.0) * k)
+        assert near(measure(set, "To AV", look(["monospace"], 10.0)), 30.0)
+        let spaced = TextStyle { families: ["Inter"], letter_spacing: 2.0 }
+        assert near(measure(set, "AV", spaced), (1405.0 + 1405.0 - 147.0) * k + 4.0)
+        let m = set.metrics(style)
+        assert near(m.ascent, 1984.0 * k) && near(m.descent, 494.0 * k) && near(m.line_gap, 0.0)
+        assert near(m.x_height, 1111.0 * k) || near(m.x_height, 1118.0 * k)
+        set.close()
+    }
+}
+
+test "every web font format gives the same text" {
+    provide { Shaper, std.sys.Host } {
+        for file in ["tiny.ttf", "tiny.woff", "tiny.woff2"] {
+            let set = FontSet.empty()
+            set.add(FaceSource { family: "Tiny" }, std.sys.Fs.read("text/testdata/$file")?)?
+            assert near(tiny(set, "AV"), 2663.0)
+            assert near(tiny(set, "To"), 2361.0)
+            assert near(tiny(set, "ÉÉ"), 2.0 * tiny(set, "É"))
+            set.close()
+        }
+        let otf = FontSet.empty()
+        otf.add(FaceSource { family: "Tiny" }, std.sys.Fs.read("text/testdata/tiny-cff.otf")?)?
+        assert near(measure(otf, "AV", look(["Tiny"], 1000.0)), 664.0 + 674.0 - 119.0)
+        otf.close()
+    }
+}
+
+fn outline_of(file: str, value: str) -> Vec<web.picture.Step> needs { Shaper, std.sys.Fs } fails { FontError, std.sys.IoError } {
+    let set = FontSet.empty()
+    set.add(FaceSource { family: "Tiny" }, std.sys.Fs.read("text/testdata/$file")?)?
+    let p = Paragraph.new(set, [Item.Text { value: value.clone(), style: look(["Tiny"], 2048.0) }], .Pre)
+    let cache = Outlines.new()
+    let path: Vec<web.picture.Step> = []
+    for line in p.lines(set, 0.0) { for part in line.parts { cache.append(set, part, 0.0, 0.0, mut path) } }
+    set.close()
+    path
+}
+
+fn describe(path: [web.picture.Step]) -> str {
+    let out = std.bytes.Bytes.new()
+    for step in path {
+        match step {
+            .Move { x, y } => out.push_str("M$x,$y ")
+            .Line { x, y } => out.push_str("L$x,$y ")
+            .Quad { cx, cy, x, y } => out.push_str("Q$cx,$cy,$x,$y ")
+            .Cubic { ax, ay, bx, by, x, y } => out.push_str("C$ax,$ay,$bx,$by,$x,$y ")
+            .Close => out.push_str("Z ")
+        }
+    }
+    out.to_str() ?? "?"
+}
+
+test "web font outlines equal the plain font" {
+    provide { Shaper, std.sys.Host } {
+        let plain = describe(outline_of("tiny.ttf", "AVTofiÉ.W-")?)
+        assert plain.len() > 400
+        assert plain == describe(outline_of("tiny.woff", "AVTofiÉ.W-")?)
+        assert plain == describe(outline_of("tiny.woff2", "AVTofiÉ.W-")?)
+        assert outline_of("tiny-cff.otf", "o")?.len() > 6
+    }
+}
+
+test "bad fonts are refused" {
+    provide { Shaper, std.sys.Host } {
+        let set = FontSet.empty()
+        assert (try set.add(FaceSource { family: "x" }, b"not a font at all")) is .Err(.Unreadable)
+        let woff = std.sys.Fs.read("text/testdata/tiny.woff2")?
+        for cut in 45..woff.len() { assert (try set.add(FaceSource { family: "x" }, woff.view_of()[..cut])) is .Err(_) }
+        for at in 0..woff.len() {
+            let hurt = woff.clone()
+            hurt[at] = hurt[at] ^ 0x55
+            let _ = try set.add(FaceSource { family: "x" }, hurt)
+        }
+        set.close()
+    }
+}
+
+test "lines break where css breaks them" {
+    provide { Shaper } {
+        let set = FontSet.bundled()
+        assert broken(set, "  one   two\n three  ", 42.0, .Normal) == "one two|three"
+        assert broken(set, "one two three", 42.0, .NoWrap) == "one two three"
+        assert broken(set, "a  b\r\nc", 6.0, .Pre) == "a  b|c"
+        assert broken(set, "a  b\n\nc", 6.0, .PreWrap) == "a|b||c"
+        assert broken(set, "unbreakable x", 20.0, .Normal) == "unbreakable|x"
+        assert broken(set, "well-known -5 a—b", 6.0, .Normal) == "well-|known|-5|a|—|b"
+        assert broken(set, "a\u{a0}b c", 6.0, .Normal) == "a\u{a0}b|c"
+        set.close()
+    }
+}
+
+test "content widths and mixed items" {
+    provide { Shaper } {
+        let set = FontSet.bundled()
+        let small = look(["monospace"], 10.0)
+        let items: Vec<Item> = [
+            .Text { value: "ab ", style: small.clone() }
+            .Text { value: " cde", style: look(["monospace"], 20.0) }
+            .Box { width: 50.0 }
+            .Text { value: "f", style: small.clone() }
+            .Break
+            .Text { value: " g", style: small.clone() }
+        ]
+        let p = Paragraph.new(set, items, .Normal)
+        assert near(p.min_content(), 50.0)
+        assert near(p.max_content(), 18.0 + 36.0 + 50.0 + 6.0)
+        let lines = p.lines(set, 104.0)
+        assert lines.len() == 3
+        assert near(lines[0].width, 104.0) && !lines[0].forced && lines[0].parts.len() == 3
+        assert near(lines[0].parts[1].x, 18.0) && lines[0].parts[2].is_box
+        assert lines[1].forced && lines[2].parts[0].start == 0
+        assert p.lines(set, p.max_content()).len() == 2
+        set.close()
+    }
+}
+
+test "missing families and glyphs are reported once" {
+    provide { Shaper } {
+        let set = FontSet.bundled()
+        let style = look(["Nope", "serif"], 16.0)
+        let p = Paragraph.new(set, [Item.Text { value: "hi 😀😀 漢", style }], .Normal)
+        assert p.notices.len() == 3
+        assert p.notices[0] == Notice.MissingFamily { family: "Nope" }
+        assert p.notices[1] == Notice.MissingGlyph { codepoint: 0x1f600 }
+        assert p.notices[2] == Notice.MissingGlyph { codepoint: 0x6f22 }
+        set.close()
+    }
+}
+
+test "faces are chosen by family weight and slope" {
+    provide { Shaper, std.sys.Host } {
+        let set = FontSet.bundled()
+        let bytes = std.sys.Fs.read("text/testdata/tiny.ttf")?
+        for weight in [300u64, 700] { set.add(FaceSource { family: "Tiny", weight_min: weight, weight_max: weight }, bytes)? }
+        let light = set.resolve(TextStyle { families: ["tiny"], weight: 500 }).looks
+        assert set.face(light[0]).weight_min == 300 && set.face(light[1]).family == SANS
+        let bold = set.resolve(TextStyle { families: ["Tiny"], weight: 600, italic: true }).looks
+        assert set.face(bold[0]).weight_min == 700 && bold[0].flags == SLANT
+        let mono = set.resolve(TextStyle { families: ["monospace"], weight: 900, italic: true }).looks
+        assert set.face(mono[0]).family == MONO && set.face(mono[0]).italic && mono[0].weight == 800
+        let thin = measure(set, "Hamburg", TextStyle { families: ["Inter"], weight: 100 })
+        let black = measure(set, "Hamburg", TextStyle { families: ["Inter"], weight: 900 })
+        assert black > thin + 4.0
+        set.close()
+    }
+}
+
+test "parallel workers share one font set" {
+    provide { Shaper, std.tasks.PoolTasks } {
+        let set = FontSet.bundled()
+        let style = look(["serif"], 24.0)
+        let expected = measure(set, "Parallel office affairs", style)
+        let widths = std.tasks.par_map_dynamic([i for i in 0..200u64], 1, { _ => measure(set, "Parallel office affairs", style) })
+        for width in widths { assert width == expected }
+        set.close()
+    }
+}

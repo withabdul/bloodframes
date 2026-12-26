@@ -1,0 +1,354 @@
+namespace text
+
+const STRIDE: u64 = 6
+const TAB_SPACES: f64 = 8.0
+const SLACK: f64 = 0.01
+
+pub enum Item {
+    Text { value: str, style: TextStyle }
+    Box { width: f64 }
+    Break
+}
+
+@derive(Eq, Show)
+pub enum Notice {
+    MissingFamily { family: str }
+    MissingGlyph { codepoint: u32 }
+    ColorGlyph { codepoint: u32 }
+}
+
+@derive(Copy)
+pub struct Glyph { id: u32, x: f64, y: f64, advance: f64, at: u64, space: bool }
+
+pub struct Part { item: u64, look: Look, size: f64, x: f64, width: f64, start: u64, end: u64, is_box: bool, glyphs: Vec<Glyph> }
+
+pub struct Line { width: f64, forced: bool, parts: Vec<Part> }
+
+@derive(Copy)
+struct Shaped { id: u32, at: u64, advance: f64, dx: f64, dy: f64, joined: bool }
+
+struct Run { item: u64, look: Look, size: f64, spacing: f64, start: u64, glyphs: Vec<Shaped> }
+
+@derive(Copy, Eq)
+enum Shape { Word, Space, Tab, Newline, Box }
+
+@derive(Copy)
+struct Cluster { shape: Shape, item: u64, at: u64, end: u64, width: f64, run: u64, first: u64, last: u64, break_after: bool }
+
+@derive(Copy)
+struct Cut { from: u64, to: u64, width: f64, forced: bool }
+
+pub struct Paragraph {
+    texts: Vec<str>
+    notices: Vec<Notice>
+    priv runs: Vec<Run>
+    priv clusters: Vec<Cluster>
+    priv keeps_spaces: bool
+}
+
+@derive(Copy)
+struct Span { look: Look, script: u32, start: u64, end: u64 }
+
+fn collapses(mode: web.style.WhiteSpace) -> bool { mode is .Normal | .NoWrap }
+
+fn wraps(mode: web.style.WhiteSpace) -> bool { mode is .Normal | .PreWrap }
+
+fn tidy(value: str, mode: web.style.WhiteSpace, mut after_space: bool) -> str {
+    let out = std.bytes.Bytes.with_capacity(value.len())
+    let previous: u8 = 0
+    for b in std.bytes.of_str(value) {
+        if collapses(mode) {
+            let blank = b == 32 || (b >= 9 && b <= 13)
+            if !blank { out.push_byte(b) } else if !after_space { out.push_byte(32) }
+            after_space = blank
+        } else if b == 13 { out.push_byte(10) } else if !(b == 10 && previous == 13) { out.push_byte(b) }
+        previous = b
+    }
+    out.to_str() ?? ""
+}
+
+fn is_ignorable(c: u32) -> bool {
+    c < 32 || (c >= 0x7f && c < 0xa0) || c == 0xad || (c >= 0x200b && c <= 0x200f) || (c >= 0x202a && c <= 0x202e) || (c >= 0x2060 && c <= 0x206f)
+        || (c >= 0xfe00 && c <= 0xfe0f) || c == 0xfeff
+}
+
+fn find_look(set: FontSet, looks: [Look], codepoint: u32) -> Option<Look> needs { Shaper } {
+    for look in looks { if Shaper.glyph(set.face(look).handle, codepoint) != 0 { return .Some(look) } }
+    .None
+}
+
+fn note(mut notices: Vec<Notice>, move notice: Notice) { if !notices.contains(notice) { notices.push(move notice) } }
+
+fn split_spans(set: FontSet, text: str, from: u64, to: u64, looks: [Look], mut notices: Vec<Notice>) -> Vec<Span> needs { Shaper } {
+    let spans: Vec<Span> = []
+    let at = from
+    while at < to {
+        let end = std.num.min(std.text.next_grapheme(text, at), to)
+        let c = std.text.decode_char(text, at).c
+        let script = Shaper.script(c)
+        let found = find_look(set, looks, c)
+        if found is .Some(look) {
+            if set.face(look).color && is_ideograph(c) { note(mut notices, .ColorGlyph { codepoint: c }) }
+        } else if !is_ignorable(c) { note(mut notices, .MissingGlyph { codepoint: c }) }
+        let look = found ?? (if spans.is_empty() { looks[0] } else { spans[spans.len() - 1].look })
+        let joins = !spans.is_empty() && spans[spans.len() - 1].look == look
+            && (script == 0 || spans[spans.len() - 1].script == 0 || spans[spans.len() - 1].script == script)
+        if joins {
+            let last = spans.len() - 1
+            spans[last].end = end
+            if script != 0 { spans[last].script = script }
+        } else { spans.push(Span { look, script, start: at, end }) }
+        at = end
+    }
+    spans
+}
+
+fn shape(set: FontSet, look: Look, text: [u8], base: u64, size: f64, spacing: f64) -> Vec<Shaped> needs { Shaper } {
+    let face = set.face(look)
+    let rows = Vec.filled<i32>((text.len() + 8) * STRIDE, 0)
+    let count = Shaper.shape(face.handle, look.weight, look.optical, look.flags, text, mut rows)
+    if count * STRIDE > rows.len() {
+        rows = Vec.filled<i32>(count * STRIDE, 0)
+        let _ = Shaper.shape(face.handle, look.weight, look.optical, look.flags, text, mut rows)
+    }
+    let k = size / (face.units * UNIT)
+    let glyphs = Vec.with_capacity<Shaped>(count)
+    for i in 0..count {
+        let r = i * STRIDE
+        let ends_cluster = i + 1 == count || rows[r + STRIDE + 1] != rows[r + 1]
+        glyphs.push(Shaped {
+            id: rows[r].to_u32()
+            at: base + rows[r + 1].to_u64()
+            advance: rows[r + 2].to_f64() * k + (if ends_cluster { spacing } else { 0.0 })
+            dx: rows[r + 3].to_f64() * k
+            dy: -rows[r + 4].to_f64() * k
+            joined: rows[r + 5] != 0
+        })
+    }
+    glyphs
+}
+
+fn Paragraph.add_run(mut p: Paragraph, run: Run, end: u64) {
+    let index = p.runs.len()
+    let text = p.texts[run.item].clone()
+    let found: Vec<Cluster> = []
+    let count = run.glyphs.len()
+    let first: u64 = 0
+    while first < count {
+        let last = first + 1
+        let width = run.glyphs[first].advance
+        while last < count && run.glyphs[last].at == run.glyphs[first].at {
+            width += run.glyphs[last].advance
+            last += 1
+        }
+        let at = run.glyphs[first].at
+        found.push(Cluster { shape: if text.byte(at) == 32 { .Space } else { .Word }, item: run.item, at, end, width, run: index, first, last, break_after: false })
+        first = last
+    }
+    if found.len() > 1 && found[0].at > found[1].at { found.reverse() }
+    for i in 1..found.len() { found[i - 1].end = found[i].at }
+    p.clusters.append_copy(found)
+}
+
+fn mark(shape: Shape, item: u64, at: u64, end: u64, width: f64) -> Cluster {
+    Cluster { shape, item, at, end, width, run: 0, first: 0, last: 0, break_after: false }
+}
+
+fn Paragraph.add_text(mut p: Paragraph, set: FontSet, item: u64, style: TextStyle, mut notices: Vec<Notice>) needs { Shaper } {
+    let choice = set.resolve(style)
+    for family in choice.missing { note(mut notices, .MissingFamily { family: family.clone() }) }
+    if choice.looks.is_empty() { return }
+    let text = p.texts[item].clone()
+    let bytes = std.bytes.of_str(text)
+    let at: u64 = 0
+    while at < bytes.len() {
+        if bytes[at] == 10 {
+            p.clusters.push(mark(.Newline, item, at, at + 1, 0.0))
+            at += 1
+            continue
+        }
+        if bytes[at] == 9 {
+            let space = shape(set, choice.looks[0], b" ", 0, style.size, style.letter_spacing)
+            p.clusters.push(mark(.Tab, item, at, at + 1, space[0].advance * TAB_SPACES))
+            at += 1
+            continue
+        }
+        let end = at
+        while end < bytes.len() && bytes[end] != 10 && bytes[end] != 9 { end += 1 }
+        for span in split_spans(set, text, at, end, choice.looks, mut notices) {
+            let glyphs = shape(set, span.look, bytes.view_of()[span.start..span.end], span.start, style.size, style.letter_spacing)
+            let run = Run { item, look: span.look, size: style.size, spacing: style.letter_spacing, start: span.start, glyphs }
+            p.add_run(run, span.end)
+            p.runs.push(move run)
+        }
+        at = end
+    }
+}
+
+fn Paragraph.first_char(p: Paragraph, c: Cluster) -> u32 {
+    if c.shape == .Box { return BOX }
+    std.text.decode_char(p.texts[c.item], c.at).c
+}
+
+fn Paragraph.last_char(p: Paragraph, c: Cluster) -> u32 {
+    if c.shape == .Box { return BOX }
+    let last: u32 = 0
+    let at = c.at
+    while at < c.end {
+        let d = std.text.decode_char(p.texts[c.item], at)
+        let code: u32 = d.c
+        if !(code >= 0xfe00 && code <= 0xfe0f) { last = code }
+        at += d.len
+    }
+    last
+}
+
+fn Paragraph.find_breaks(mut p: Paragraph) {
+    let earlier: u32 = 0
+    for i in 1..p.clusters.len() {
+        let before = p.clusters[i - 1]
+        let after = p.clusters[i]
+        if before.shape == .Newline || after.shape == .Newline {
+            earlier = 0
+            continue
+        }
+        let last = p.last_char(before)
+        p.clusters[i - 1].break_after = can_break(earlier, last, p.first_char(after))
+        earlier = last
+    }
+}
+
+pub fn Paragraph.new(set: FontSet, items: [Item], mode: web.style.WhiteSpace) -> Paragraph needs { Shaper } {
+    let p = Paragraph { texts: [], notices: [], runs: [], clusters: [], keeps_spaces: !collapses(mode) }
+    let notices: Vec<Notice> = []
+    let after_space = true
+    let index: u64 = 0
+    for item in items {
+        match item {
+            .Text { value, style } => {
+                p.texts.push(tidy(value, mode, mut after_space))
+                p.add_text(set, index, style, mut notices)
+            }
+            .Box { width } => {
+                p.texts.push("")
+                p.clusters.push(mark(.Box, index, 0, 0, width))
+                after_space = false
+            }
+            .Break => {
+                p.texts.push("")
+                p.clusters.push(mark(.Newline, index, 0, 0, 0.0))
+                after_space = true
+            }
+        }
+        index += 1
+    }
+    p.notices = move notices
+    if wraps(mode) { p.find_breaks() }
+    p
+}
+
+fn hangs(shape: Shape) -> bool { shape == .Space || shape == .Tab }
+
+fn Paragraph.cut(p: Paragraph, from: u64, to: u64, forced: bool) -> Cut {
+    let end = to
+    if !(p.keeps_spaces && forced) { while end > from && hangs(p.clusters[end - 1].shape) { end -= 1 } }
+    let width: f64 = 0.0
+    for i in from..end { width += p.clusters[i].width }
+    Cut { from, to: end, width, forced }
+}
+
+fn Paragraph.wrap(p: Paragraph, limit: f64) -> Vec<Cut> {
+    let cuts: Vec<Cut> = []
+    let from: u64 = 0
+    let can_cut: Option<u64> = .None
+    let width: f64 = 0.0
+    let i: u64 = 0
+    while i < p.clusters.len() {
+        let c = p.clusters[i]
+        if c.shape == .Newline {
+            cuts.push(p.cut(from, i, true))
+            from = i + 1
+            can_cut = .None
+            width = 0.0
+            i += 1
+            continue
+        }
+        if !hangs(c.shape) && width + c.width > limit + SLACK && can_cut is .Some(at) {
+            cuts.push(p.cut(from, at, false))
+            from = at
+            can_cut = .None
+            width = 0.0
+            i = at
+            continue
+        }
+        width += c.width
+        i += 1
+        if c.break_after { can_cut = .Some(i) }
+    }
+    if from < p.clusters.len() { cuts.push(p.cut(from, p.clusters.len(), true)) }
+    cuts
+}
+
+fn widest(cuts: [Cut]) -> f64 {
+    let most = 0.0
+    for cut in cuts { most = std.f64.max(most, cut.width) }
+    most
+}
+
+pub fn Paragraph.min_content(p: Paragraph) -> f64 { widest(p.wrap(0.0)) }
+
+pub fn Paragraph.max_content(p: Paragraph) -> f64 { widest(p.wrap(std.f64.INFINITY)) }
+
+fn Paragraph.part(p: Paragraph, set: FontSet, from: u64, to: u64, x: f64) -> Part needs { Shaper } {
+    let a = p.clusters[from]
+    let z = p.clusters[to - 1]
+    let run = p.runs[a.run]
+    let first = std.num.min(a.first, z.first)
+    let last = std.num.max(a.last, z.last)
+    let text = std.bytes.of_str(p.texts[a.item])
+    let torn = (first > 0 && run.glyphs[first].joined) || (last < run.glyphs.len() && run.glyphs[last].joined)
+    let shaped = if torn {
+        shape(set, run.look, text.view_of()[a.at..z.end], a.at, run.size, run.spacing)
+    } else { run.glyphs.slice(first, last) }
+    let glyphs = Vec.with_capacity<Glyph>(shaped.len())
+    let pen = 0.0
+    for g in shaped {
+        glyphs.push(Glyph { id: g.id, x: pen + g.dx, y: g.dy, advance: g.advance, at: g.at, space: text[g.at] == 32 })
+        pen += g.advance
+    }
+    Part { item: a.item, look: run.look, size: run.size, x, width: pen, start: a.at, end: z.end, is_box: false, glyphs }
+}
+
+fn Paragraph.line(p: Paragraph, set: FontSet, cut: Cut) -> Line needs { Shaper } {
+    let parts: Vec<Part> = []
+    let pen = 0.0
+    let i = cut.from
+    while i < cut.to {
+        let c = p.clusters[i]
+        if c.shape == .Box {
+            parts.push(Part { item: c.item, look: Look { face: 0, weight: 0, optical: 0, flags: 0 }, size: 0.0, x: pen, width: c.width, start: 0, end: 0, is_box: true, glyphs: [] })
+        }
+        if c.shape == .Box || c.shape == .Tab {
+            pen += c.width
+            i += 1
+            continue
+        }
+        let end = i + 1
+        while end < cut.to && p.clusters[end].run == c.run && (p.clusters[end].shape is .Word | .Space) { end += 1 }
+        let part = p.part(set, i, end, pen)
+        pen += part.width
+        parts.push(move part)
+        i = end
+    }
+    Line { width: pen, forced: cut.forced, parts }
+}
+
+pub fn Paragraph.lines(p: Paragraph, set: FontSet, width: f64) -> Vec<Line> needs { Shaper } {
+    let lines: Vec<Line> = []
+    for cut in p.wrap(width) { lines.push(p.line(set, cut)) }
+    lines
+}
+
+pub fn measure(set: FontSet, value: str, style: TextStyle) -> f64 needs { Shaper } {
+    Paragraph.new(set, [Item.Text { value: value.clone(), style: style.clone() }], .Pre).max_content()
+}

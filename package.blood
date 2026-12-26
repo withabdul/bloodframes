@@ -2,8 +2,16 @@ Package {
     name: "bloodframes"
     version: "0.1.0"
     entry: "bloodframes.main"
+    ffi: .Some { value: Ffi {
+        symbols: ["bftext_*"]
+        common: Link {
+            c_sources: ["text/shim/shaper.cc", "text/shim/fonts.c"]
+            c_flags: ["-w"]
+        }
+    } }
     deps: [
         Dep { name: "motion", source: .Blood, caps: [] }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "brotli", source: .Blood }
     ]
 }
