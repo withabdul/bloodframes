@@ -549,8 +549,16 @@ fn Page.check_button(mut page: Page, node: u64) {
 
 const VAR_BYTES: u64 = 48
 const MOST_STYLE_TEXT: u64 = 134217728
+const TEXT_FULL: u64 = std.u64.MAX
+
+fn Page.drop_decls(mut page: Page, node: u64) {
+    page.vars_from[node] = node
+    page.vars[node] = Map.new<str, str>()
+    page.decls[node] = []
+}
 
 fn Page.resolve_decls(mut page: Page, node: u64, parent: Option<u64>) {
+    if page.text_total == TEXT_FULL { return page.drop_decls(node) }
     let collected = page.collect(node)
     let above = if parent is .Some(p) { page.vars_from[p] } else { node }
     let has_vars = false
@@ -586,11 +594,8 @@ fn Page.resolve_decls(mut page: Page, node: u64, parent: Option<u64>) {
     page.text_held[node] = held
     if page.text_total > MOST_STYLE_TEXT {
         page.add_finding(finding(.Error, "style-memory", "The CSS values of all elements together have more than ${MOST_STYLE_TEXT >> 20} MB of text. Use short values, and put large pictures in files", page.file, page.document.nodes[node].line))
-        page.text_total -= held
-        page.text_held[node] = 0
-        page.vars[node] = Map.new<str, str>()
-        page.matched[node] = .Some([])
-        return
+        page.text_total = TEXT_FULL
+        return page.drop_decls(node)
     }
     page.decls[node] = move out
 }

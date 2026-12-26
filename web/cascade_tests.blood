@@ -233,9 +233,10 @@ fn page_side(size: web.style.Length) -> f64 { if size is .Px(v) { v } else { -1.
 
 test "style values have a memory limit" {
     let long = std.text.repeat("a", 60000)
-    let page = page_of("i { --x: $long; --y: var(--x) var(--x); --z: var(--n) }", std.text.repeat("<i style='--n: 1'></i>", 3000))
+    let page = page_of("i { --x: $long; --y: var(--x) var(--x); --z: var(--n) }", std.text.repeat("<i style='--n: 1'></i>", 20000))
+    let start = std.perf.now_ns()
     let _ = page.at(0.0)
-    assert codes(page).contains("style-memory")
+    assert codes(page) == ["style-memory"] && std.perf.now_ns() - start < 4_000_000_000
 }
 
 fn sized(attributes: str, before: str, after: str) -> Page {
