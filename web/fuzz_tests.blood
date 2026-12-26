@@ -1,0 +1,111 @@
+namespace web.fuzz
+
+const PROPERTIES: [str; 74] = [
+    "width", "height", "min-width", "min-height", "max-width", "max-height", "margin", "padding", "inset", "left", "top", "right", "bottom", "border", "border-width", "border-radius"
+    "border-top", "border-color", "display", "position", "overflow", "flex", "flex-direction", "flex-wrap", "flex-basis", "flex-grow", "flex-shrink", "gap", "align-items", "align-self"
+    "align-content", "justify-content", "justify-items", "place-items", "order", "z-index", "opacity", "visibility", "isolation", "mix-blend-mode", "transform", "translate", "rotate", "scale"
+    "transform-origin", "filter", "box-shadow", "text-shadow", "color", "background", "background-color", "background-image", "background-size", "background-position", "background-repeat"
+    "background-clip", "font", "font-size", "font-weight", "font-family", "line-height", "letter-spacing", "white-space", "text-transform", "text-align", "text-decoration", "fill", "stroke"
+    "stroke-width", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "animation", "content"
+]
+
+const NUMBERS: [str; 26] = [
+    "0", "1", "-1", "0.5", ".001", "2", "7", "30", "100", "-40", "999", "1e4", "-1e4", "1e9", "1e30", "-1e30", "1e300", "1e999", "1e-30", "1e-300", "33554432", "65536", "-0", "1.5", "360", "0.0001"
+]
+
+const UNITS: [str; 14] = ["px", "px", "px", "%", "%", "em", "rem", "vw", "vh", "deg", "turn", "s", "", ""]
+
+const WORDS: [str; 62] = [
+    "auto", "none", "normal", "inherit", "initial", "unset", "block", "inline", "inline-block", "flex", "grid", "static", "relative", "absolute", "hidden", "visible", "row", "column"
+    "row-reverse", "column-reverse", "wrap", "center", "stretch", "baseline", "space-between", "space-around", "space-evenly", "flex-end", "multiply", "screen", "plus-lighter", "red", "#0f08"
+    "rgba(1,2,3,.5)", "transparent", "currentcolor", "solid", "inset", "text", "cover", "contain", "repeat", "no-repeat", "top", "left", "uppercase", "capitalize", "justify", "pre", "nowrap"
+    "pre-wrap", "round", "evenodd", "underline", "infinite", "both", "alternate", "k 1s", "monospace", "\"é😀\"", "bold", "/"
+]
+
+const CALLS: [str; 30] = [
+    "calc(", "min(", "max(", "clamp(", "translate(", "translateX(", "scale(", "scaleX(", "rotate(", "skew(", "matrix(", "blur(", "brightness(", "contrast(", "saturate(", "grayscale(", "linear-gradient("
+    "radial-gradient(", "linear-gradient(red, blue ", "radial-gradient(circle at 50% 50%, red, ", "radial-gradient(closest-side at 0 0, #fff, ", "url(", "rgb(", "hsl(", "var(--a, ", "var(--b", "cubic-bezier(", "steps(", "attr(", "("
+]
+
+const TAGS: [str; 22] = ["div", "div", "div", "p", "span", "b", "svg", "g", "path", "rect", "circle", "line", "polygon", "ellipse", "img", "br", "ul", "li", "h1", "table", "canvas", "wbr"]
+
+const ATTRIBUTES: [str; 20] = ["class", "id", "d", "points", "x", "y", "width", "height", "r", "cx", "rx", "x1", "y2", "viewBox", "transform", "pathLength", "preserveAspectRatio", "fill", "stroke", "stroke-width"]
+
+const PATHS: [str; 12] = ["M0 0L10 10", "M5 5h20v20z", "M0 0C1 2 3 4 5 6", "A5 5 0 0 1 10 10", "M1 1a9 4 30 1 0 5 5", "Q", "M0 0", "Z", "M1e30 0L-1e30 5", "m1-1.5.5", "M0 0A0 0 0 11 5 5", "T"]
+
+const SELECTORS: [str; 16] = ["div", ".a", "#a", "*", "p > b", "div div", ".a + .b", "div ~ p", ":first-child", ":nth-child(2n+1)", ":not(.a)", ":is(div, .b)", "[x]", "div::before", ".b::after", "svg *"]
+
+fn pick(mut r: noise.Rng, from: [str]) -> str { from[std.num.min((r.next() * from.len().to_f64()).to_u64(), from.len() - 1)].clone() }
+
+fn value(mut r: noise.Rng, depth: u64) -> str {
+    let out = ""
+    let count: u64 = if r.next() < 0.6 { 1 } else { 1 + (r.next() * 4.0).to_u64() }
+    for i in 0..count {
+        if i > 0 { out.push(if r.next() < 0.25 { ", " } else { " " }) }
+        let kind = r.next()
+        if kind < 0.5 { out.push("${pick(mut r, NUMBERS)}${pick(mut r, UNITS)}") } else if kind < 0.8 || depth == 0 { out.push(pick(mut r, WORDS)) } else {
+            out.push("${pick(mut r, CALLS)}${value(mut r, depth - 1)}${if r.next() < 0.97 { ")" } else { "" }}")
+        }
+        if r.next() < 0.05 { out.push(pick(mut r, [" + 1px", " * 2", " / 0", " - 5%", "!important", "\\", ";"])) }
+    }
+    out
+}
+
+fn declarations(mut r: noise.Rng, count: u64) -> str {
+    let out = ""
+    for _ in 0..count { out.push("${pick(mut r, PROPERTIES)}: ${value(mut r, 2)}; ") }
+    out
+}
+
+fn sheet(mut r: noise.Rng) -> str {
+    let out = ":root { --a: ${value(mut r, 1)}; --b: ${value(mut r, 1)} } @keyframes k { from { ${declarations(mut r, 3)} } 40% { ${declarations(mut r, 3)} } to { ${declarations(mut r, 3)} } } "
+    for _ in 0..6u64 { out.push("${pick(mut r, SELECTORS)} { ${declarations(mut r, 4)} } ") }
+    out
+}
+
+fn markup(mut r: noise.Rng, depth: u64, mut out: str) {
+    for _ in 0..1 + (r.next() * 3.0).to_u64() {
+        let tag = pick(mut r, TAGS)
+        out.push("<$tag style='${declarations(mut r, 2)}'")
+        for _ in 0..3u64 {
+            let name = pick(mut r, ATTRIBUTES)
+            let text = if name == "d" { "${pick(mut r, PATHS)}${pick(mut r, PATHS)}" } else if name == "class" || name == "id" { pick(mut r, ["a", "b", "a b"]) } else if name == "viewBox" || name == "points" { "${pick(mut r, NUMBERS)} ${pick(mut r, NUMBERS)} ${pick(mut r, NUMBERS)} ${pick(mut r, NUMBERS)}" } else { value(mut r, 1) }
+            out.push(" $name=\"${text.replace("\"", "")}\"")
+        }
+        out.push(if r.next() < 0.1 { "/>" } else { ">" })
+        if r.next() < 0.6 { out.push(pick(mut r, ["word", "two words", "é😀 \u{200b}x", "&lt;&#0;", "a\nb", "\u{ad}", "<", "</q>"])) }
+        if depth > 0 { markup(mut r, depth - 1, mut out) }
+        if r.next() < 0.95 { out.push("</$tag>") }
+    }
+}
+
+fn render(html: str, t: f64, fonts: text.FontSet) -> u64 needs { text.Shaper } {
+    let parsed = web.markup.parse(html, "f.html")
+    let sheets: Vec<web.css.Sheet> = []
+    for source in web.cascade.sheet_sources(parsed.document) {
+        if source is .Embedded { text: css, line } { sheets.push(web.css.Sheet.parse(css, "f.html", line)) }
+    }
+    let page = web.cascade.Page.new(parsed.document, "f.html", sheets, Map.new<u64, f64>())
+    let styles = page.at(t)
+    let naturals = Map.new<u64, web.box.Natural>()
+    for node in page.order { if page.document.tag(node) == "img" { naturals.insert(node, web.box.Natural { width: 20.0, height: 10.0 }) } }
+    let tree = web.layout.arrange(page, styles, fonts, naturals)
+    let outlines = text.Outlines.new()
+    let shelf = web.compose.Shelf.new()
+    let picture = web.compose.compose(web.compose.Scene { document: page.document, styles, tree, fonts, shelf }, 64, 48, mut outlines)
+    web.paint.paint(picture, []).px.len()
+}
+
+test "random pages render without a trap" (seed: u64) {
+    provide { text.Shaper } {
+        let fonts = text.FontSet.bundled()
+        let r = noise.Rng.new(seed.to_u32() + 1)
+        for _ in 0..6u64 {
+            let body = ""
+            markup(mut r, 3, mut body)
+            let html = "<style>${sheet(mut r)}</style><body><div data-composition-id=m data-width=64 data-height=48 data-duration=2>$body</div></body>"
+            for t in [0.0f64, 0.7] { assert render(html, t, fonts) == 12288 }
+        }
+        fonts.close()
+    }
+}

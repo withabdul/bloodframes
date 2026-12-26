@@ -5,7 +5,15 @@ struct Kernel { reach: u64, edge: f32, scale: f32 }
 
 struct Plane { w: u64, h: u64, px: Vec<f32> }
 
+const MOST_SIGMA: f64 = 1000.0
+const MOST_SHADOW_SIGMA: f64 = 1000000.0
+
 fn shrink_for(sigma: f64) -> u64 {
+    if sigma >= 640.0 {
+        let shrink: u64 = 32
+        while sigma >= shrink.to_f64() * 40.0 { shrink *= 2 }
+        return shrink
+    }
     if sigma >= 40.0 { 16 } else if sigma >= 20.0 { 8 } else if sigma >= 10.0 { 4 } else if sigma >= 5.0 { 2 } else { 1 }
 }
 
@@ -161,7 +169,7 @@ fn tint_image(mut img: canvas.Image, t: Tint) {
 
 fn apply_filter(mut img: canvas.Image, filter: web.style.Filter, scale: f64) {
     match filter {
-        .Blur(sigma) => blur_image(mut img, sigma * scale)
+        .Blur(sigma) => blur_image(mut img, std.f64.min(sigma * scale, MOST_SIGMA))
         .Brightness(k) => tint_image(mut img, gain(std.f64.max(k, 0.0), 0.0))
         .Contrast(k) => tint_image(mut img, gain(std.f64.max(k, 0.0), 0.5 - 0.5 * std.f64.max(k, 0.0)))
         .Saturate(k) => tint_image(mut img, saturation(std.f64.max(k, 0.0)))
@@ -172,5 +180,5 @@ fn apply_filter(mut img: canvas.Image, filter: web.style.Filter, scale: f64) {
 fn blur_reach(filters: [web.style.Filter], scale: f64) -> f64 {
     let square: f64 = 0.0
     for filter in filters { if filter is .Blur(sigma) { square += sigma * sigma } }
-    std.f64.ceil(std.f64.sqrt(square) * scale * 3.0)
+    std.f64.ceil(std.f64.min(std.f64.sqrt(square) * scale, MOST_SIGMA) * 3.0)
 }

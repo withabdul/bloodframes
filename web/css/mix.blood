@@ -30,9 +30,24 @@ fn mix_length(a: web.style.Length, b: web.style.Length, k: f64) -> web.style.Len
     .Calc { px: blend(from.0, to.0, k), percent: blend(from.1, to.1, k) }
 }
 
-fn mix_optional(a: Option<f64>, b: Option<f64>, k: f64) -> Option<f64> {
-    if a is .Some(x) && b is .Some(y) { return .Some(blend(x, y, k)) }
-    if k < 0.5 { a } else { b }
+fn mix_size(a: web.style.Length, b: web.style.Length, k: f64) -> web.style.Length {
+    match mix_length(a, b, k) {
+        .Px(v) => .Px(std.f64.max(v, 0.0))
+        .Percent(v) => .Percent(std.f64.max(v, 0.0))
+        other => other
+    }
+}
+
+fn leading(d: Draft) -> Option<f64> { if d.line_factor is .Some(factor) { .Some(factor * d.style.font_size) } else { d.style.line_height } }
+
+fn Draft.mix_leading(mut d: Draft, a: Draft, b: Draft, k: f64) {
+    let near = if k < 0.5 { a } else { b }
+    d.line_factor = near.line_factor
+    d.style.line_height = near.style.line_height
+    if a.line_factor is .Some(x) && b.line_factor is .Some(y) { d.line_factor = .Some(std.f64.max(blend(x, y, k), 0.0)) } else if leading(a) is .Some(x) && leading(b) is .Some(y) {
+        d.line_factor = .None
+        d.style.line_height = .Some(std.f64.max(blend(x, y, k), 0.0))
+    }
 }
 
 fn mix_paint(a: Option<web.style.Rgba>, b: Option<web.style.Rgba>, k: f64) -> Option<web.style.Rgba> {
@@ -186,27 +201,30 @@ fn mix_matrix(from: canvas.Affine, to: canvas.Affine, k: f64) -> canvas.Affine {
         .then(canvas.Affine { a: blend(p.sx, q.sx, k), d: blend(p.sy, q.sy, k) })
 }
 
-fn pairs_match(a: [web.style.Transform], b: [web.style.Transform]) -> bool {
-    for i in 0..std.num.min(a.len(), b.len()) { if mix_transform(a[i], b[i], 0.0).is_none() { return false } }
-    true
+fn shared_start(a: [web.style.Transform], b: [web.style.Transform]) -> u64 {
+    let least = std.num.min(a.len(), b.len())
+    for i in 0..least { if mix_transform(a[i], b[i], 0.0).is_none() { return i } }
+    std.num.max(a.len(), b.len())
 }
 
 pub fn transforms_match(a: [web.style.Transform], b: [web.style.Transform]) -> bool {
-    pairs_match(a, b) || (matrix_of(a).is_some() && matrix_of(b).is_some())
+    let same = shared_start(a, b)
+    same >= a.len() || same >= b.len() || (matrix_of(a[same..a.len()]).is_some() && matrix_of(b[same..b.len()]).is_some())
 }
 
 fn mix_transforms(a: [web.style.Transform], b: [web.style.Transform], k: f64) -> Vec<web.style.Transform> {
-    if pairs_match(a, b) {
-        let out: Vec<web.style.Transform> = []
-        for i in 0..std.num.max(a.len(), b.len()) {
-            let from = if i < a.len() { a[i] } else { no_transform(b[i]) }
-            let to = if i < b.len() { b[i] } else { no_transform(a[i]) }
-            if mix_transform(from, to, k) is .Some(t) { out.push(t) }
-        }
-        return out
+    if !transforms_match(a, b) { return if k < 0.5 { a.to_vec() } else { b.to_vec() } }
+    let same = shared_start(a, b)
+    let out: Vec<web.style.Transform> = []
+    for i in 0..same {
+        let from = if i < a.len() { a[i] } else { no_transform(b[i]) }
+        let to = if i < b.len() { b[i] } else { no_transform(a[i]) }
+        if mix_transform(from, to, k) is .Some(t) { out.push(t) }
     }
-    if matrix_of(a) is .Some(from) && matrix_of(b) is .Some(to) { return [web.style.Transform.Matrix(mix_matrix(from, to, k))] }
-    if k < 0.5 { a.to_vec() } else { b.to_vec() }
+    if same < a.len() && same < b.len() {
+        if matrix_of(a[same..a.len()]) is .Some(from) && matrix_of(b[same..b.len()]) is .Some(to) { out.push(.Matrix(mix_matrix(from, to, k))) }
+    }
+    out
 }
 
 fn mix_stops(a: [web.style.Stop], b: [web.style.Stop], k: f64) -> Vec<web.style.Stop> {
@@ -257,11 +275,11 @@ fn Draft.mix_box(mut d: Draft, a: Draft, b: Draft, name: str, k: f64) -> bool {
         return true
     }
     if side_of(name, "padding-", "") is .Some(i) {
-        put_edge(mut d.style.padding, i, mix_length(edge(a.style.padding, i), edge(b.style.padding, i), k))
+        put_edge(mut d.style.padding, i, mix_size(edge(a.style.padding, i), edge(b.style.padding, i), k))
         return true
     }
     if side_of(name, "border-", "-width") is .Some(i) {
-        put_edge(mut d.style.border, i, mix_length(edge(a.style.border, i), edge(b.style.border, i), k))
+        put_edge(mut d.style.border, i, mix_size(edge(a.style.border, i), edge(b.style.border, i), k))
         return true
     }
     if side_of(name, "border-", "-color") is .Some(i) {
@@ -272,21 +290,21 @@ fn Draft.mix_box(mut d: Draft, a: Draft, b: Draft, name: str, k: f64) -> bool {
         return true
     }
     if corner_of(name) is .Some(i) {
-        put_corner(mut d.style.radius, i, mix_length(corner(a.style.radius, i), corner(b.style.radius, i), k))
+        put_corner(mut d.style.radius, i, mix_size(corner(a.style.radius, i), corner(b.style.radius, i), k))
         return true
     }
     let x = a.style
     let y = b.style
     match name {
-        "width" => { d.style.width = mix_length(x.width, y.width, k) }
-        "height" => { d.style.height = mix_length(x.height, y.height, k) }
-        "min-width" => { d.style.min_width = mix_length(x.min_width, y.min_width, k) }
-        "min-height" => { d.style.min_height = mix_length(x.min_height, y.min_height, k) }
-        "max-width" => { d.style.max_width = mix_length(x.max_width, y.max_width, k) }
-        "max-height" => { d.style.max_height = mix_length(x.max_height, y.max_height, k) }
-        "row-gap" => { d.style.row_gap = mix_length(x.row_gap, y.row_gap, k) }
-        "column-gap" => { d.style.column_gap = mix_length(x.column_gap, y.column_gap, k) }
-        "flex-basis" => { d.style.basis = mix_length(x.basis, y.basis, k) }
+        "width" => { d.style.width = mix_size(x.width, y.width, k) }
+        "height" => { d.style.height = mix_size(x.height, y.height, k) }
+        "min-width" => { d.style.min_width = mix_size(x.min_width, y.min_width, k) }
+        "min-height" => { d.style.min_height = mix_size(x.min_height, y.min_height, k) }
+        "max-width" => { d.style.max_width = mix_size(x.max_width, y.max_width, k) }
+        "max-height" => { d.style.max_height = mix_size(x.max_height, y.max_height, k) }
+        "row-gap" => { d.style.row_gap = mix_size(x.row_gap, y.row_gap, k) }
+        "column-gap" => { d.style.column_gap = mix_size(x.column_gap, y.column_gap, k) }
+        "flex-basis" => { d.style.basis = mix_size(x.basis, y.basis, k) }
         "transform-origin" => {
             d.style.origin_x = mix_length(x.origin_x, y.origin_x, k)
             d.style.origin_y = mix_length(x.origin_y, y.origin_y, k)
@@ -306,10 +324,7 @@ fn Draft.mix_number(mut d: Draft, a: Draft, b: Draft, name: str, k: f64) -> bool
         "font-size" => { d.style.font_size = std.f64.max(blend(x.font_size, y.font_size, k), 0.0) }
         "font-weight" => { d.style.font_weight = std.f64.round(std.f64.clamp(blend(x.font_weight.to_f64(), y.font_weight.to_f64(), k), 1.0, 1000.0)).to_u64() }
         "letter-spacing" => { d.style.letter_spacing = blend(x.letter_spacing, y.letter_spacing, k) }
-        "line-height" => {
-            d.line_factor = mix_optional(a.line_factor, b.line_factor, k)
-            d.style.line_height = mix_optional(x.line_height, y.line_height, k)
-        }
+        "line-height" => d.mix_leading(a, b, k)
         "flex-grow" => { d.style.grow = std.f64.max(blend(x.grow, y.grow, k), 0.0) }
         "flex-shrink" => { d.style.shrink = std.f64.max(blend(x.shrink, y.shrink, k), 0.0) }
         "fill" => { d.style.svg_fill = mix_paint(x.svg_fill, y.svg_fill, k) }

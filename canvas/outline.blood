@@ -29,27 +29,28 @@ fn add_join(mut out: Path, at: Pt, before: f64, after: f64, radius: f64) {
     out.pts.push(pt(at.x + std.f64.sin(second) * side, at.y - std.f64.cos(second) * side))
 }
 
+fn add_disc(mut out: Path, at: Pt, angle: f64, radius: f64) {
+    add_cap(mut out, at, angle, radius)
+    add_cap(mut out, at, angle + std.f64.PI, radius)
+}
+
+fn add_corner(mut out: Path, at: Pt, before: f64, after: f64, radius: f64) {
+    if std.f64.cos(after - before) < 0.95 { add_disc(mut out, at, after + std.f64.PI * 0.5, radius) } else { add_join(mut out, at, before, after, radius) }
+}
+
 fn is_loop(path: Path, from: u64, to: u64) -> bool {
     let a = path.pts[from]
     let b = path.pts[to - 1]
     to - from > 2 && std.f64.abs(a.x - b.x) + std.f64.abs(a.y - b.y) < 0.0001
 }
 
-fn outline_stroke(path: Path, radius: f64, round: bool) -> Path {
-    outline(path, radius, round, false)
-}
-
-pub fn outline_shape(path: Path, radius: f64, round: bool) -> Path {
-    outline(path, radius, round, true)
-}
-
-fn outline(path: Path, radius: f64, round: bool, join_loops: bool) -> Path {
+pub fn outline(path: Path, radius: f64, round: bool) -> Path {
     let out = Path.new()
     let quarter = std.f64.PI * 0.5
     for s in 0..path.starts.len() {
         let from = path.starts[s]
         let to = if s + 1 < path.starts.len() { path.starts[s + 1] } else { path.pts.len() }
-        let started = false
+        let first: Option<f64> = .None
         let previous: f64 = 0.0
         let tip = path.pts[from]
         for i in (from + 1)..to {
@@ -58,22 +59,17 @@ fn outline(path: Path, radius: f64, round: bool, join_loops: bool) -> Path {
             let dy = b.y - tip.y
             if dx * dx + dy * dy < 0.0001 { continue }
             let angle = std.f64.atan2(dy, dx)
-            if !started {
-                if round { add_cap(mut out, tip, angle + quarter, radius) }
-            } else if std.f64.cos(angle - previous) < 0.95 {
-                add_cap(mut out, tip, angle + quarter, radius)
-                add_cap(mut out, tip, angle - quarter, radius)
-            } else {
-                add_join(mut out, tip, previous, angle, radius)
-            }
+            if first.is_some() { add_corner(mut out, tip, previous, angle, radius) } else { first = .Some(angle) }
             add_segment(mut out, tip, b, angle, radius)
-            started = true
             previous = angle
             tip = b
         }
-        if started && round { add_cap(mut out, tip, previous - quarter, radius) }
-        if started && !round && join_loops && is_loop(path, from, to) {
-            add_cap(mut out, tip, previous + quarter, radius)
+        let .Some(opening) = first else {
+            if round && to - from > 1 { add_disc(mut out, tip, 0.0, radius) }
+            continue
+        }
+        if is_loop(path, from, to) { add_corner(mut out, path.pts[from], previous, opening, radius) } else if round {
+            add_cap(mut out, path.pts[from], opening + quarter, radius)
             add_cap(mut out, tip, previous - quarter, radius)
         }
     }

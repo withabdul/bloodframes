@@ -188,7 +188,10 @@ pub fn Draft.finish(d: Draft) -> web.style.Style {
         s.transform = move all
     }
     if d.line_factor is .Some(factor) { s.line_height = .Some(factor * s.font_size) }
-    if s.position == .Absolute && (s.display == .Inline || s.display == .InlineBlock) { s.display = .Block }
+    if s.position == .Absolute && (s.display == .Inline || s.display == .InlineBlock) {
+        s.display = .Block
+        s.starts_inline = true
+    }
     s
 }
 

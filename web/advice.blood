@@ -45,10 +45,30 @@ pub fn hint(code: str) -> str {
         "approximate-value" => "Use an angle such as `45deg`"
         "invalid-size" => "Use even numbers such as 1920 and 1080"
         "asset" => "Check the path, which is relative to the HTML file. Files outside its folder need `--allow-outside`"
+        "too-deep" => "Remove wrapper elements that do nothing, and look for tags that are not closed"
+        "unclosed-tag" => "Add the end tag. HTML closes only void tags such as `<img>` and `<br>` alone"
+        "stray-end-tag" => "Remove it, or add the start tag"
+        "html-syntax" => "Correct the markup on this line"
+        "css-syntax" => "Correct the CSS on this line. Look also at the line before it for a missing `;` or `}`"
+        "unknown-tag" => "Use a known tag such as `<div>` or `<span>`"
+        "unsupported-keyframe" => "Use `from`, `to` or percentages, and animate properties such as `transform` and `opacity`"
+        "animation-jumps" => "Use the same functions in the same order in every keyframe"
+        "block-in-inline" => "Use `<div>` for the outer element, or give it `display: block`"
+        "unknown-size" => "Give the image a CSS `width` and `height`"
+        "invalid-font-face" => "Write `font-family: \"Name\"; src: url(file.woff2)`"
+        "unsupported-font-descriptor" => "Remove it. Use `font-family`, `src`, `font-weight` and `font-style`"
+        "color-glyph" => "Use an `<img>` or an `<svg>` for color emoji"
+        "kept-state" => "Calculate each frame only from the timeline time. Do not keep counters or change earlier values between frames"
         "missing-font" => "Add an `@font-face`, or use `sans-serif`, `serif` or `monospace`"
         "missing-glyph" => "Add an `@font-face` with a font that has this character"
         _ => ""
     }
+}
+
+const SCRIPT_NETWORK: str = "Add `<link rel=\"preload\" href=\"...\">` with this address to the HTML, or use `--allow-script-network` to allow all downloads by scripts"
+
+fn hint_for(f: web.dom.Finding) -> str {
+    if f.code == "asset" && f.message.contains("--allow-script-network") { SCRIPT_NETWORK } else { hint(f.code) }
 }
 
 fn severity_name(s: web.dom.Severity) -> str { if s == .Error { "error" } else { "warning" } }
@@ -63,7 +83,7 @@ pub fn as_text(findings: [web.dom.Finding]) -> str {
     let out = ""
     for f in findings {
         out.push("${f.file}:${f.line}: ${severity_name(f.severity)}[${f.code}]: ${f.message}\n")
-        let help = hint(f.code)
+        let help = hint_for(f)
         if !help.is_empty() { out.push("  hint: $help\n") }
     }
     out.push("${count(findings, .Error)} errors, ${count(findings, .Warning)} warnings")
@@ -71,7 +91,7 @@ pub fn as_text(findings: [web.dom.Finding]) -> str {
 }
 
 pub fn as_json(findings: [web.dom.Finding]) -> str {
-    let entries = [Entry { severity: severity_name(f.severity), code: f.code.clone(), message: f.message.clone(), file: f.file.clone(), line: f.line, hint: hint(f.code) } for f in findings]
+    let entries = [Entry { severity: severity_name(f.severity), code: f.code.clone(), message: f.message.clone(), file: f.file.clone(), line: f.line, hint: hint_for(f) } for f in findings]
     let errors = count(findings, .Error)
     std.json.encode(Listing { ok: errors == 0, errors, warnings: count(findings, .Warning), findings: entries })
 }

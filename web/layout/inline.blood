@@ -6,7 +6,7 @@ enum PieceKind { Text, Break, Open, Close, Atom, Out }
 @derive(Copy)
 struct Piece { node: u64, kind: PieceKind }
 
-struct InlineRun { pieces: Vec<Piece>, paragraph: text.Paragraph }
+struct InlineRun { nodes: Vec<u64>, pieces: Vec<Piece>, paragraph: text.Paragraph }
 
 struct Ink { style: text.TextStyle, face: u32, ascent: f64, descent: f64, gap: f64 }
 
@@ -126,7 +126,7 @@ fn Scene.gather(scene: Scene, node: u64, mut pieces: Vec<Piece>, mut items: Vec<
 }
 
 fn Work.take_run(mut w: Work, scene: Scene, nodes: [u64]) -> InlineRun needs { text.Shaper } {
-    if w.runs.remove(nodes[0]) is .Some(found) { return move found }
+    if w.runs.remove(nodes[0]) is .Some(found) && found.nodes == nodes { return move found }
     let pieces: Vec<Piece> = []
     let items: Vec<text.Item> = []
     for node in nodes { scene.gather(node, mut pieces, mut items) }
@@ -138,7 +138,7 @@ fn Work.take_run(mut w: Work, scene: Scene, nodes: [u64]) -> InlineRun needs { t
             .ColorGlyph { codepoint } => w.note(scene, nodes[0], .Warning, "color-glyph", "The color character U+${std.text.fmt_hex_u64_upper(codepoint.to_u64(), 4)} is not drawn in color")
         }
     }
-    InlineRun { pieces, paragraph }
+    InlineRun { nodes: nodes.to_vec(), pieces, paragraph }
 }
 
 fn Work.run_widths(mut w: Work, scene: Scene, nodes: [u64]) -> Widths needs { text.Shaper } {
@@ -251,8 +251,15 @@ fn align_share(align: web.style.TextAlign) -> f64 {
 }
 
 fn Work.run(mut w: Work, scene: Scene, owner: u64, nodes: [u64], cw: f64, ch: Option<f64>) -> Flow needs { text.Shaper } {
-    let out = Flow {}
     let run = w.take_run(scene, nodes)
+    let atoms = w.lay_atoms(scene, mut run, cw, ch)
+    let out = w.set_lines(scene, owner, mut run, move atoms, cw, ch)
+    w.runs.insert(nodes[0], move run)
+    out
+}
+
+@inline(never)
+fn Work.lay_atoms(mut w: Work, scene: Scene, mut run: InlineRun, cw: f64, ch: Option<f64>) -> Map<u64, Frag> needs { text.Shaper } {
     let atoms = Map.new<u64, Frag>()
     for i in 0..run.pieces.len() {
         let node = run.pieces[i].node
@@ -266,15 +273,20 @@ fn Work.run(mut w: Work, scene: Scene, owner: u64, nodes: [u64], cw: f64, ch: Op
             _ => {}
         }
     }
+    atoms
+}
+
+@inline(never)
+fn Work.set_lines(mut w: Work, scene: Scene, owner: u64, mut run: InlineRun, move atoms: Map<u64, Frag>, cw: f64, ch: Option<f64>) -> Flow needs { text.Shaper } {
+    let out = Flow {}
     let base = scene.styles[owner]
     let share = align_share(base.text_align)
     if run.paragraph.is_blank() {
         for piece in run.pieces {
             if piece.kind != .Out { continue }
-            let x = if scene.styles[piece.node].display is .Inline | .InlineBlock { cw * share } else { 0.0 }
+            let x = if scene.styles[piece.node].starts_inline { cw * share } else { 0.0 }
             out.children.push(wait_for(piece.node, x, 0.0, 0.0, 0.0))
         }
-        w.runs.insert(nodes[0], move run)
         return out
     }
     let strut = w.rise(scene, owner)
@@ -326,7 +338,7 @@ fn Work.run(mut w: Work, scene: Scene, owner: u64, nodes: [u64], cw: f64, ch: Op
                     let _ = opened.pop() catch { NotFound => 0 }
                 }
                 .Out => {
-                    let inline = scene.styles[piece.node].display is .Inline | .InlineBlock
+                    let inline = scene.styles[piece.node].starts_inline
                     attach(mut stack, mut out, wait_for(piece.node, if inline { x } else { 0.0 }, if inline { y } else { bottom }, 0.0, 0.0))
                 }
                 .Atom => {
@@ -347,7 +359,6 @@ fn Work.run(mut w: Work, scene: Scene, owner: u64, nodes: [u64], cw: f64, ch: Op
     }
     out.height = y
     out.empty = false
-    w.runs.insert(nodes[0], move run)
     out
 }
 

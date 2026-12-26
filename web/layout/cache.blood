@@ -2,10 +2,14 @@ namespace web.layout
 
 pub struct Shapes { priv known: Map<str, text.Paragraph> }
 
+fn push_text(mut key: str, value: str) {
+    key.push("${value.len()}:")
+    key.push(value)
+}
+
 fn push_style(mut key: str, s: text.TextStyle) {
     for family in s.families {
-        key.push(family)
-        key.push("\u{1}")
+        push_text(mut key, family)
     }
     let mode: u64 = match s.white_space ?? .Normal {
         .Normal => 0
@@ -23,7 +27,7 @@ fn key_for(items: [text.Item]) -> str {
         match item {
             .Text { value, style } => {
                 push_style(mut key, style)
-                key.push(value)
+                push_text(mut key, value)
             }
             .Box { .. } => key.push("\u{3}")
             .Gap { opens, .. } => key.push(if opens { "\u{4}" } else { "\u{5}" })

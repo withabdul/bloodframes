@@ -44,3 +44,35 @@ test "broken markup is reported with its line" {
     assert codes(page) == ["unclosed-tag", "stray-end-tag", "self-closing-tag", "unknown-entity", "unclosed-tag"]
     assert [f.line for f in page.findings] == [2, 3, 4, 5, 4]
 }
+
+fn depth_of(d: web.dom.Document, node: u64) -> u64 {
+    let n: u64 = 1
+    let above = d.nodes[node].parent
+    while above is .Some(parent) {
+        n += 1
+        above = d.nodes[parent].parent
+    }
+    n
+}
+
+fn nested(count: u64) -> str { "<body>${std.text.repeat("<div>", count)}<i>x</i>${std.text.repeat("</div>", count)}<p>end</p></body>" }
+
+test "nesting stops at 512 levels with one finding" {
+    assert parse(nested(MOST_LEVELS - 3), "a.html").findings.is_empty()
+    let page = parse(nested(3000), "a.html")
+    assert codes(page) == ["too-deep"]
+    let d = page.document
+    let most: u64 = 0
+    for n in d.in_order() { if d.is_element(n) { most = std.num.max(most, depth_of(d, n)) } }
+    assert most == MOST_LEVELS
+    let body = d.nodes[0].children[0]
+    assert [d.tag(n) for n in d.nodes[body].children] == ["div", "p"]
+    assert d.text(d.root) == "xend"
+}
+
+test "raw text ends only at its own tag" {
+    let page = parse("<body><style>a</styles>b</style ><p>x</p></body>", "a.html")
+    let d = page.document
+    let style = d.nodes[d.nodes[0].children[0]].children[0]
+    assert d.text(style) == "a</styles>b"
+}

@@ -1,0 +1,14 @@
+namespace web.advice
+
+fn found(code: str, message: str) -> web.dom.Finding { web.dom.Finding { severity: .Error, code: code.clone(), message: message.clone(), file: "a.html", line: 1 } }
+
+test "asset hints follow the rule that refused the file" {
+    let script = as_text([found("asset", "scripts cannot download this without `--allow-script-network`")])
+    assert script.contains("rel=\"preload\"") && !script.contains("--allow-outside")
+    assert as_json([found("asset", "needs `--allow-script-network`")]).contains("preload")
+    assert as_text([found("asset", "`x.png` could not be loaded")]).contains("--allow-outside")
+}
+
+test "depth and kept state findings have a hint" {
+    for code in ["too-deep", "kept-state"] { assert !hint(code).is_empty() }
+}

@@ -34,6 +34,7 @@ fn name_end(text: str, from: u64) -> u64 {
 }
 
 pub fn selectors(text: str) -> Option<Vec<Selector>> {
+    if is_too_deep(text) { return .None }
     let out: Vec<Selector> = []
     for part in split_top(text, COMMA) {
         let .Some(one) = selector(part) else { return .None }
@@ -98,7 +99,8 @@ fn read_compound(text: str, from: u64, mut compound: Compound, mut out: Selector
             continue
         }
         if b == 91 {
-            let close = text.find_from("]", i) catch { NotFound => return .None }
+            let close = closing_bracket(text, i)
+            if close >= text.len() { return .None }
             let .Some(check) = attribute_test(text[i + 1..close].trim()) else { return .None }
             compound.tests.push(check)
             out.weight += CLASS_WEIGHT
@@ -139,6 +141,16 @@ fn read_compound(text: str, from: u64, mut compound: Compound, mut out: Selector
     }
     if i < text.len() && !is_space(text.byte(i)) && text.byte(i) != 62 && text.byte(i) != 43 && text.byte(i) != 126 { return .None }
     .Some(i)
+}
+
+fn closing_bracket(text: str, open: u64) -> u64 {
+    let i = open
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == 93 { return i }
+        i = if b == 34 || b == 39 { quoted_end(text, i) } else { i + 1 }
+    }
+    text.len()
 }
 
 fn attribute_test(text: str) -> Option<Test> {
@@ -270,30 +282,37 @@ pub fn Selector.reads(s: Selector, name: str) -> bool {
 }
 
 pub fn Selector.matches(s: Selector, d: web.dom.Document, node: u64) -> bool {
-    matches_from(s, d, node, s.compounds.len() - 1)
+    matches_from(s, d, node, s.compounds.len() - 1) == .Yes
 }
 
-fn matches_from(s: Selector, d: web.dom.Document, node: u64, at: u64) -> bool {
-    for check in s.compounds[at].tests { if !passes(d, node, check) { return false } }
-    if at == 0 { return true }
+@derive(Copy, Eq, Show)
+enum Verdict { Yes, No, Hopeless }
+
+fn matches_from(s: Selector, d: web.dom.Document, node: u64, at: u64) -> Verdict {
+    for check in s.compounds[at].tests { if !passes(d, node, check) { return .No } }
+    if at == 0 { return .Yes }
     match s.compounds[at].link {
-        .Child => d.nodes[node].parent is .Some(parent) && matches_from(s, d, parent, at - 1)
+        .Child => if d.nodes[node].parent is .Some(parent) { matches_from(s, d, parent, at - 1) } else { .Hopeless }
         .Descendant => {
             let above = d.nodes[node].parent
             while above is .Some(parent) {
-                if matches_from(s, d, parent, at - 1) { return true }
+                let found = matches_from(s, d, parent, at - 1)
+                if found != .No { return found }
                 above = d.nodes[parent].parent
             }
-            false
+            .Hopeless
         }
         .Next => {
             let (all, place) = sibling_place(d, node)
-            place > 0 && matches_from(s, d, all[place - 1], at - 1)
+            if place > 0 { matches_from(s, d, all[place - 1], at - 1) } else { .No }
         }
         .Following => {
             let (all, place) = sibling_place(d, node)
-            for i in 0..place { if matches_from(s, d, all[i], at - 1) { return true } }
-            false
+            for i in 0..place {
+                let found = matches_from(s, d, all[place - 1 - i], at - 1)
+                if found != .No { return found }
+            }
+            .No
         }
     }
 }

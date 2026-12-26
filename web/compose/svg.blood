@@ -222,15 +222,17 @@ fn dashed(path: [web.picture.Step], dashes: [f64], offset: f64, given_length: Op
 }
 
 fn dash_line(line: [canvas.Pt], pattern: [f64], first: f64, mut out: Vec<web.picture.Step>) {
+    let own: Vec<web.picture.Step> = []
     let index: u64 = 0
     let left = first
-    while left >= pattern[index] && index + 1 < pattern.len() {
+    while pattern[index] > 0.0 && left >= pattern[index] && index + 1 < pattern.len() {
         left -= pattern[index]
         index += 1
     }
     let room = std.f64.max(pattern[index] - left, 0.0)
     let inked = index % 2 == 0
-    if inked && room > 0.0 { out.push(.Move { x: line[0].x, y: line[0].y }) }
+    let starts_inked = inked
+    if inked { own.push(.Move { x: line[0].x, y: line[0].y }) }
     for i in 1..line.len() {
         let from = line[i - 1]
         let size = span(from, line[i])
@@ -238,13 +240,23 @@ fn dash_line(line: [canvas.Pt], pattern: [f64], first: f64, mut out: Vec<web.pic
         while size - done > room {
             done += room
             let p = between(from, line[i], done / size)
-            if inked && room > 0.0 { out.push(.Line { x: p.x, y: p.y }) }
+            if inked { own.push(.Line { x: p.x, y: p.y }) }
             index = (index + 1) % pattern.len()
             room = pattern[index]
             inked = index % 2 == 0
-            if inked && room > 0.0 { out.push(.Move { x: p.x, y: p.y }) }
+            if inked { own.push(.Move { x: p.x, y: p.y }) }
         }
         room -= size - done
-        if inked && size > done { out.push(.Line { x: line[i].x, y: line[i].y }) }
+        if inked && size > done { own.push(.Line { x: line[i].x, y: line[i].y }) }
     }
+    let last = line[line.len() - 1]
+    if starts_inked && inked && line[0].x == last.x && line[0].y == last.y {
+        for i in 1..own.len() {
+            if !(own[i] is .Move { .. }) { continue }
+            for step in own[i..own.len()] { out.push(step) }
+            for step in own[1..i] { out.push(step) }
+            return
+        }
+    }
+    for step in own { out.push(step) }
 }
