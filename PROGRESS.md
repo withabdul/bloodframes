@@ -1,6 +1,6 @@
 # Progress
 
-Terakhir diperbarui: 26 Desember 2026. Branch kerja: `stage-2`. Belum ada yang di-push atau dipublish.
+Terakhir diperbarui: 27 Desember 2026. Branch kerja: `stage-2`. Belum ada yang di-push atau dipublish.
 
 ## Selesai
 
@@ -13,16 +13,19 @@ Terakhir diperbarui: 26 Desember 2026. Branch kerja: `stage-2`. Belum ada yang d
 | WebGPU | wgpu-native, three.js `WebGPURenderer`, TSL, compute shader |
 | Filter SVG | Blur, color matrix, turbulence, displacement, goo, glow, shadow |
 | Speed ramp | `data-automation` lane `rate`, format sama dengan HyperFrames |
+| Input dan output | Film berupa file HTML atau folder dengan `index.html`. Output MP4, WebM, MOV, GIF. WebM dan MOV bisa transparan |
 | Keamanan | Batas memori dan waktu, uji input rusak |
-| Docs dan skill | `docs/`, `skills/bloodframes/` dengan 6 contoh film. Ikut di zip rilis |
+| Docs dan skill | `docs/`, `skills/bloodframes/` dengan 7 contoh film, sudah diuji dua agent baru. Ikut di zip rilis |
 | Lisensi | Apache 2.0, `LICENSE` sama persis dengan teks resmi. Copyright: withabdul |
-| Paket rilis | `sh release/build.sh` membuat zip Windows x64 0.1.0, 13,8 MB |
+| Paket rilis | `sh release/build.sh` membuat zip Windows x64 0.1.0, 13,9 MB |
 
 ## Angka
 
-- Tes: 381 lulus.
+- Tes: 396 lulus.
 - Survei 929 file HTML HyperFrames, lolos `lint`: 104, lalu 550, lalu 572. Angka 572 diukur sebelum WebGPU masuk. 36 dari 38 file WebGPU sekarang lolos, tetapi survei penuh belum diulang.
-- Render 1080p, 240 frame, di laptop ini: `angin` 2,6 detik, `mercusuar` 4,3 detik, `candi` 9,4 detik.
+- Render 1080p, 240 frame, di laptop ini: `angin` 2,3 detik, `mercusuar` 4,4 detik, `candi` 9,4 detik.
+- Film `angin` per format: MP4 2,3 detik, WebM 3,8 detik, MOV 3,3 detik, GIF 7,8 detik.
+- `lint` film WebGPU dengan bloom: dari sekitar 15 detik menjadi 1 sampai 2 detik.
 - Dibanding `npx hyperframes` di 12 film: lebih cepat di semuanya.
 
 ## Belum dibuat
@@ -34,4 +37,4 @@ Terakhir diperbarui: 26 Desember 2026. Branch kerja: `stage-2`. Belum ada yang d
 - macOS dan Linux
 - Library karakter
 
-Pekerjaan yang sedang jalan dan langkah berikutnya ada di [HANDOFF.md](HANDOFF.md).
+Langkah berikutnya ada di [HANDOFF.md](HANDOFF.md).

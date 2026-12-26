@@ -74,13 +74,13 @@ shader_is_green() {
     clean "$system:$ffmpeg" "snapshot sample/shader.html --at 0.5 -o shader.png"
     color=$(ffmpeg -v error -i shader.png -vf crop=1:1:32:32 -f rawvideo -pix_fmt rgb24 - | od -An -tx1 | tr -d ' ')
     [ "$color" = 00ff00 ] || stop "The shader film has the color $color, not 00ff00 ($1)"
-    ls local/bloodframes/shaders/*.dxbc >/dev/null 2>&1 || stop "No compiled shader is kept ($1)"
+    ls "$work"/local/bloodframes/shaders/*.dxbc >/dev/null 2>&1 || stop "No compiled shader is kept ($1)"
 }
 shader_is_green "first run"
 shader_is_green "kept shaders"
-for file in local/bloodframes/shaders/*.dxbc; do printf 'damaged' | dd of="$file" bs=1 seek=300 conv=notrunc 2>/dev/null; done
+for file in "$work"/local/bloodframes/shaders/*.dxbc; do printf 'damaged' | dd of="$file" bs=1 seek=300 conv=notrunc 2>/dev/null; done
 shader_is_green "damaged shaders"
-for file in local/bloodframes/shaders/*.dxbc; do : > "$file"; done
+for file in "$work"/local/bloodframes/shaders/*.dxbc; do : > "$file"; done
 shader_is_green "empty shaders"
 mv wgpu_native.dll kept.dll
 if answer=$(clean "$system:$ffmpeg" "lint sample/gpu.html" 2>&1); then stop "The WebGPU film passed without wgpu_native.dll"; fi

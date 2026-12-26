@@ -1,19 +1,19 @@
 # Handoff
 
-Terakhir diperbarui: 26 Desember 2026, 23.32. Status umum ada di [PROGRESS.md](PROGRESS.md).
+Terakhir diperbarui: 27 Desember 2026. Status umum ada di [PROGRESS.md](PROGRESS.md).
 
 ## Keadaan repo
 
-- Branch kerja `stage-2`. Semua yang ada di sana sudah lulus tes. Tidak ada remote, tidak ada yang di-push.
-- Lihat pekerjaan yang belum di-merge: `git worktree list`, lalu `git log stage-2..NAMA_BRANCH`.
+- Branch kerja `stage-2`, 396 tes lulus. Tidak ada pekerjaan yang setengah jalan, dan semua branch agent sudah di-merge.
+- Tidak ada remote. Tidak ada yang di-push.
+- Paket rilis: `out/release/bloodframes-0.1.0-windows-x64.zip`. Program siap pakai: `out/bin`.
 
-## Sedang jalan
+## Belum diverifikasi
 
-1. **Render folder dan output WebM, MOV, GIF**, branch `worktree-agent-af2f59dbdf4e75686`.
-   - `render`, `lint` dan `snapshot` menerima folder dan mencari `index.html`.
-   - WebM (VP9, Opus) dan MOV (ProRes, PCM) dengan latar transparan. GIF dengan palet per film, tanpa suara.
-   - Setelah selesai: merge ke `stage-2`, `blood check`, `blood lint`, `blood test`, `sh release/build.sh`.
-2. **Uji skill.** Dua film dibuat hanya dari isi zip rilis, untuk menemukan bagian skill dan docs yang salah atau kurang jelas. Hasilnya dipakai untuk memperbaiki `skills/bloodframes` dan `docs`.
+- WebM, MOV dan GIF hanya diperiksa dengan ffmpeg, belum dibuka di browser atau editor video.
+- Filter SVG dan WebGPU belum dibandingkan dengan browser.
+- Suara speed ramp sudah diukur, belum didengar.
+- WebGPU hanya diuji di GPU Intel laptop ini dan mode software.
 
 ## Berikutnya, urutan saran
 
@@ -27,6 +27,7 @@ Terakhir diperbarui: 26 Desember 2026, 23.32. Status umum ada di [PROGRESS.md](P
 - Visual Studio Community (gratis) perlu dipasang sebelum rilis publik. Lisensi Build Tools saja tidak cukup untuk project sendiri.
 - Tes di PC lain dan di GPU NVIDIA atau AMD.
 - Tanda tangan exe. Saran: rilis pertama tanpa tanda tangan, lalu daftar SignPath Foundation.
+- Cadangan di luar laptop, misalnya repo private di GitHub.
 - Perintah push dan publish, dan merge `stage-2` ke `main`.
 
 ## Cara kerja
