@@ -103,6 +103,67 @@ test "transparent video is premultiplied" {
     }
 }
 
+test "alpha survives for VP8 and VP9 with any file name" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bfvideo")?
+        defer dir.close_quiet()
+        for codec in ["libvpx", "libvpx-vp9"] {
+            let path = dir.join("a.webm")?
+            make(["-f", "lavfi", "-i", "color=white@0.5:s=32x32:r=30,format=yuva420p", "-frames:v", "3", "-c:v", codec.clone(), "-auto-alt-ref", "0", path.clone()])?
+            let bare = dir.join("cached")?
+            std.sys.Fs.write_atomic(bare, std.sys.Fs.read(path)?)?
+            for each in [path, bare] {
+                let reel = media.video.Reel.new([clip_of(each, 0.0, 1.0, 0.0, 1.0)?], 30)?
+                defer reel.close()
+                let batch = reel.load(0, 1)?
+                let .Some(img) = batch.image(0, 0) else { assert false; return }
+                assert img.px[3] > 120 && img.px[3] < 136
+            }
+        }
+    }
+}
+
+test "a video shorter than its slot holds its last frame from any start" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bfvideo")?
+        defer dir.close_quiet()
+        for name in ["a.mp4", "a.mkv"] {
+            let path = dir.join(name)?
+            stepped_video(path, "30", 15, lossless())?
+            let clip = clip_of(path, 0.0, 2.0, 0.0, 1.0)?
+            for first in [45u64, 16, 59] { assert read_order(clip, [first], 1)? == [14] }
+            assert read_order(clip, [13], 4)? == [13, 14, 14, 14]
+        }
+        let slow = dir.join("slow.mp4")?
+        stepped_video(slow, "1", 4, lossless())?
+        assert read_order(clip_of(slow, 0.0, 9.0, 0.0, 1.0)?, [89, 119, 200], 2)? == [2, 3, 3, 3, 3, 3]
+        let long_sound = dir.join("sound.mkv")?
+        make(["-f", "lavfi", "-i", "color=gray:s=32x32:r=30:d=1", "-f", "lavfi", "-i", "sine=d=4", "-c:v", "libx264", "-c:a", "aac", long_sound.clone()])?
+        assert read_order(clip_of(long_sound, 0.0, 4.0, 0.0, 1.0)?, [28, 100], 4)?.len() == 8
+    }
+}
+
+test "a cut off video is an error, not a frozen picture" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bfvideo")?
+        defer dir.close_quiet()
+        for name in ["a.mp4", "a.mkv"] {
+            let path = dir.join(name)?
+            make(["-f", "lavfi", "-i", "testsrc2=s=160x90:r=30:d=6", "-c:v", "libx264", "-g", "30", "-movflags", "+faststart", path.clone()])?
+            let whole = std.sys.Fs.read(path)?
+            let cut = dir.join("cut-$name")?
+            std.sys.Fs.write_atomic(cut, whole[0..whole.len() * 45 / 100].to_vec())?
+            assert read_order(clip_of(cut, 0.0, 6.0, 0.0, 1.0)?, [0], 10)?.len() == 10
+            for first in [70u64, 150] {
+                match try read_order(clip_of(cut, 0.0, 6.0, 0.0, 1.0)?, [first], 40) {
+                    .Ok(_) => std.r#test.assert_eq("$name from $first", "read", "damaged")
+                    .Err(failure) => { assert failure.reason.starts_with("the video is damaged or cut off") }
+                }
+            }
+        }
+    }
+}
+
 test "images decode to premultiplied blue green red alpha" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.with_prefix("bfimage")?
