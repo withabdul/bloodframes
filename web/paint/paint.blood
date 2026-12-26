@@ -78,7 +78,7 @@ fn rect_box(r: web.picture.Rect, m: canvas.Affine) -> Box {
 
 fn mark_box(mark: web.picture.Mark, m: canvas.Affine) -> Box {
     match mark {
-        .Fill { path, .. } => steps_box(path, m)
+        .Fill { path, .. } | .Tiles { path, .. } => steps_box(path, m)
         .Stroke { path, width, .. } => {
             let b = steps_box(path, m)
             let half = width * m.size() * 0.5 + 1.0
@@ -379,17 +379,22 @@ fn paint_mark(mut img: canvas.Image, mark: web.picture.Mark, sources: [view Sour
         .Stroke { path, paint, width, round } => {
             if width <= 0.0 { return }
             let ink = ink_for(paint, m) ?? return
-            let outline = canvas.outline_shape(trace(path, m), width * m.size() * 0.5, round)
+            let outline = canvas.outline(trace(path, m), width * m.size() * 0.5, round)
             fill_path(mut img, outline, false, ink, sources, clip, alpha, mut s)
         }
         .Shadow { path, edge, blur, color, inset } => {
-            let shade = Shade { sigma: std.f64.max(blur, 0.0) * 0.5 * m.size(), color, inset }
+            let shade = Shade { sigma: std.f64.clamp(blur * 0.5 * m.size(), 0.0, MOST_SHADOW_SIGMA), color, inset }
             cast_shadow(mut img, path, edge, shade, m, clip, alpha, mut s)
         }
         .Image { source, from, to } => {
             if source >= sources.len() { return }
             let sampler = sampler_for(sources[source], from, to, m) ?? return
             fill_path(mut img, rect_path(to, m), false, .Picture { source, sampler }, sources, clip, alpha, mut s)
+        }
+        .Tiles { source, from, to, path } => {
+            if source >= sources.len() { return }
+            let sampler = sampler_for(sources[source], from, to, m) ?? return
+            fill_path(mut img, trace(path, m), false, .Pattern { source, sampler }, sources, clip, alpha, mut s)
         }
         .Open(_) | .Close => {}
     }

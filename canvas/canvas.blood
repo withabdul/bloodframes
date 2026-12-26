@@ -228,12 +228,12 @@ pub fn Canvas.clip(mut c: Canvas) {
 }
 
 pub fn Canvas.stroke(mut c: Canvas, color: Color, width: f64) {
-    let out = outline_stroke(c.path, width * c.state.m.size() * 0.5, true)
+    let out = outline(c.path, width * c.state.m.size() * 0.5, true)
     paint_path(mut c, out, color)
 }
 
 pub fn Canvas.stroke_flat(mut c: Canvas, color: Color, width: f64) {
-    let out = outline_stroke(c.path, width * c.state.m.size() * 0.5, false)
+    let out = outline(c.path, width * c.state.m.size() * 0.5, false)
     paint_path(mut c, out, color)
 }
 

@@ -79,18 +79,20 @@ fn paint_tiles(s: Scene, mut w: Work, url: str, first: web.picture.Rect, repeat:
     if is_empty(first) || is_empty(area) { return }
     let size = s.shelf.sizes[source]
     let from = web.picture.Rect { x: 0.0, y: 0.0, w: size.width, h: size.height }
-    w.open(web.picture.Layer { clip: shape.to_vec() })
     let left = if repeat { std.f64.ceil((first.x - area.x) / first.w - 0.0001) } else { 0.0 }
     let above = if repeat { std.f64.ceil((first.y - area.y) / first.h - 0.0001) } else { 0.0 }
     let x0 = first.x - left * first.w
     let y0 = first.y - above * first.h
     let across = if repeat { std.f64.max(std.f64.ceil((area.x + area.w - x0) / first.w - 0.0001), 1.0) } else { 1.0 }
     let down = if repeat { std.f64.max(std.f64.ceil((area.y + area.h - y0) / first.h - 0.0001), 1.0) } else { 1.0 }
-    if across * down <= MOST_TILES {
-        for row in 0..down.to_u64() {
-            for column in 0..across.to_u64() {
-                w.marks.push(.Image { source, from, to: moved(first, (column.to_f64() - left) * first.w, (row.to_f64() - above) * first.h) })
-            }
+    if across * down > MOST_TILES {
+        w.marks.push(.Tiles { source, from, to: first, path: shape.to_vec() })
+        return
+    }
+    w.open(web.picture.Layer { clip: shape.to_vec() })
+    for row in 0..down.to_u64() {
+        for column in 0..across.to_u64() {
+            w.marks.push(.Image { source, from, to: moved(first, (column.to_f64() - left) * first.w, (row.to_f64() - above) * first.h) })
         }
     }
     w.close()

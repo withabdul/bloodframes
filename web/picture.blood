@@ -32,6 +32,7 @@ pub enum Mark {
     Stroke { path: Vec<Step>, paint: Paint, width: f64, round: bool }
     Shadow { path: Vec<Step>, edge: Vec<Step>, blur: f64, color: web.style.Rgba, inset: bool }
     Image { source: u64, from: Rect, to: Rect }
+    Tiles { source: u64, from: Rect, to: Rect, path: Vec<Step> }
     Open(Layer)
     Close
 }

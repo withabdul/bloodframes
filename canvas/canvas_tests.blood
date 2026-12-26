@@ -176,3 +176,23 @@ test "flat strokes end at the line and images respect the clip" {
     assert alpha_at(d.img, 8, 3) == 0
     assert alpha_at(d.img, 3, 8) == 0
 }
+
+test "a closed circle has no gap where it starts" {
+    for round in [false, true] {
+        let c = Canvas.new(120, 120)
+        c.begin()
+        c.arc(60.0, 60.0, 40.0, 0.0, std.f64.TAU)
+        if round { c.stroke(WHITE, 24.0) } else { c.stroke_flat(WHITE, 24.0) }
+        for y in 56..64u64 { for x in 92..110u64 { assert alpha_at(c.img, x, y) >= 254 } }
+    }
+}
+
+test "an image squeezed to nothing draws nothing" {
+    let full = Canvas.new(4, 4)
+    full.fill_rect(WHITE, 0.0, 0.0, 4.0, 4.0)
+    let stamp = full.into_image()
+    let c = Canvas.new(8, 8)
+    c.scale(0.0, 1.0)
+    c.draw_image(stamp, 1.0, 1.0)
+    for y in 0..8u64 { for x in 0..8u64 { assert alpha_at(c.img, x, y) == 0 } }
+}

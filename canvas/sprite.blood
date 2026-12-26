@@ -95,6 +95,7 @@ pub fn Canvas.draw_image(mut c: Canvas, img: Image, x: f64, y: f64) {
 }
 
 pub fn Canvas.draw_image_above(mut c: Canvas, img: Image, x: f64, y: f64, limit: u64) {
+    if c.state.m.size() == 0.0 { return }
     let inv = c.state.m.then(Affine { e: x, f: y }).inverse()
     let alpha = (c.state.alpha * 256.0 + 0.5).to_u64()
     let area = c.bounds()

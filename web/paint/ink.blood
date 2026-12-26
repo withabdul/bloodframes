@@ -16,6 +16,7 @@ enum Ink {
     Along { ramp: Ramp, dx: f64, dy: f64, start: f64 }
     Around { ramp: Ramp, map: canvas.Affine }
     Picture { source: u64, sampler: Sampler }
+    Pattern { source: u64, sampler: Sampler }
 }
 
 fn channel(v: f64) -> f64 { std.f64.clamp(v, 0.0, 1.0) }
@@ -201,6 +202,38 @@ fn sample_row(img: canvas.Image, s: Sampler, level: u64, x: f64, y: f64, mut lin
     }
 }
 
+fn fold(v: i64, lo: i64, hi: i64) -> u64 {
+    let size = hi - lo + 1
+    let off = (v - lo) % size
+    (lo + (if off < 0 { off + size } else { off })).to_u64()
+}
+
+@overflow(wrap)
+fn pattern_row(img: canvas.Image, s: Sampler, x: f64, y: f64, mut line: [u8]) {
+    let at = s.map.apply(canvas.pt(x + 0.5, y + 0.5))
+    let u = ((at.x - 0.5) * 65536.0 + 0.5).to_i64()
+    let v = ((at.y - 0.5) * 65536.0 + 0.5).to_i64()
+    let du = (s.map.a * 65536.0).to_i64()
+    let dv = (s.map.b * 65536.0).to_i64()
+    let left = s.x0.to_i64()
+    let top = s.y0.to_i64()
+    let right = std.num.max(left, std.num.min(s.x1.to_i64(), img.w.to_i64()) - 1)
+    let bottom = std.num.max(top, std.num.min(s.y1.to_i64(), img.h.to_i64()) - 1)
+    let px = img.px.view_of()
+    for i in 0..(line.len() / 4) {
+        let a = fold(u >> 16, left, right)
+        let b = fold((u >> 16) + 1, left, right)
+        let above = fold(v >> 16, top, bottom) * img.w
+        let below = fold((v >> 16) + 1, top, bottom) * img.w
+        std.bytes.store_u32_le_slice(mut line, i * 4, canvas.blend_pixel(
+            std.bytes.load_u32_le(px, (above + a) * 4), std.bytes.load_u32_le(px, (above + b) * 4),
+            std.bytes.load_u32_le(px, (below + a) * 4), std.bytes.load_u32_le(px, (below + b) * 4),
+            ((u >> 8) & 255).to_u64(), ((v >> 8) & 255).to_u64()))
+        u += du
+        v += dv
+    }
+}
+
 fn mix_rows(mut line: [u8], other: [u8], k: u64) {
     for i in 0..(line.len() / 4) {
         let a = std.bytes.load_u32_le(line, i * 4)
@@ -263,6 +296,7 @@ fn ink_row(ink: Ink, sources: [view Source], x: u64, y: u64, mut line: [u8], mut
         .Flat(_) => {}
         .Along { ramp, dx, dy, start } => along_row(ramp, start + dx * (fx + 0.5) + dy * (fy + 0.5), dx, mut line)
         .Around { ramp, map } => around_row(ramp, map, fx, fy, mut line)
+        .Pattern { source, sampler } => pattern_row(sources[source].levels[0], sampler, fx, fy, mut line)
         .Picture { source, sampler } => {
             sample_row(sources[source].levels[sampler.level], sampler, sampler.level, fx, fy, mut line)
             if sampler.blend > 0 {
