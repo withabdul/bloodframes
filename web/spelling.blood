@@ -52,7 +52,7 @@ pub fn check(document: web.dom.Document, mut report: web.sources.Report) {
         for attr in attrs {
             let .Some(known) = meant(attr.name) else { continue }
             if attrs.any({ each => each.name == known }) { continue }
-            report.add(.Warning, "unknown-timing", "`${attr.name}` does nothing. Its name is almost the same as `$known`", file.clone(), node.line)
+            report.add(.Warning, "unknown-timing", "`${attr.name}` does nothing. Its name is almost the same as `$known`", file, node.line)
         }
     }
 }

@@ -75,7 +75,7 @@ pub fn settle(mut d: web.dom.Document, mut report: web.sources.Report) {
                 break
             }
             if node == image && d.has_attr(image, "src") && !(d.attr(node, "srcset") ?? "").contains("w") { break }
-            report.add(.Warning, "unsupported-srcset", "This `srcset` has no picture for a density of `1x`, or its `media` cannot be read, so the `src` of the `<img>` is used", file.clone(), d.nodes[node].line)
+            report.add(.Warning, "unsupported-srcset", "This `srcset` has no picture for a density of `1x`, or its `media` cannot be read, so the `src` of the `<img>` is used", file, d.nodes[node].line)
             break
         }
     }

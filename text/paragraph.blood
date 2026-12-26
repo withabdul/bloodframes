@@ -146,16 +146,22 @@ fn shape(set: FontSet, look: Look, text: [u8], base: u64, size: f64, spacing: f6
 }
 
 fn Chain.owner(chain: Chain, at: u64) -> u64 {
-    let k = chain.items.len() - 1
-    while k > 0 && chain.starts[k] > at { k -= 1 }
-    k
+    let low: u64 = 0
+    let high = chain.items.len()
+    while high - low > 1 {
+        let middle = (low + high) / 2
+        if chain.starts[middle] <= at { low = middle } else { high = middle }
+    }
+    low
 }
 
 fn Chain.pieces(chain: Chain, from: u64, to: u64) -> Vec<(u64, u64)> {
     let out: Vec<(u64, u64)> = []
     let at = from
-    for start in chain.starts {
-        if start <= at || start >= to { continue }
+    for k in chain.owner(from) + 1..chain.items.len() {
+        let start = chain.starts[k]
+        if start >= to { break }
+        if start <= at { continue }
         out.push((at, start))
         at = start
     }
@@ -164,10 +170,11 @@ fn Chain.pieces(chain: Chain, from: u64, to: u64) -> Vec<(u64, u64)> {
 }
 
 fn Chain.splits(chain: Chain, glyphs: [Shaped], from: u64, to: u64) -> bool {
-    for piece in chain.pieces(from, to) {
-        if piece.0 > from && !glyphs.any({ g => g.at == piece.0 }) { return false }
-    }
-    true
+    let pieces = chain.pieces(from, to)
+    if pieces.len() == 1 { return true }
+    let begins = Vec.filled<bool>(to - from, false)
+    for g in glyphs { begins[g.at - from] = true }
+    pieces.all({ piece => begins[piece.0 - from] || piece.0 == from })
 }
 
 fn Chain.mark(chain: Chain, shape: Shape, at: u64, width: f64, levels: [u8]) -> Cluster {
@@ -213,10 +220,10 @@ fn mark(shape: Shape, item: u64, at: u64, end: u64, width: f64) -> Cluster {
 }
 
 fn Paragraph.shape_span(mut p: Paragraph, set: FontSet, chain: Chain, span: Span, style: TextStyle, mut clusters: Vec<Cluster>, mut notices: Vec<Notice>) needs { Shaper } {
-    let bytes = std.bytes.of_str(chain.text)
+    let bytes = std.bytes.of_str(chain.text[span.start..span.end])
     let spelled = Look { flags: span.look.flags | PLAIN, ..span.look }
     for look in [span.look, spelled] {
-        let glyphs = shape(set, look, bytes.view_of()[span.start..span.end], span.start, style.size, style.letter_spacing)
+        let glyphs = shape(set, look, bytes.view_of(), span.start, style.size, style.letter_spacing)
         if !chain.splits(glyphs, span.start, span.end) { continue }
         for g in glyphs { if g.id == 0 && lost_mark(set, look, chain.text, g.at) is .Some(c) { note(mut notices, .MissingGlyph { codepoint: c }) } }
         p.add_run(chain, Run { chain: p.chains.len(), look, level: span.level, size: style.size, spacing: style.letter_spacing, glyphs }, span.end, mut clusters)
@@ -511,14 +518,13 @@ fn Paragraph.torn_glyphs(p: Paragraph, set: FontSet, cut: Cut, from: u64) -> Opt
     if !torn { return .None }
     let run = p.runs[first.run]
     let start = first.shift + first.at
-    .Some(shape(set, run.look, std.bytes.of_str(p.chains[run.chain]).view_of()[start..last.shift + last.end], start, run.size, run.spacing))
+    .Some(shape(set, run.look, std.bytes.of_str(p.chains[run.chain][start..last.shift + last.end]).view_of(), start, run.size, run.spacing))
 }
 
 fn Paragraph.part(p: Paragraph, torn: Option<Vec<Shaped>>, from: u64, to: u64, x: f64) -> Part {
     let a = p.clusters[from]
     let z = p.clusters[to - 1]
     let run = p.runs[a.run]
-    let text = std.bytes.of_str(p.texts[a.item])
     let shaped = if torn is .Some(all) {
         [g for g in all if g.at >= a.shift + a.at && g.at < a.shift + z.end]
     } else { run.glyphs.slice(std.num.min(a.first, z.first), std.num.max(a.last, z.last)) }
@@ -526,7 +532,7 @@ fn Paragraph.part(p: Paragraph, torn: Option<Vec<Shaped>>, from: u64, to: u64, x
     let pen = 0.0
     for g in shaped {
         let at = g.at - a.shift
-        glyphs.push(Glyph { id: g.id, x: pen + g.dx, y: g.dy, advance: g.advance, at, space: text[at] == 32 })
+        glyphs.push(Glyph { id: g.id, x: pen + g.dx, y: g.dy, advance: g.advance, at, space: p.texts[a.item].byte(at) == 32 })
         pen += g.advance
     }
     Part { item: a.item, look: run.look, size: run.size, x, width: pen, start: a.at, end: z.end, is_box: false, glyphs }

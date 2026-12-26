@@ -255,7 +255,7 @@ fn merged_blurs(filters: [web.style.Filter], scale: f64) -> Vec<web.style.Filter
     for filter in filters {
         if filter is .Blur(next) && !out.is_empty() && out[out.len() - 1] is .Blur(last) {
             out[out.len() - 1] = .Blur(std.f64.hypot(std.f64.min(last, most), std.f64.min(next, most)))
-        } else { out.push(filter.clone()) }
+        } else { out.push(filter) }
     }
     out
 }

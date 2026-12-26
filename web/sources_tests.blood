@@ -1,0 +1,20 @@
+namespace web.sources
+
+const DOT: str = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
+
+test "the pictures of a film have a memory limit together" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bfstill")?
+        defer dir.close_quiet()
+        let store = media.assets.Store.open(dir.join("film.html")?, dir.join("cache")?, media.assets.Rules { offline: true })?
+        let shelves = Shelves.new()
+        shelves.held = MOST_STILL_BYTES - 4
+        assert load_still(store, mut shelves, DOT)? == 0 && shelves.held == MOST_STILL_BYTES
+        shelves.by_path.clear()
+        assert match try load_still(store, mut shelves, DOT) {
+            .Err(failure) => failure.reason.contains("more than 1024 MB of memory together")
+            .Ok(_) => false
+        }
+        assert shelves.stills.len() == 1 && shelves.held == MOST_STILL_BYTES
+    }
+}

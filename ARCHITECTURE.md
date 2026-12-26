@@ -43,6 +43,7 @@ The correct picture for frame `n` is the picture after a new start of the page a
 - `Film.sample` visits some frames in time order, then goes back to three of them. A print of the document and the canvases shows if the picture is the same again.
 - If it is the same, the film depends only on time. A snapshot jumps to its frame, which is fast.
 - If it is not the same, the film counts frames, uses an old value, or keeps a canvas picture. Then `Film.go_to` steps through each frame up to the wanted one. Lint does the same.
+- For a film that keeps a state, `web/film/counting.blood` makes the same frame calls at the usual pace and at half pace. A value that changes the same way in both counts frames, and gives `counts-frames`.
 - A runtime that `Film.sample` used does not make pictures. `Scripted.restart` starts the page again with the same assets. It uses the same list of allowed web files, and only from the cache.
 - The render compares its frames with the three prints. A difference gives the finding `kept-state`: the MP4 is correct, but a snapshot can be different.
 
@@ -55,6 +56,8 @@ SVG shapes have one source: `web.compose.shape_steps`. The painter uses it, and 
 - `web.css.Draft` reads and mixes each property. `web.cascade` finds the winning rules. `script/computed.blood` writes a value back as text, so GSAP can animate it. A new property needs these three places, and its name in `script/js/style.js`.
 - `@media` and `@supports` keep their rules in `Rule.when`. `Page.fit_sheets` compares them with the size of the film, not with a window. A nested rule becomes a usual rule with `:is(parent)`.
 - Container units need the layout first. `web.layout.settle_containers` lays out the page, sends the container sizes to the cascade, and repeats until the sizes stay the same, but not more than eight times. A page without containers skips this step.
+- Text of adjacent inline elements with the same font is one chain in `text/paragraph.blood`, so kerning and joined letters work across the elements. A box edge or an atom ends the chain.
+- `canvas/overlap.blood` removes the extra winding where contours of one path overlap, so their edges are smoothed one time.
 - Grid layout is in `web/layout/grid.blood`. The recursive layout functions keep small stack frames, because a page can have 512 levels. They read a style with `Scene.style`, which does not copy it.
 - An element with a 3D transform becomes a `Warp` layer: the painter draws it flat, then casts it with a 3×3 matrix. Elements in one `preserve-3d` space are sorted by the depth of their center. Planes that cut each other are not split.
 - Masks, backdrop filters and warps are effects of a layer. A layer without effects takes the old path and costs nothing more.
