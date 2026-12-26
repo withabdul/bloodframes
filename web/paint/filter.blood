@@ -88,7 +88,7 @@ fn stretch_row(row: [f32], offset: f64, shrink: f64, mut out: [f32]) {
     }
 }
 
-fn channel_plane(img: canvas.Image, index: u64, shrink: u64) -> Plane {
+fn channel_plane(img: canvas.Image, index: u64, shrink: u64, inked: canvas.Region) -> Plane {
     let w = (img.w + shrink - 1) / shrink
     let h = (img.h + shrink - 1) / shrink
     let px = Vec.filled<f32>(w * h, 0.0)
@@ -97,10 +97,10 @@ fn channel_plane(img: canvas.Image, index: u64, shrink: u64) -> Plane {
         return Plane { w, h, px: move px }
     }
     let scale = 1.0 / (shrink * shrink).to_f32()
-    for y in 0..img.h {
+    for y in inked.y0..inked.y1 {
         let base = (y / shrink) * w
         let line = img.px[y * img.w * 4..(y + 1) * img.w * 4]
-        for cell in 0..w {
+        for cell in inked.x0 / shrink..(inked.x1 + shrink - 1) / shrink {
             let sum: u32 = 0
             for x in cell * shrink..std.num.min((cell + 1) * shrink, img.w) { sum += line[x * 4 + index].to_u32() }
             px[base + cell] += sum.to_f32() * scale
@@ -113,12 +113,14 @@ fn put_channel(mut line: [u8], index: u64, level: [f32]) {
     for x in 0..level.len() { line[x * 4 + index] = (level[x] + 0.5).to_u8() }
 }
 
-fn blur_image(mut img: canvas.Image, sigma: f64) {
+fn blur_image(mut img: canvas.Image, sigma: f64) { blur_part(mut img, sigma, whole(img), whole(img)) }
+
+fn blur_part(mut img: canvas.Image, sigma: f64, inked: canvas.Region, wanted: canvas.Region) {
     if sigma <= 0.05 || img.w == 0 || img.h == 0 { return }
     let shrink = shrink_for(sigma)
     let k = kernel_for(sigma, shrink)
     for index in 0..4u64 {
-        let plane = channel_plane(img, index, shrink)
+        let plane = channel_plane(img, index, shrink, inked)
         plane.blur(k)
         if shrink == 1 {
             for i in 0..plane.px.len() { img.px[i * 4 + index] = (std.f32.clamp(plane.px[i], 0.0, 255.0) + 0.5).to_u8() }
@@ -126,7 +128,7 @@ fn blur_image(mut img: canvas.Image, sigma: f64) {
         }
         let row = Vec.filled<f32>(plane.w, 0.0)
         let level = Vec.filled<f32>(img.w, 0.0)
-        for y in 0..img.h {
+        for y in wanted.y0..wanted.y1 {
             plane.row_at(y.to_f64(), shrink.to_f64(), mut row)
             stretch_row(row, 0.0, shrink.to_f64(), mut level)
             put_channel(mut img.px[y * img.w * 4..(y + 1) * img.w * 4], index, level)
@@ -244,6 +246,29 @@ fn apply_filter(mut img: canvas.Image, filter: web.style.Filter, m: canvas.Affin
         .Invert(k) => tint_image(mut img, gain(1.0 - 2.0 * channel(k), channel(k)))
         .Opacity(k) => fade_image(mut img, k)
         .Shadow(shadow) => drop_shadow(mut img, shadow, m)
+    }
+}
+
+fn merged_blurs(filters: [web.style.Filter], scale: f64) -> Vec<web.style.Filter> {
+    let out: Vec<web.style.Filter> = []
+    let most = if scale > 0.0 { MOST_SIGMA / scale } else { std.f64.INFINITY }
+    for filter in filters {
+        if filter is .Blur(next) && !out.is_empty() && out[out.len() - 1] is .Blur(last) {
+            out[out.len() - 1] = .Blur(std.f64.hypot(std.f64.min(last, most), std.f64.min(next, most)))
+        } else { out.push(filter.clone()) }
+    }
+    out
+}
+
+fn apply_filters(mut img: canvas.Image, filters: [web.style.Filter], m: canvas.Affine, inked: Box, visible: Box) {
+    let steps = merged_blurs(filters, m.size())
+    let ink = region_in(inked.grown(1.0), whole(img))
+    for i in 0..steps.len() {
+        if steps[i] is .Blur(sigma) {
+            let wanted = visible.grown(filter_reach(steps.view_of()[i + 1..steps.len()], m.size()) + 1.0)
+            blur_part(mut img, std.f64.min(sigma * m.size(), MOST_SIGMA), ink, region_in(wanted, whole(img)))
+        } else { apply_filter(mut img, steps[i], m) }
+        if steps[i] is .Blur(_) | .Shadow(_) { ink = whole(img) }
     }
 }
 

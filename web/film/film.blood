@@ -396,10 +396,15 @@ fn write_png(img: canvas.Image, output: str) needs { std.sys.Process, std.sys.Fs
     if !(result.status is .Code { code: 0 }) || sent.is_err() { fail media.Failure { source: output.clone(), reason: "ffmpeg could not write the PNG" } }
 }
 
+fn Film.frame_at(film: Film, t: f64) -> u64 { std.num.min(std.f64.round(t * film.fps.to_f64()).to_u64(), film.frames - 1) }
+
 pub fn Film.draw_at(mut film: Film, t: f64) -> canvas.Image needs { std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } fails { media.Failure } {
-    let frame = std.num.min(std.f64.round(t * film.fps.to_f64()).to_u64(), film.frames - 1)
     let reel = media.video.Reel.new(film.clips.clone(), film.fps)?
     defer reel.close()
+    film.draw_from(mut reel, film.frame_at(t))?
+}
+
+fn Film.draw_from(mut film: Film, mut reel: media.video.Reel, frame: u64) -> canvas.Image needs { std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } fails { media.Failure } {
     let batch = reel.load(frame, 1)?
     film.go_to(frame)
     let shots: Vec<script.Shot> = []

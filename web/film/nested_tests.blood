@@ -1,6 +1,6 @@
 namespace web.film
 
-const CARD: str = "<!doctype html><html><head><meta charset=\"utf-8\"></head><body><template id=\"card-template\">\n<div id=\"card\" data-composition-id=\"card\" data-width=\"80\" data-height=\"80\" data-duration=\"1\" data-composition-variables='[{\"id\":\"tone\",\"type\":\"color\",\"default\":\"rgb(0, 255, 0)\"}]'>\n<div id=\"box\" class=\"box\"></div>\n<style>#card { background: rgb(40, 40, 40) }\n.box { position: absolute; left: 0; top: 0; width: 20px; height: 20px; background: var(--tone) }</style>\n<script src=\"../gsap.js\"></script>\n<script>const tl = gsap.timeline({ paused: true });\ntl.to(\"#box\", { x: 60, duration: 1, ease: \"none\" }, 0);\nif (window.__hyperframes.getVariables().low) document.getElementById(\"box\").style.top = \"60px\";\nwindow.__timelines = window.__timelines || {}; window.__timelines[\"card\"] = tl;</script></div></template></body></html>"
+const CARD: str = "<!doctype html><html><head><meta charset=\"utf-8\"></head><body><template id=\"card-template\">\n<div id=\"card\" data-composition-id=\"card\" data-width=\"80\" data-height=\"80\" data-duration=\"1\" data-composition-variables='[{\"id\":\"tone\",\"type\":\"color\",\"default\":\"rgb(0, 255, 0)\"},{\"id\":\"low\",\"type\":\"boolean\",\"default\":false}]'>\n<div id=\"box\" class=\"box\"></div>\n<style>#card { background: rgb(40, 40, 40) }\n.box { position: absolute; left: 0; top: 0; width: 20px; height: 20px; background: var(--tone) }</style>\n<script src=\"../gsap.js\"></script>\n<script>const tl = gsap.timeline({ paused: true });\ntl.to(\"#box\", { x: 60, duration: 1, ease: \"none\" }, 0);\nif (window.__hyperframes.getVariables().low) document.getElementById(\"box\").style.top = \"60px\";\nwindow.__timelines = window.__timelines || {}; window.__timelines[\"card\"] = tl;</script></div></template></body></html>"
 
 fn write_all(dir: std.r#test.TempDir, files: [(str, str)], body: str, code: str) -> str needs { std.sys.Fs, script.ScriptHost } fails { std.sys.IoError } {
     script.ScriptHost.prefer_gl(std.bytes.of_str(std.path.resolve("gl/vendor/win-x64") ?? "").view_of(), 0)
@@ -26,19 +26,20 @@ fn distance(a: canvas.Image, b: canvas.Image) -> f64 {
 fn wrong_shuffled(move film: Film, dir: std.r#test.TempDir) -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, std.sys.Stdio, std.tasks.Tasks, text.Shaper, script.ScriptHost } fails { std.sys.IoError, pipeline.RenderError, media.Failure } {
     let wrong: Vec<str> = []
     let straight: Vec<canvas.Image> = []
-    for i in 0..film.frames { straight.push(film.draw_at(i.to_f64() / 10.0)?) }
+    {
+        let reel = media.video.Reel.new(film.clips.clone(), film.fps)?
+        defer reel.close()
+        for i in 0..film.frames { straight.push(film.draw_from(mut reel, i)?) }
+    }
     for i in 0..film.frames {
         let frame = (i * 17 + 5) % film.frames
         if film.draw_at(frame.to_f64() / 10.0)?.px != straight[frame].px { wrong.push("shuffled $frame") }
     }
     let output = dir.join("film.mp4")?
     for f in film.render(output)? { wrong.push(f.message.clone()) }
-    make(["-i", dir.join("film.mp4")?, dir.join("shot%03d.png")?])?
-    for i in 0..straight.len() {
-        let number = "${i + 1}"
-        let name = "shot${"000"[0..3 - number.len()]}$number.png"
-        if distance(media.images.decode(dir.join(name)?)?, straight[i]) > 4.0 { wrong.push("render $i") }
-    }
+    let rendered = pictures_of(dir, "film.mp4", straight[0].w, straight[0].h)?
+    if rendered.len() != straight.len() { wrong.push("${rendered.len()} rendered frames") }
+    for i in 0..std.num.min(rendered.len(), straight.len()) { if distance(rendered[i], straight[i]) > 4.0 { wrong.push("render $i") } }
     wrong
 }
 

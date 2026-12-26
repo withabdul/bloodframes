@@ -34,9 +34,9 @@ test "render and snapshot show the same picture when a film counts frames or tim
                 if off(img.px[0], each.1) { wrong.push("snapshot $i at ${each.0}: ${img.px[0]} is not ${each.1}") }
             }
             assert film.render(dir.join("film.mp4")?)?.is_empty()
+            let rendered = pictures_of(dir, "film.mp4", 64, 64)?
             for each in [(10u64, middle), (19, last)] {
-                make(["-i", dir.join("film.mp4")?, "-vf", "select=eq(n\\,${each.0})", "-frames:v", "1", dir.join("shot.png")?])?
-                let seen = level(media.images.decode(dir.join("shot.png")?)?, 32, 32).0
+                let seen = level(rendered[each.0], 32, 32).0
                 if off(seen, each.1) { wrong.push("render $i at frame ${each.0}: $seen is not ${each.1}") }
             }
         }

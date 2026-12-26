@@ -466,7 +466,7 @@ fn paint_layer(mut img: canvas.Image, marks: [web.picture.Mark], layer: web.pict
     let inner = Clip { area: whole(top), cov: [] }
     let shifted = canvas.Affine { e: -x, f: -y }.then(m)
     paint_range(mut top, marks, at + 1, end, plan, sources, shifted, canvas.pt(origin.x + x, origin.y + y), inner, mut s)
-    for filter in layer.filter { apply_filter(mut top, filter, m) }
+    apply_filters(mut top, layer.filter, m, raw.moved(-x, -y), box_of(clip.area).moved(-x, -y))
     for effect in layer.effects {
         match effect {
             .Backdrop { filters, edge } => lay_under(mut top, img, filters, edge, m, x.to_i64(), y.to_i64(), mut s)
