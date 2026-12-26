@@ -264,3 +264,26 @@ test "empty drawing attributes are ignored" {
     let page = page_of("", "<svg><g id=a transform='' fill='' opacity=' '></g></svg>")
     assert page.findings.is_empty() && page.at(0.0)[node_of(page, "a")].transform.is_empty()
 }
+
+test "filters report steps, inputs and values that do not work" {
+    let clean = page_of("#a { filter: url(#f) blur(2px) } feFlood { flood-color: red }", "<div id=a></div><svg><filter id=f x=-20% filterUnits=objectBoundingBox color-interpolation-filters=sRGB><feTurbulence type=fractalNoise baseFrequency='.1 .2' numOctaves=2 stitchTiles=stitch result=n /><feDisplacementMap in=SourceGraphic in2=n scale=20 xChannelSelector=R /><feComponentTransfer><feFuncA type=table tableValues='0 1' /></feComponentTransfer></filter></svg>")
+    assert codes(clean) == []
+    let cases: Vec<(str, str)> = [
+        ("<feImage href=x.png />", "unsupported-filter"), ("<feTile />", "unsupported-filter"), ("<feConvolveMatrix />", "unsupported-filter"), ("<feDiffuseLighting />", "unsupported-filter")
+        ("<feOffset in=gone />", "filter-input"), ("<feOffset in=BackgroundImage />", "filter-input"), ("<feGaussianBlur stdDeviation=-1 />", "filter-value"), ("<feGaussianBlur stdDeviation=x />", "filter-value")
+        ("<feComposite operator=minus />", "filter-value"), ("<feColorMatrix values='1 2' />", "filter-value"), ("<feBlend mode=x />", "filter-value"), ("<feTurbulence type=noise />", "filter-value")
+    ]
+    for one in cases {
+        let page = page_of("", "<svg><filter id=f>${one.0}</filter></svg>")
+        assert codes(page) == [one.1.clone()] && page.findings[0].severity == (if one.1 == "unsupported-filter" { .Error } else { .Warning })
+    }
+    assert codes(page_of("#a { filter: url(#gone) }", "<div id=a></div>")) == ["unknown-filter"]
+    let many = ""
+    for _ in 0..201u64 { many.push("<feOffset />") }
+    assert codes(page_of("", "<svg><filter id=f>$many</filter></svg>")) == ["filter-limit"]
+    let wide = ""
+    for i in 0..18u64 { wide.push("<feFlood result=r$i />") }
+    wide.push("<feMerge>")
+    for i in 0..18u64 { wide.push("<feMergeNode in=r$i />") }
+    assert codes(page_of("", "<svg><filter id=f>$wide</feMerge></filter></svg>")) == ["filter-limit"]
+}

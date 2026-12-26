@@ -1,0 +1,39 @@
+namespace web.film
+
+const TINT: str = "<html><body><div id=\"ROOT\" data-composition-id=\"ROOT\" data-width=\"80\" data-height=\"80\" data-duration=\"2\" data-no-timeline><svg width=\"0\" height=\"0\"><filter id=\"look\"><feFlood flood-color=\"COLOR\"/></filter></svg>\n<style>#ROOT .plain { filter: url(#look) }</style><div class=\"plain\" style=\"position:absolute;left:0;top:0;width:20px;height:20px;background:#fff\"></div>\n<div style=\"position:absolute;left:0;top:40px;width:20px;height:20px;background:#fff;filter:url('#look')\"></div></div></body></html>"
+
+test "nested files use their own filter for the same id" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bffilter")?
+        defer dir.close_quiet()
+        let green = TINT.replace("ROOT", "green").replace("COLOR", "#0f0")
+        let blue = TINT.replace("ROOT", "blue").replace("COLOR", "#00f")
+        let body = "<svg width=\"0\" height=\"0\"><filter id=\"look\"><feFlood flood-color=\"#f00\"/></filter></svg><div id=\"own\" style=\"position:absolute;left:40px;top:0;width:20px;height:20px;filter:url(#look)\"></div><div id=\"one\" data-composition-id=\"green\" data-composition-src=\"green.html\" data-start=\"0\" data-duration=\"2\" style=\"position:absolute;left:0;top:0\"></div><div id=\"two\" data-composition-id=\"blue\" data-composition-src=\"blue.html\" data-start=\"0\" data-duration=\"2\" style=\"position:absolute;left:80px;top:0\"></div>"
+        let film = Film.open(write_all(dir, [("green.html", green), ("blue.html", blue)], body, "")?, Options { fps: 10 })?
+        assert web.advice.as_text(film.findings) == "0 errors, 0 warnings"
+        let img = film.draw_at(0.5)?
+        assert paint_is(img, 50, 10, (255, 0, 0))
+        assert paint_is(img, 10, 10, (0, 255, 0)) && paint_is(img, 10, 50, (0, 255, 0))
+        assert paint_is(img, 90, 10, (0, 0, 255)) && paint_is(img, 90, 50, (0, 0, 255))
+        film.close()
+    }
+}
+
+test "scripts change filter values in each frame and frames do not depend on order" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bffilter")?
+        defer dir.close_quiet()
+        let body = "<svg width=\"0\" height=\"0\"><filter id=\"move\" x=\"-2\" y=\"-2\" width=\"5\" height=\"5\"><feOffset id=\"shift\" dx=\"0\" dy=\"0\"/></filter><filter id=\"grain\"><feTurbulence id=\"noise\" type=\"fractalNoise\" baseFrequency=\"0.2\" seed=\"0\"/></filter><filter id=\"wave\"><feTurbulence id=\"w\" baseFrequency=\"0.05\"/><feDisplacementMap id=\"map\" in=\"SourceGraphic\" scale=\"0\"/></filter></svg><div id=\"a\" style=\"position:absolute;left:10px;top:10px;width:20px;height:20px;background:#0f0;filter:url(#move)\"></div><div id=\"b\" style=\"position:absolute;left:80px;top:0;width:80px;height:40px;filter:url(#grain)\"></div><div id=\"c\" style=\"position:absolute;left:80px;top:40px;width:60px;height:30px;background:#ff0;filter:url(#wave)\"></div>"
+        let code = "main.to('#shift', { attr: { dx: 40 }, duration: 2, ease: 'none' }, 0); main.to('#noise', { attr: { seed: 30 }, duration: 3, ease: 'none' }, 0); main.to('#map', { attr: { scale: 40 }, duration: 3, ease: 'none' }, 0); main.to('#w', { attr: { baseFrequency: 0.1 }, duration: 3, ease: 'none' }, 0);"
+        let path = write_all(dir, [], body, code)?
+        let film = Film.open(path, Options { fps: 10 })?
+        assert web.advice.as_text(film.findings) == "0 errors, 0 warnings"
+        let start = film.draw_at(0.0)?
+        let later = film.draw_at(1.0)?
+        assert paint_is(start, 15, 20, (0, 255, 0)) && paint_is(later, 15, 20, (0, 0, 0)) && paint_is(later, 45, 20, (0, 255, 0))
+        let changed: u64 = 0
+        for y in 0..80u64 { for x in 80..160u64 { if level(start, x, y) != level(later, x, y) { changed += 1 } } }
+        assert changed > 2000
+        assert wrong_shuffled(move film, dir)? == []
+    }
+}

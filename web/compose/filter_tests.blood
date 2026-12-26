@@ -1,0 +1,102 @@
+namespace web.compose
+
+fn defs(filters: str) -> str { "<svg width=0 height=0><defs>$filters</defs></svg>" }
+
+fn through(filters: str, style: str) -> canvas.Image needs { text.Shaper } {
+    shown("${defs(filters)}<div id=a style=\"position:absolute;background:#f00;$style\"></div>", [at("a", 20.0, 20.0, 20.0, 20.0)])
+}
+
+const SHIFT: str = "<filter id=f x=-1 y=-1 width=3 height=3><feOffset dx=10 dy=0 /></filter>"
+
+test "url filters run on elements alone and in a list" {
+    provide { text.Shaper } {
+        for link in ["url(#f)", "url('#f')", "url(\"#f\")"] {
+            let img = through(SHIFT, "filter:${link.replace("\"", "&quot;")}")
+            assert is_bare(img, 25, 30) && is_red(img, 35, 30) && is_red(img, 49, 30) && is_bare(img, 51, 30)
+        }
+        let list = through(SHIFT, "filter:url(#f) opacity(50%) url(#f)")
+        assert is_bare(list, 35, 30) && is_near(pixel(list, 45, 30), 255, 128, 128) && is_near(pixel(list, 58, 30), 255, 128, 128)
+        let grouped = shown("${defs(SHIFT)}<div id=o style=\"filter:url(#f);transform:scale(2);transform-origin:0 0\"><div id=a style=\"$BOX\"></div></div>", [at("o", 0.0, 0.0, 20.0, 20.0), at("a", 0.0, 0.0, 10.0, 10.0)])
+        assert is_bare(grouped, 18, 10) && is_red(grouped, 22, 10) && is_red(grouped, 38, 18) && is_bare(grouped, 42, 10)
+    }
+}
+
+test "a missing filter changes nothing and an empty filter hides the element" {
+    provide { text.Shaper } {
+        assert is_red(through("", "filter:url(#f)"), 30, 30)
+        assert is_red(through(SHIFT, "filter:opacity(0) url(#gone)"), 30, 30)
+        assert is_red(through("<g id=f></g>", "filter:url(#f)"), 30, 30)
+        assert is_bare(through("<filter id=f></filter>", "filter:url(#f)"), 30, 30)
+        assert is_bare(through("<filter id=f width=0><feOffset /></filter>", "filter:url(#f)"), 30, 30)
+    }
+}
+
+test "filter regions, units and subregions cut the result" {
+    provide { text.Shaper } {
+        let flood = "<feFlood flood-color=#00f />"
+        let usual = through("<filter id=f>$flood</filter>", "filter:url(#f)")
+        assert is_bare(usual, 17, 30) && is_near(pixel(usual, 18, 30), 0, 0, 255) && is_near(pixel(usual, 41, 41), 0, 0, 255) && is_bare(usual, 42, 30)
+        let boxed = through("<filter id=f x=0 y=50% width=0.5 height=100%>$flood</filter>", "filter:url(#f)")
+        assert is_bare(boxed, 25, 29) && is_near(pixel(boxed, 20, 30), 0, 0, 255) && is_near(pixel(boxed, 29, 49), 0, 0, 255) && is_bare(boxed, 30, 40) && is_bare(boxed, 25, 50)
+        let free = through("<filter id=f filterUnits=userSpaceOnUse x=-10 y=5 width=15 height=10>$flood</filter>", "filter:url(#f)")
+        assert is_bare(free, 9, 30) && is_near(pixel(free, 10, 25), 0, 0, 255) && is_near(pixel(free, 24, 34), 0, 0, 255) && is_bare(free, 25, 30)
+        let part = through("<filter id=f x=0 y=0 width=1 height=1><feFlood x=5 y=5 width=5 height=5 flood-color=#00f flood-opacity=.5 /></filter>", "filter:url(#f)")
+        assert is_bare(part, 24, 27) && is_near(pixel(part, 25, 25), 128, 128, 255) && is_bare(part, 30, 27)
+        let share = through("<filter id=f primitiveUnits=objectBoundingBox x=-1 width=3><feOffset dx=.5 /></filter>", "filter:url(#f)")
+        assert is_bare(share, 29, 30) && is_red(share, 30, 30) && is_red(share, 49, 30)
+    }
+}
+
+test "inputs and results connect the steps" {
+    provide { text.Shaper } {
+        let halo = through("<filter id=f x=-1 y=-1 width=3 height=3><feMorphology in=SourceAlpha operator=dilate radius=5 result=fat /><feFlood flood-color=#0f0 /><feComposite in2=fat operator=in result=ring /><feMerge><feMergeNode in=ring /><feMergeNode in=SourceGraphic /></feMerge></filter>", "filter:url(#f)")
+        assert is_red(halo, 30, 30) && is_near(pixel(halo, 16, 30), 0, 255, 0) && is_near(pixel(halo, 30, 44), 0, 255, 0) && is_bare(halo, 14, 30)
+        let shade = through("<filter id=f><feOffset in=SourceAlpha /></filter>", "filter:url(#f)")
+        assert is_near(pixel(shade, 30, 30), 0, 0, 0)
+        let again = through("<filter id=f><feFlood flood-color=#0f0 result=a /><feFlood flood-color=#00f result=a /><feOffset in=a /></filter>", "filter:url(#f)")
+        assert is_near(pixel(again, 30, 30), 0, 0, 255)
+        let ahead = through("<filter id=f><feOffset in=later /><feOffset result=later in=later /></filter>", "filter:url(#f)")
+        assert is_red(ahead, 30, 30)
+    }
+}
+
+test "every kind of color matrix and transfer reads its attributes" {
+    provide { text.Shaper } {
+        let cases: [(str, (i64, i64, i64)); 7] = [
+            ("<feColorMatrix type=matrix values='0 0 0 0 0, 1 0 0 0 0, 0 0 0 0 0, 0 0 0 1 0' />", (0, 255, 0))
+            ("<feColorMatrix type=saturate values=0 />", (54, 54, 54))
+            ("<feColorMatrix type=hueRotate values=180 />", (0, 109, 109))
+            ("<feColorMatrix type=luminanceToAlpha />", (201, 201, 201))
+            ("<feColorMatrix values='1 2 3' />", (255, 0, 0))
+            ("<feComponentTransfer><feFuncR type=linear slope=.2 /><feFuncB type=table tableValues='1 0' /></feComponentTransfer>", (51, 0, 255))
+            ("<feBlend mode=screen in2=SourceGraphic /><feDropShadow dx=0 dy=0 stdDeviation=0 />", (255, 0, 0))
+        ]
+        for one in cases {
+            let img = through("<filter id=f color-interpolation-filters=sRGB>${one.0}</filter>", "filter:url(#f)")
+            assert is_near(pixel(img, 30, 30), one.1.0, one.1.1, one.1.2)
+        }
+        let linear = through("<filter id=f><feColorMatrix values='.5 0 0 0 0  0 .5 0 0 0  0 0 .5 0 0  0 0 0 1 0' /></filter>", "filter:url(#f)")
+        assert is_near(pixel(linear, 30, 30), 188, 0, 0)
+        let styled = through("<style>feColorMatrix { color-interpolation-filters: sRGB }</style><filter id=f><feColorMatrix values='.5 0 0 0 0  0 .5 0 0 0  0 0 .5 0 0  0 0 0 1 0' /></filter>", "filter:url(#f)")
+        assert is_near(pixel(styled, 30, 30), 128, 0, 0)
+    }
+}
+
+test "svg shapes and groups take the filter attribute" {
+    provide { text.Shaper } {
+        for part in ["<rect x=20 y=20 width=20 height=20 fill=#f00 filter=url(#f) />", "<g filter=url(#f)><rect x=20 y=20 width=20 height=20 fill=#f00 /></g>", "<g style='filter:url(#f)' transform='translate(20 20)'><circle r=1 cx=19 cy=19 fill=#f00 /><rect width=20 height=20 fill=#f00 /></g>"] {
+            let img = shown("${defs(SHIFT)}<svg id=s width=100 height=60>$part</svg>", [at("s", 0.0, 0.0, 100.0, 60.0)])
+            assert is_bare(img, 25, 30) && is_red(img, 35, 30) && is_red(img, 48, 30) && is_bare(img, 51, 30)
+        }
+    }
+}
+
+test "filters that link to themselves or are too large end" {
+    provide { text.Shaper } {
+        assert is_red(through("<filter id=f style=\"filter:url(#f)\"><feOffset in=a result=a /></filter>", "filter:url(#f)"), 30, 30)
+        let many = ""
+        for i in 0..5000u64 { many.push("<feOffset result=r$i />") }
+        assert is_red(through("<filter id=f>$many</filter>", "filter:url(#f)"), 30, 30)
+        assert is_red(through("<filter id=f x=-1e6 y=-1e6 width=1e31 height=1e31 filterUnits=userSpaceOnUse><feGaussianBlur stdDeviation=1e-9 /></filter>", "filter:url(#f)"), 30, 30)
+    }
+}
