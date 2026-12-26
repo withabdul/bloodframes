@@ -40,6 +40,7 @@ fn Scripted.draw_reply(mut s: Scripted, kind: str, rest: str) -> Option<Vec<u8>>
             ""
         }
         "video-size" => if s.media_of(id) is .Some(m) { "${m.info.width} ${m.info.height}" } else { "0 0" }
+        "media-time" => "${s.media_time(id, number_in(parts, 1))}"
         "pen-video" => {
             s.show_video(id, id_of(parts[1]))?
             ""
@@ -103,6 +104,15 @@ fn Scripted.media_of(s: Scripted, node: u64) -> Option<web.sources.Media> {
     .None
 }
 
+fn Scripted.media_time(mut s: Scripted, node: u64, seconds: f64) -> f64 needs { text.Shaper } {
+    s.settle_styles()
+    let window = s.page.clock.window(node, FOREVER)
+    let at = std.f64.clamp(seconds, window.start, window.start + (window.length ?? 0.0))
+    let .Some(m) = s.media_of(node) else { return at - window.start }
+    let time = m.clip(s.page.clock, s.page.clock.start_of(node), FOREVER, 0, 0).time_at(at)
+    if m.loops { time } else { std.f64.min(time, m.info.duration) }
+}
+
 fn even_size(v: u64) -> u64 { std.num.max(v + v % 2, 2) }
 
 fn Scripted.show_video(mut s: Scripted, node: u64, picture: u64) needs { std.sys.Process } fails { media.Failure } {
@@ -117,7 +127,7 @@ fn Scripted.show_video(mut s: Scripted, node: u64, picture: u64) needs { std.sys
     let screen = s.screens[index].clone()
     if screen.shown == frame { return }
     if frame < screen.first || frame >= screen.first + screen.count {
-        let clip = media.video.Clip { path: m.path.clone(), info: m.info.clone(), start, duration: FOREVER, media_start: m.offset, rate: m.rate, width: even_size(m.info.width), height: even_size(m.info.height) }
+        let clip = m.clip(s.page.clock, start, FOREVER, even_size(m.info.width), even_size(m.info.height))
         let reel = media.video.Reel.new([move clip], fps)?
         let count = if frame == screen.first + screen.count { media.video.read_ahead(even_size(m.info.width), even_size(m.info.height), READ_AHEAD) } else { 1 }
         let loaded = try reel.load(frame, count)

@@ -38,17 +38,17 @@ fn sound_track(page: web.cascade.Page, m: web.sources.Media, film_end: f64, mut 
     let d = page.document
     if !m.info.has_sound || d.has_attr(m.node, "muted") || (d.attr(m.node, "data-has-audio") ?? "") == "false" { return .None }
     let window = page.clock.window(m.node, film_end)
-    let rate = m.rate * page.clock.rate_around(m.node)
-    let skipped = (window.start - page.clock.start_of(m.node)) * rate
-    let source = m.length() * m.rate
-    let left = if m.loops { film_end * rate } else { source - skipped }
-    let loops = m.loops && (window.length ?? 0.0) * rate + skipped > source
-    let duration = std.f64.min(window.length ?? 0.0, left / rate)
+    let shown = window.length ?? 0.0
+    let take = m.take(page.clock, window.start)
+    let source = m.source_seconds()
+    let loops = m.loops && take.skipped + take.travelled(shown) > source
+    let left = m.length() / page.clock.rate_around(m.node) - (window.start - page.clock.start_of(m.node))
+    let duration = if m.loops { shown } else { std.f64.min(shown, left) }
     let volume = web.sources.volume(d, m.node, mut report)
     let fade_in = web.sources.number(d, m.node, "data-fade-in", 0.0, 0.0, 100000.0, mut report)
     let fade_out = web.sources.number(d, m.node, "data-fade-out", 0.0, 0.0, 100000.0, mut report)
     if duration <= 0.0 || volume <= 0.0 { return .None }
-    .Some(media.sound.Track { path: m.path.clone(), start: window.start, duration, media_start: if loops { m.offset } else { m.offset + skipped }, rate, volume, fade_in, fade_out, loop_seconds: if loops { source } else { 0.0 }, loop_lead: if loops { skipped } else { 0.0 } })
+    .Some(media.sound.Track { path: m.path.clone(), start: window.start, duration, media_start: if loops { m.offset } else { m.offset + take.skipped }, rate: take.rate, ramp: take.ramp.clone(), volume, fade_in, fade_out, loop_seconds: if loops { source } else { 0.0 }, loop_lead: if loops { take.skipped } else { 0.0 } })
 }
 
 fn even(v: f64) -> u64 { std.num.max((std.f64.round(v * 0.5) * 2.0).to_u64(), 2) }
@@ -158,13 +158,11 @@ fn Film.place_media(mut film: Film, found: [web.sources.Media], scales: Map<u64,
         if film.page.document.tag(m.node) != "video" { continue }
         let .Some(natural) = film.shelf.naturals.lookup(m.node) else { continue }
         if shown <= 0.0 { continue }
-        let rate = m.rate * film.page.clock.rate_around(m.node)
-        let skipped = (window.start - film.page.clock.start_of(m.node)) * rate
         let (width, height) = decode_size(natural, scales.lookup(m.node))
         film.shelf.nodes.insert(m.node, film.stills.len() + film.clips.len())
         film.shelf.sizes.push(web.box.Natural { width: width.to_f64(), height: height.to_f64() })
         for s in mut film.scripted { s.show_clip(m.node, film.shelf.sizes) }
-        film.clips.push(media.video.Clip { path: m.path.clone(), info: m.info.clone(), start: window.start, duration: shown, media_start: m.offset + skipped, rate, loop_from: m.offset, loops: m.loops, width, height })
+        film.clips.push(m.clip(film.page.clock, window.start, shown, width, height))
     }
 }
 
@@ -369,7 +367,10 @@ pub layer FilmPainter(move film: Film): Painter needs { text.Shaper, script.Scri
 
 pub fn Film.render(move film: Film, output: str) -> Vec<web.dom.Finding> needs { std.sys.Dns, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, text.Shaper, script.ScriptHost } fails { std.sys.IoError, pipeline.RenderError, media.Failure } {
     if film.pace.spent || film.pace.next > 0 { film.restart(true) }
-    let tracks = media.sound.audible(film.tracks.clone(), film.seconds())?
+    let heard = media.sound.audible(film.tracks.clone(), film.seconds())?
+    let temporary = media.stretch.paths_for(heard, output)
+    defer media.stretch.discard(temporary)
+    let tracks = media.stretch.flatten(move heard, output)?
     let target = pipeline.Encode { width: film.width, height: film.height, fps: film.fps, frames: film.frames, output: output.clone(), tracks: move tracks }
     let clips = film.clips.clone()
     let fonts = film.fonts.clone()

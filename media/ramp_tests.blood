@@ -1,0 +1,187 @@
+namespace media
+
+fn near(a: f64, b: f64, most: f64) -> bool { std.f64.abs(a - b) <= most }
+
+fn pts(all: [(f64, f64)]) -> Vec<media.ramp.Point> { [media.ramp.Point { at: each.0, speed: each.1 } for each in all] }
+
+fn curved(all: [(f64, f64, f64)]) -> media.ramp.Ramp { media.ramp.Ramp.new([media.ramp.Point { at: each.0, speed: each.1, curve: each.2 } for each in all]) }
+
+fn conic_progress(x: f64, via: (f64, f64)) -> f64 {
+    let bow = media.ramp.Bow.through(via)
+    if x >= 1.0 { 1.0 } else { bow.along(bow.y, bow.place(x)) }
+}
+
+fn summed(a: f64, b: f64, seconds: f64, progress: |f64| -> f64) -> f64 {
+    let sum: f64 = 0.0
+    let cells: u64 = 200000
+    for i in 0..cells { sum += a * std.f64.exp(std.f64.ln(b / a) * progress((i.to_f64() + 0.5) / cells.to_f64())) }
+    sum * seconds / cells.to_f64()
+}
+
+test "a speed ramp plays the exact integral of its speed" {
+    let plain = media.ramp.Ramp.new(pts([(0.0, 1.0), (2.0, 3.0)]))
+    assert near(plain.travelled(2.0), 4.0 / std.f64.ln(3.0), 1.0e-13)
+    assert near(plain.travelled(4.0), 4.0 / std.f64.ln(3.0) + 6.0, 1.0e-13)
+    assert near(plain.travelled(1.0), 2.0 * (std.f64.sqrt(3.0) - 1.0) / std.f64.ln(3.0), 1.0e-13)
+    let late = media.ramp.Ramp.new(pts([(1.0, 0.5), (3.0, 0.5), (4.0, 2.0)]))
+    assert near(late.travelled(3.0), 1.5, 1.0e-13) && near(late.travelled(0.4), 0.2, 1.0e-13)
+    for (a, b) in [(0.1f64, 10.0f64), (10.0, 0.1), (1.0, 0.3), (2.0, 2.0)] {
+        for curve in [-1.0f64, -0.4, 0.6, 1.0] {
+            let want = summed(a, b, 3.0, { x => std.f64.pow(x, std.f64.pow(2.0, 2.0 * curve)) })
+            assert near(curved([(0.0, a, curve), (3.0, b, 0.0)]).travelled(3.0), want, want * 2.0e-6)
+        }
+        for via in [(0.5f64, 0.9f64), (0.2, 0.1), (0.9, 0.05), (0.6, 0.601)] {
+            let bent = media.ramp.Ramp.new([media.ramp.Point { at: 0.0, speed: a, via: .Some(via) }, media.ramp.Point { at: 3.0, speed: b }])
+            let want = summed(a, b, 3.0, { x => conic_progress(x, via) })
+            assert near(bent.travelled(3.0), want, want * 2.0e-6)
+        }
+    }
+}
+
+test "a bent segment goes through its point, also at the edges" {
+    for via in [(0.5f64, 0.9f64), (0.2, 0.1), (0.999, 0.001), (0.001, 0.999), (0.999, 0.5)] {
+        assert near(conic_progress(via.0, via), via.1, 0.0015)
+        let bent = media.ramp.Ramp.new([media.ramp.Point { at: 0.0, speed: 0.1, via: .Some(via) }, media.ramp.Point { at: 1.0, speed: 10.0 }])
+        let last: f64 = 0.0
+        for i in 1..101u64 {
+            let now = bent.travelled(i.to_f64() / 100.0)
+            assert now - last >= 0.000999 && now - last <= 0.10001
+            last = now
+        }
+    }
+}
+
+test "the time to play and a later start agree with the ramp" {
+    let ramp = media.ramp.Ramp.new([media.ramp.Point { at: 0.0, speed: 0.5, curve: 0.7 }, media.ramp.Point { at: 1.0, speed: 4.0, via: .Some((0.3, 0.8)) }, media.ramp.Point { at: 3.0, speed: 0.25 }])
+    for t in [0.0f64, 0.4, 1.0, 2.2, 3.0, 5.0] { assert near(ramp.time_to_play(ramp.travelled(t)), t, 1.0e-9) }
+    let later = ramp.seen_from(0.5, 2.0)
+    for t in [0.0f64, 0.2, 1.3, 4.0] { assert near(later.travelled(t), ramp.travelled(0.5 + t * 2.0) - ramp.travelled(0.5), 1.0e-12) }
+    assert ramp.steady().is_none() && media.ramp.Ramp.new(pts([(0.0, 2.0), (1.0, 2.0)])).steady() == .Some(2.0)
+}
+
+fn ramped_clip(path: str, start: f64, duration: f64, points: [(f64, f64)]) -> media.video.Clip needs { std.sys.Process } fails { Failure } {
+    media.video.Clip { ramp: media.ramp.Ramp.new(pts(points)), ..clip_of(path, start, duration, 0.0, 1.0)? }
+}
+
+test "a ramped video shows the exact source frame in any order" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bframp")?
+        defer dir.close_quiet()
+        for each in [("a.mp4", "30", 30.0f64), ("a.mkv", "24", 24.0), ("b.mp4", "30000/1001", 30000.0 / 1001.0)] {
+            let path = dir.join(each.0)?
+            stepped_video(path, each.1, 50, lossless())?
+            let clip = ramped_clip(path, 0.2, 6.0, [(0.0, 1.0), (0.7, 0.3), (1.6, 0.3), (2.4, 3.0)])?
+            let straight = read_order(clip, [0], 90)?
+            for frame in 0..90u64 {
+                let source = clip.ramp.travelled((frame.to_f64() - 6.0) / 30.0) + 0.001
+                let want = if frame < 6 { -1i64 } else { std.num.min(std.f64.floor(source * each.2 + 0.00001).to_i64(), 49) }
+                std.r#test.assert_eq("${each.0} frame $frame", straight[frame], want)
+            }
+            for first in [71u64, 40, 6, 23, 59] { std.r#test.assert_eq("${each.0} from $first", read_order(clip, [first], 1)?[0], straight[first]) }
+        }
+    }
+}
+
+test "a ramped video goes on over many frames and loops in source time" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bframploop")?
+        defer dir.close_quiet()
+        let path = dir.join("a.mp4")?
+        stepped_video(path, "30", 50, lossless())?
+        let slow = ramped_clip(path, 0.0, 30.0, [(0.0, 0.2), (20.0, 0.1)])?
+        let got = read_order(slow, [0, 200, 400], 200)?
+        for frame in 0..600u64 { std.r#test.assert_eq("frame $frame", got[frame], std.num.min(std.f64.floor((slow.ramp.travelled(frame.to_f64() / 30.0) + 0.001) * 30.0).to_i64(), 49)) }
+        let round = media.video.Clip { loops: true, ..ramped_clip(path, 0.0, 30.0, [(0.0, 3.0), (2.0, 0.7)])? }
+        let turning = read_order(round, [0], 120)?
+        for frame in 0..120u64 {
+            let source = round.ramp.travelled(frame.to_f64() / 30.0) + 0.001
+            std.r#test.assert_eq("loop frame $frame", turning[frame], std.f64.floor((source - std.f64.floor(source * 0.6) / 0.6) * 30.0 + 0.00001).to_i64())
+        }
+        assert read_order(round, [77], 1)?[0] == turning[77]
+    }
+}
+
+fn flat_sound(t: media.sound.Track, base: str) -> Vec<f32> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, Failure } {
+    let paths = media.stretch.paths_for([t.clone()], base)
+    defer media.stretch.discard(paths)
+    let out = media.stretch.flatten([t.clone()], base)?
+    let bytes = std.sys.Fs.read(out[0].path)?
+    [std.f32.from_bits(std.bytes.load_u32_le(bytes, i * 8)) for i in 0..bytes.len() / 8]
+}
+
+fn beeps(path: str, seconds: str) needs { std.sys.Process } fails { Failure } {
+    make(["-f", "lavfi", "-i", "aevalsrc='0.5*sin(2*PI*880*t)*lt(mod(t,0.5),0.1)':s=48000:d=$seconds", "-c:a", "pcm_s16le", path.clone()])?
+}
+
+fn middle_of_beep(sound: [f32], from: f64, to: f64) -> f64 {
+    let whole: f64 = 0.0
+    let moment: f64 = 0.0
+    for i in (std.f64.max(from, 0.0) * 48000.0).to_u64()..std.num.min((to * 48000.0).to_u64(), sound.len()) {
+        let power = sound[i].to_f64() * sound[i].to_f64()
+        whole += power
+        moment += power * i.to_f64()
+    }
+    moment / whole / 48000.0
+}
+
+fn worst_drift(sound: [f32], ramp: media.ramp.Ramp, seconds: f64) -> f64 {
+    let worst: f64 = 0.0
+    let beep: u64 = 0
+    while ramp.time_to_play(beep.to_f64() * 0.5 + 0.3) < seconds {
+        let start = beep.to_f64() * 0.5
+        let from = if beep == 0 { 0.0 } else { ramp.time_to_play(start - 0.2) }
+        let (low, high) = (ramp.time_to_play(start), ramp.time_to_play(start + 0.1))
+        let want = (low + high) * 0.5
+        worst = std.f64.max(worst, std.f64.abs(middle_of_beep(sound, from, ramp.time_to_play(start + 0.3)) - want))
+        beep += 1
+    }
+    worst
+}
+
+fn largest_step(sound: [f32]) -> f32 {
+    let most: f32 = 0.0
+    for i in 1..sound.len() { most = std.f32.max(most, std.f32.abs(sound[i] - sound[i - 1])) }
+    most
+}
+
+fn crossings(sound: [f32], from: u64, to: u64) -> u64 {
+    let count: u64 = 0
+    for i in from..to { if sound[i] < 0.0 && sound[i + 1] >= 0.0 { count += 1 } }
+    count
+}
+
+test "ramped sound follows the time map with the same pitch and no clicks" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bframpsound")?
+        defer dir.close_quiet()
+        let path = dir.join("beeps.wav")?
+        beeps(path, "12")?
+        for points in [[(0.0f64, 1.0f64), (2.0, 0.3), (4.0, 0.3), (5.0, 2.0)], [(0.0, 3.0), (1.0, 0.5), (3.0, 4.0), (6.0, 4.0)], [(0.0, 0.95), (2.0, 1.0), (4.0, 1.0), (6.0, 1.05)]] {
+            let ramp = media.ramp.Ramp.new(pts(points))
+            let sound = flat_sound(media.sound.Track { path: path.clone(), start: 0.0, duration: 6.0, ramp: ramp.clone() }, dir.join("out")?)?
+            assert sound.len() == 288000
+            assert worst_drift(sound, ramp, 6.0) < 0.02
+        }
+        let slowest = media.ramp.Ramp.new(pts([(0.0, 0.1), (6.5, 0.1), (7.0, 8.0)]))
+        assert worst_drift(flat_sound(media.sound.Track { path: path.clone(), start: 0.0, duration: 7.5, ramp: slowest.clone() }, dir.join("out")?)?, slowest, 7.5) < 0.02
+        let tone = dir.join("tone.wav")?
+        make(["-f", "lavfi", "-i", "aevalsrc='0.5*sin(2*PI*440*t)':s=48000:d=12", "-c:a", "pcm_s16le", tone.clone()])?
+        let ramp = media.ramp.Ramp.new(pts([(0.0, 1.0), (2.0, 0.3), (4.0, 2.0)]))
+        let sound = flat_sound(media.sound.Track { path: tone, start: 0.0, duration: 6.0, ramp }, dir.join("out")?)?
+        assert largest_step(sound) < 0.0305
+        for second in 0..5u64 { assert near(crossings(sound, second * 48000 + 1000, second * 48000 + 49000).to_f64(), 440.0, 5.0) }
+        assert !(std.sys.Fs.exists(dir.join("out.sound-0")?)?)
+    }
+}
+
+test "ramped sound loops in source time" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bframploops")?
+        defer dir.close_quiet()
+        let path = dir.join("beeps.wav")?
+        beeps(path, "1.5")?
+        let ramp = media.ramp.Ramp.new(pts([(0.0, 2.0), (3.0, 0.5)]))
+        let sound = flat_sound(media.sound.Track { path, start: 0.0, duration: 4.0, ramp: ramp.clone(), loop_seconds: 1.5 }, dir.join("out")?)?
+        assert sound.len() == 192000 && worst_drift(sound, ramp, 4.0) < 0.02
+    }
+}

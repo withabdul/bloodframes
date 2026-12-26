@@ -1,0 +1,110 @@
+namespace web.automation
+
+const NAME: str = "data-automation"
+const LONGEST: u64 = 1048576
+const LATEST: f64 = 1000000.0
+
+struct Lanes { file: str, line: u64 }
+
+fn Lanes.warn(n: Lanes, message: str, mut report: web.sources.Report) { report.add(.Warning, "invalid-automation", message, n.file, n.line) }
+
+fn Lanes.refuse(n: Lanes, reason: str, mut report: web.sources.Report) { report.add(.Error, "invalid-automation", "`$NAME` $reason, so it is not used", n.file, n.line) }
+
+fn lanes_of(document: web.dom.Document, node: u64, file: str) -> Lanes { Lanes { file: file.clone(), line: document.nodes[node].line } }
+
+pub fn check_unused(document: web.dom.Document, node: u64, mut report: web.sources.Report) {
+    if !document.has_attr(node, NAME) { return }
+    let n = lanes_of(document, node, report.file)
+    report.add(.Warning, "no-effect", "`$NAME` works only on `<video>` and `<audio>`", n.file, n.line)
+}
+
+fn member(value: std.json.Value, name: str) -> Option<std.json.Value> {
+    let .Object { keys, values } = value else { return .None }
+    for i in 0..keys.len() {
+        let last = keys.len() - 1 - i
+        if keys[last] == name { return .Some(values[last].clone()) }
+    }
+    .None
+}
+
+fn number_in(value: std.json.Value, name: str) -> Option<f64> {
+    let text = match member(value, name) {
+        .Some(.Number { value: number }) => std.json.encode(number)
+        .Some(.Str { value: words }) => words.trim().clone()
+        _ => return .None
+    }
+    let .Ok(v) = try std.num.parse_f64(text) else { return .None }
+    if std.f64.is_finite(v) { .Some(v) } else { .None }
+}
+
+fn via_of(value: std.json.Value) -> Option<(f64, f64)> {
+    let (.Some(x), .Some(y)) = (number_in(value, "viaX"), number_in(value, "viaY")) else { return .None }
+    let via = (std.f64.clamp(x, 0.001, 0.999), std.f64.clamp(y, 0.001, 0.999))
+    if std.f64.abs(via.0 - via.1) < 0.000001 { .None } else { .Some(via) }
+}
+
+fn Lanes.point(n: Lanes, value: std.json.Value, mut report: web.sources.Report) -> Option<media.ramp.Point> {
+    let (.Some(at), .Some(speed)) = (number_in(value, "t"), number_in(value, "v")) else {
+        n.warn("A point of the speed ramp has no number in `t` or `v`, so it is not used", mut report)
+        return .None
+    }
+    if at < 0.0 || at > LATEST { n.warn("A point of the speed ramp has `t` $at. It must be from 0 to $LATEST seconds, so the nearest limit is used", mut report) }
+    if speed < media.ramp.SLOWEST || speed > media.ramp.FASTEST { n.warn("A point of the speed ramp has the speed $speed. It must be from ${media.ramp.SLOWEST} to ${media.ramp.FASTEST}, so the nearest limit is used", mut report) }
+    .Some(media.ramp.Point {
+        at: std.f64.clamp(at, 0.0, LATEST), speed: std.f64.clamp(speed, media.ramp.SLOWEST, media.ramp.FASTEST)
+        curve: std.f64.clamp(number_in(value, "curve") ?? 0.0, -1.0, 1.0), via: via_of(value)
+    })
+}
+
+fn Lanes.ramp(n: Lanes, points: buf<std.json.Value>, mut report: web.sources.Report) -> media.ramp.Ramp {
+    let read: Vec<media.ramp.Point> = []
+    for i in 0..points.len() { if n.point(points[i], mut report) is .Some(point) { read.push(point) } }
+    for i in 1..std.num.max(read.len(), 1) {
+        if read[i].at > read[i - 1].at { continue }
+        n.warn(if read[i].at == read[i - 1].at { "Two points of the speed ramp have the same `t`. The later one is used" } else { "The points of the speed ramp are not in the order of `t`, so they are sorted" }, mut report)
+    }
+    read.sort_by_key { point => point.at }
+    let kept: Vec<media.ramp.Point> = []
+    for point in read { if !kept.is_empty() && kept[kept.len() - 1].at == point.at { kept[kept.len() - 1] = point } else { kept.push(point) } }
+    if kept.len() > media.ramp.MOST_POINTS {
+        n.warn("The speed ramp has ${kept.len()} points. Only the first ${media.ramp.MOST_POINTS} are used", mut report)
+        kept.truncate(media.ramp.MOST_POINTS)
+    }
+    if kept.is_empty() { n.warn("The speed ramp has no usable point, so `data-playback-rate` is used", mut report) }
+    media.ramp.Ramp.new(move kept)
+}
+
+pub fn read_ramp(document: web.dom.Document, node: u64, mut report: web.sources.Report) -> media.ramp.Ramp {
+    let none = media.ramp.Ramp {}
+    let .Some(text) = document.attr(node, NAME) else { return none }
+    let n = lanes_of(document, node, report.file)
+    if text.len() > LONGEST {
+        n.refuse("has more than ${LONGEST >> 20} MB of text", mut report)
+        return none
+    }
+    let .Ok(whole) = try std.json.decode<std.json.Value>(text) else {
+        n.refuse("is not valid JSON", mut report)
+        return none
+    }
+    if number_in(whole, "version") != .Some(1.0) {
+        n.refuse("needs `\"version\": 1`", mut report)
+        return none
+    }
+    let .Some(.List { items: lanes }) = member(whole, "lanes") else {
+        n.refuse("needs a list with the name `lanes`", mut report)
+        return none
+    }
+    let ramp: Option<media.ramp.Ramp> = .None
+    for i in 0..lanes.len() {
+        let (.Some(.Str { value: target }), .Some(.List { items: points })) = (member(lanes[i], "target"), member(lanes[i], "points")) else {
+            n.refuse("has a lane without a `target` text or a `points` list", mut report)
+            return none
+        }
+        if target != "rate" {
+            report.add(.Error, "unsupported-attribute", "`$NAME` with the target `$target` is not supported. Only `rate` works", n.file, n.line)
+            continue
+        }
+        if ramp is .Some(known) && !known.is_none() { n.warn("There are two `rate` lanes. The first one is used", mut report) } else { ramp = .Some(n.ramp(points, mut report)) }
+    }
+    ramp ?? none
+}

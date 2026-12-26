@@ -1,0 +1,116 @@
+namespace web.film
+
+fn lane(points: str) -> str { "data-automation='{\"version\":1,\"lanes\":[{\"target\":\"rate\",\"points\":[$points]}]}'" }
+
+fn steps_and_tone(dir: std.r#test.TempDir) needs { std.sys.Process } fails { std.sys.IoError, media.Failure } {
+    make(["-f", "lavfi", "-i", "color=black:s=32x32:r=30,format=gray,geq=lum='16+N*4':cb=128:cr=128", "-f", "lavfi", "-i", "sine=d=1.6667", "-frames:v", "50", "-c:v", "libx264", "-crf", "0", "-g", "7", "-pix_fmt", "yuv444p", "-c:a", "aac", dir.join("clip.mp4")?])?
+}
+
+fn step_at(img: canvas.Image, x: u64, y: u64) -> i64 { std.f64.round((level(img, x, y).1.to_f64() - 16.0) / 4.0).to_i64() }
+
+fn stepped(source: f64) -> i64 { std.f64.floor((source + 0.001) * 30.0).to_i64() }
+
+fn grown(from: f64, to: f64, seconds: f64, t: f64) -> f64 {
+    let k = std.f64.ln(to / from) / seconds
+    from * (std.f64.exp(k * t) - 1.0) / k
+}
+
+test "a speed ramp gives the same frames in scripts, snapshots and the render" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfspeed")?
+        defer dir.close_quiet()
+        steps_and_tone(dir)?
+        let ramp = lane("{\"t\":0,\"v\":1},{\"t\":2,\"v\":0.3}")
+        let body = "<video id=\"v\" src=\"clip.mp4\" data-start=\"0.5\" data-duration=\"2\" $ramp style=\"position:absolute;left:0;top:0;width:40px;height:40px\"></video><canvas id=\"k\" width=\"40\" height=\"40\" style=\"position:absolute;left:40px;top:0\"></canvas><div id=\"bar\" style=\"position:absolute;left:0;top:60px;height:10px;background:#0f0\"></div>"
+        let code = "const v = document.getElementById('v'), k = document.getElementById('k').getContext('2d'), bar = document.getElementById('bar'); addEventListener('hf-seek', () => { bar.style.width = v.currentTime * 100 + 'px'; k.drawImage(v, 0, 0, 40, 40); });"
+        let film = Film.open(write_all(dir, [], body, code)?, Options { fps: 10 })?
+        assert web.advice.as_text(film.findings) == "0 errors, 0 warnings"
+        assert film.tracks.len() == 1 && std.f64.abs(film.tracks[0].duration - 2.0) < 0.001
+        for i in 0..20u64 {
+            let source = grown(1.0, 0.3, 2.0, i.to_f64() * 0.1)
+            let img = film.draw_at(0.5 + i.to_f64() * 0.1)?
+            std.r#test.assert_eq("video $i", step_at(img, 20, 20), stepped(source))
+            std.r#test.assert_eq("canvas $i", step_at(img, 60, 20), stepped(source))
+            let edge = (source * 100.0).to_u64()
+            assert paint_is(img, edge + 2, 65, (0, 0, 0)) && (edge < 3 || paint_is(img, edge - 2, 65, (0, 255, 0)))
+        }
+        assert wrong_shuffled(move film, dir)? == []
+        assert !(std.sys.Fs.exists(dir.join("film.mp4.sound-0")?)?)
+    }
+}
+
+test "a speed ramp follows its host and gives the clip its length" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfspeednest")?
+        defer dir.close_quiet()
+        steps_and_tone(dir)?
+        let clip = "src=\"clip.mp4\" data-start=\"0.4\" ${lane("{\"t\":0,\"v\":0.5},{\"t\":1,\"v\":1.5}")}"
+        let part = "<template><div data-composition-id=\"part\" data-width=\"80\" data-height=\"80\" data-duration=\"3\" data-no-timeline><video id=\"v\" $clip data-playback-rate=\"9\" data-media-start=\"0.2\" muted style=\"width:80px;height:80px\"></video></div></template>"
+        let film = Film.open(write_all(dir, [("part.html", part)], "<div id=\"h\" data-composition-id=\"part\" data-composition-src=\"part.html\" data-start=\"1\" data-duration=\"1.5\" data-playback-start=\"0.8\" data-playback-rate=\"2\"></div><audio id=\"a\" $clip></audio>", "")?, Options { fps: 10 })?
+        assert web.advice.as_text(film.findings) == "0 errors, 0 warnings"
+        let whole = grown(0.5, 1.5, 1.0, 1.0)
+        for i in 0..5u64 {
+            let own = 0.4 + i.to_f64() * 0.2
+            let source = 0.2 + if own < 1.0 { grown(0.5, 1.5, 1.0, own) } else { whole + (own - 1.0) * 1.5 }
+            std.r#test.assert_eq("frame $i", step_at(film.draw_at(1.0 + i.to_f64() * 0.1)?, 40, 40), stepped(source))
+        }
+        assert film.tracks.len() == 1
+        std.r#test.assert_eq("length", std.f64.round(film.tracks[0].duration * 100.0), std.f64.round((1.0 + (50.0 / 30.0 - whole) / 1.5) * 100.0))
+        film.close()
+    }
+}
+
+const WRONG_RAMPS: [(str, str, bool); 17] = [
+    ("{nope", "is not valid JSON", true)
+    ("{}", "needs `\"version\": 1`", true)
+    ("{\"version\":2,\"lanes\":[]}", "needs `\"version\": 1`", true)
+    ("{\"version\":1}", "needs a list with the name `lanes`", true)
+    ("{\"version\":1,\"lanes\":[7]}", "has a lane without", true)
+    ("{\"version\":1,\"lanes\":[{\"target\":\"rate\",\"points\":9}]}", "has a lane without", true)
+    ("{\"version\":1,\"lanes\":[{\"target\":\"volume\",\"points\":[{\"t\":0,\"v\":1}]}]}", "the target `volume` is not supported", true)
+    ("{\"version\":1,\"lanes\":[{\"target\":\"rate\",\"points\":[]}]}", "no usable point", false)
+    ("{\"version\":1,\"lanes\":[{\"target\":\"rate\",\"points\":[{\"t\":0,\"v\":null},{\"t\":1,\"v\":2}]}]}", "has no number in `t` or `v`", false)
+    ("{\"version\":1,\"lanes\":[{\"target\":\"rate\",\"points\":[{\"t\":0,\"v\":0},{\"t\":1,\"v\":2}]}]}", "the speed 0.0", false)
+    ("{\"version\":1,\"lanes\":[{\"target\":\"rate\",\"points\":[{\"t\":0,\"v\":-3},{\"t\":1,\"v\":2}]}]}", "the speed -3.0", false)
+    ("{\"version\":1,\"lanes\":[{\"target\":\"rate\",\"points\":[{\"t\":0,\"v\":1e200},{\"t\":1,\"v\":2}]}]}", "from 0.1 to 10", false)
+    ("{\"version\":1,\"lanes\":[{\"target\":\"rate\",\"points\":[{\"t\":-1,\"v\":1},{\"t\":1e300,\"v\":2}]}]}", "from 0 to 1000000", false)
+    ("{\"version\":1,\"lanes\":[{\"target\":\"rate\",\"points\":[{\"t\":2,\"v\":1},{\"t\":1,\"v\":2}]}]}", "not in the order of `t`", false)
+    ("{\"version\":1,\"lanes\":[{\"target\":\"rate\",\"points\":[{\"t\":1,\"v\":1},{\"t\":1,\"v\":2}]}]}", "the same `t`", false)
+    ("{\"version\":1,\"lanes\":[{\"target\":\"rate\",\"points\":[{\"t\":0,\"v\":1e999}]}]}", "has no number in `t` or `v`", false)
+    ("{\"version\":1,\"lanes\":[{\"target\":\"rate\",\"points\":[{\"t\":0,\"v\":2}]},{\"target\":\"rate\",\"points\":[{\"t\":0,\"v\":3}]}]}", "two `rate` lanes", false)
+]
+
+fn read_lane(text: str, mut report: web.sources.Report) -> media.ramp.Ramp {
+    let parsed = web.markup.parse("<audio id=\"a\" data-automation='$text'></audio>", "film.html")
+    for node in parsed.document.in_order() { if parsed.document.tag(node) == "audio" { return web.automation.read_ramp(parsed.document, node, mut report) } }
+    media.ramp.Ramp {}
+}
+
+test "wrong speed ramps give a clear finding and never fail" {
+    for (text, message, is_error) in WRONG_RAMPS {
+        let report = web.sources.Report { file: "film.html", findings: [] }
+        let ramp = read_lane(text, mut report)
+        let found = false
+        for f in report.findings { if f.message.contains(message) && (f.severity == .Error) == is_error { found = true } }
+        std.r#test.assert_eq(text, found, true)
+        if !ramp.is_none() { assert ramp.travelled(5.0) > 0.0 && ramp.time_to_play(5.0) > 0.0 }
+    }
+    let report = web.sources.Report { file: "film.html", findings: [] }
+    let many = ["{\"t\":${i.to_f64() / 100.0},\"v\":${1 + i % 9},\"curve\":0.5,\"viaX\":0.2,\"viaY\":0.7}" for i in 0..9000u64]
+    let ramp = read_lane("{\"version\":1,\"lanes\":[{\"target\":\"rate\",\"points\":[${std.text.join(many, ",")}]}]}", mut report)
+    assert ramp.points.len() == media.ramp.MOST_POINTS && report.findings.len() == 1 && report.findings[0].message.contains("has 9000 points")
+    let deep = read_lane("[".repeat(100000), mut report)
+    assert deep.is_none() && report.findings.len() == 2
+    let huge = read_lane(" ".repeat(1100000), mut report)
+    assert huge.is_none() && report.findings[2].message.contains("more than 1 MB")
+}
+
+test "a speed ramp on another element has no effect" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfspeedbox")?
+        defer dir.close_quiet()
+        let film = Film.open(write_all(dir, [], "<p id=\"p\" data-start=\"0\" data-duration=\"1\" ${lane("{\"t\":0,\"v\":2}")}>x</p>", "")?, Options { fps: 10 })?
+        assert has(film, "no-effect", 2) && !film.has_errors()
+        film.close()
+    }
+}

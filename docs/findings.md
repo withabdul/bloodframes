@@ -17,6 +17,7 @@ A test compares this table with the codes in the source.
 | `missing-start` | warning | A video or sound has no `data-start` | Add `data-start` in seconds |
 | `missing-src` | error | A picture, video or sound has no `src` | Add `src` |
 | `invalid-number` | error or warning | A time, speed or volume is not a number, or is outside its limits | Correct the value. The message gives the limits |
+| `invalid-automation` | error or warning | Error: `data-automation` is not valid JSON of the right form. Warning: a point of the speed ramp is not usable, not in order, or outside the limits. The message tells you which value is used | Correct the JSON. See [film-format.md](film-format.md#speed-ramps) |
 | `unknown-timing` | warning | A `data-*` name is almost the same as a timing attribute, for example `data-duraton` | Correct the name. If the attribute is your own, use a different name |
 | `timing-reference` | error | `data-start` names a clip that is not there, or that has no known length | Use the `id` of a clip in the same composition, with spaces around `+` and `-` |
 | `timing-cycle` | error | Two clips wait for each other | Give one of them a start in seconds |
@@ -62,7 +63,7 @@ A test compares this table with the codes in the source.
 | `too-many-imports` | error | The film has more than 64 stylesheets | Put several files in one |
 | `animation-jumps` | warning | Two keyframes cannot be mixed, so the value jumps in the middle | Use the same functions in the same order in each keyframe |
 | `no-transition` | warning | `transition` does not run | Use `@keyframes` or a GSAP tween |
-| `no-effect` | warning | The property or attribute does nothing in a video, for example `cursor` or `onclick` | Remove it, or ignore the message |
+| `no-effect` | warning | The property or attribute does nothing in a video, for example `cursor`, `onclick`, or `data-automation` on an element that is not a video or a sound | Remove it, or ignore the message |
 
 ## Fonts and files
 

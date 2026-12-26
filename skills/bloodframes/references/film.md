@@ -26,6 +26,12 @@
 ```
 
 - `data-media-start` skips the start of the file. `data-playback-rate` is the speed, 0.1 to 10. `loop` needs `data-duration`.
+- Speed ramp: a `rate` lane, with `t` in seconds from the start of the clip and `v` the speed, 0.1 to 10. It replaces `data-playback-rate`. The sound keeps its pitch. Slow motion repeats frames.
+
+  ```html
+  <video id="ramp" src="clip.mp4" muted data-start="0" data-duration="4" style="width: 100%; height: 100%" data-automation='{"version": 1, "lanes": [{"target": "rate", "points": [{"t": 0, "v": 1}, {"t": 1.5, "v": 0.3}, {"t": 3, "v": 2}]}]}'></video>
+  ```
+
 - `data-volume` is 0 to 3.98, normal is 1.
 - Pictures: PNG, JPEG, WebP, GIF (first frame). An SVG **file** does not work: put the `<svg>` in the HTML.
 - Scripts cannot play or move media.

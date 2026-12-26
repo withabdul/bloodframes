@@ -12,7 +12,7 @@ If `lint` gives no findings, look at some snapshots before the render. The pictu
 
 ## What works
 
-- The attributes `data-composition-id`, `data-composition-src`, `data-width`, `data-height`, `data-start`, `data-duration`, `data-end`, `data-media-start`, `data-playback-start`, `data-playback-rate`, `data-volume`, `data-fade-in`, `data-fade-out`, `data-has-audio`, `data-no-timeline`.
+- The attributes `data-composition-id`, `data-composition-src`, `data-width`, `data-height`, `data-start`, `data-duration`, `data-end`, `data-media-start`, `data-playback-start`, `data-playback-rate`, `data-automation` (only the `rate` lane, a [speed ramp](film-format.md#speed-ramps)), `data-volume`, `data-fade-in`, `data-fade-out`, `data-has-audio`, `data-no-timeline`.
 - References in `data-start`, such as `intro + 0.5`.
 - Nested files with `<template>`, and variables with `data-composition-variables`, `data-variable-values`, `data-var-text` and `data-var-src`.
 - `window.__timelines` with paused GSAP timelines.
@@ -28,11 +28,12 @@ If `lint` gives no findings, look at some snapshots before the render. The pictu
 | `transition` in CSS | Does not run |
 | System fonts such as Arial | A bundled font replaces them |
 | Scripts that download any address | Only addresses that the HTML and CSS name. See [network.md](network.md) |
+| Speed ramps | The same points, curves and limits. The time in the source is calculated exactly, so it can be some milliseconds different. The sound changes its speed every 20 ms, not every 250 ms |
 | Files outside the folder of the film | Only with `--allow-outside` |
 
 ## What does not work
 
-- `data-color-grading`, `data-automation` and `data-hf-audio-fx`. `lint` gives `unsupported-attribute`.
+- `data-color-grading`, `data-hf-audio-fx`, and the lanes `volume` and `fx.*` in `data-automation`. `lint` gives `unsupported-attribute`.
 - CSS such as `@container`, `@layer`, `position: sticky`, vertical text, and SVG `<filter>`, `<pattern>` and `<textPath>`. See [css.md](css.md).
 - Browser parts such as web workers, WebAssembly, WebGPU and `Intl.DateTimeFormat`. See [scripts.md](scripts.md#what-is-not-there).
 - Output other than MP4, and transparent video.
