@@ -129,7 +129,7 @@ To test one part, use `blood test -k TEXT`.
 
 - `gl/angle/root` is a small `gn` workspace. ANGLE is a guest in it (`angle_has_build = false`), so its own `BUILD.gn` selects the source files, and the Chromium build system is not necessary.
 - `gl/angle/args.gn` keeps only the Direct3D 11 renderer.
-- The C++ runtime is static. The same pins, compiler and SDK give the same bytes in each folder.
+- The C++ runtime is static. The same pins, MSVC tools and Windows SDK give the same bytes in each folder.
 - `out/angle` keeps the DLL files, their symbols and the build log.
 
 Without this build, `setup-tests.sh` uses the ANGLE files of headless-gl. They are good for development, but not for a release. `gl/vendor/SOURCES.md` tells you more.
