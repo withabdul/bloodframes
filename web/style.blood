@@ -4,10 +4,10 @@ namespace web.style
 pub struct Rgba { r: f64 = 0.0, g: f64 = 0.0, b: f64 = 0.0, a: f64 = 0.0 }
 
 @derive(Copy)
-pub enum Length { Auto, Px(f64), Percent(f64) }
+pub enum Length { Auto, Px(f64), Percent(f64), Calc { px: f64, percent: f64 } }
 
 @derive(Copy, Eq, Show)
-pub enum Display { None, Block, Inline, InlineBlock, Flex }
+pub enum Display { None, Block, Inline, InlineBlock, Flex, Grid }
 
 @derive(Copy, Eq, Show)
 pub enum Position { Static, Relative, Absolute }
@@ -25,13 +25,21 @@ pub enum TextAlign { Left, Center, Right, Justify }
 pub enum WhiteSpace { Normal, NoWrap, Pre, PreWrap }
 
 @derive(Copy, Eq, Show)
+pub enum TextCase { AsWritten, Upper, Lower, Capitalize }
+
+@derive(Copy, Eq, Show)
 pub enum ObjectFit { Fill, Contain, Cover, None }
 
 @derive(Copy, Eq, Show)
 pub enum Blend { Normal, Multiply, Screen, Overlay, SoftLight, PlusLighter }
 
+@derive(Copy)
 pub struct Edges { top: Length = .Px(0.0), right: Length = .Px(0.0), bottom: Length = .Px(0.0), left: Length = .Px(0.0) }
 
+@derive(Copy)
+pub struct EdgeColors { top: Rgba = Rgba {}, right: Rgba = Rgba {}, bottom: Rgba = Rgba {}, left: Rgba = Rgba {} }
+
+@derive(Copy)
 pub struct Corners { top_left: Length = .Px(0.0), top_right: Length = .Px(0.0), bottom_right: Length = .Px(0.0), bottom_left: Length = .Px(0.0) }
 
 @derive(Copy)
@@ -41,12 +49,13 @@ pub enum Fill {
     Color(Rgba)
     Linear { degrees: f64, stops: Vec<Stop> }
     Radial { x: Length, y: Length, rx: Length, ry: Length, stops: Vec<Stop> }
-    Image { url: str, fit: ObjectFit }
+    Image { url: str, fit: ObjectFit, x: Length, y: Length, repeat: bool }
 }
 
 @derive(Copy)
 pub struct Shadow { x: f64, y: f64, blur: f64, spread: f64, color: Rgba, inset: bool = false }
 
+@derive(Copy)
 pub enum Transform {
     Translate { x: Length, y: Length }
     Scale { x: f64, y: f64 }
@@ -75,7 +84,7 @@ pub struct Style {
     margin: Edges = Edges {}
     padding: Edges = Edges {}
     border: Edges = Edges {}
-    border_color: Rgba = Rgba {}
+    border_colors: EdgeColors = EdgeColors {}
     radius: Corners = Corners {}
     clip: bool = false
     direction: Direction = .Row
@@ -84,6 +93,8 @@ pub struct Style {
     align_items: Align = .Stretch
     align_content: Align = .Stretch
     align_self: Align = .Auto
+    justify_items: Align = .Stretch
+    justify_self: Align = .Auto
     grow: f64 = 0.0
     shrink: f64 = 1.0
     basis: Length = .Auto
@@ -111,4 +122,11 @@ pub struct Style {
     text_align: TextAlign = .Left
     white_space: WhiteSpace = .Normal
     underline: bool = false
+    text_case: TextCase = .AsWritten
+    svg_fill: Option<Rgba> = .Some(Rgba { a: 1.0 })
+    svg_stroke: Option<Rgba> = .None
+    svg_stroke_width: f64 = 1.0
+    svg_dashes: Vec<f64> = []
+    svg_dash_offset: f64 = 0.0
+    svg_even_odd: bool = false
 }

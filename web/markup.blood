@@ -1,0 +1,387 @@
+namespace web.markup
+
+pub struct Page { document: web.dom.Document, findings: Vec<web.dom.Finding> }
+
+struct Builder {
+    text: str
+    file: str
+    at: u64 = 0
+    line: u64 = 1
+    nodes: Vec<web.dom.Node> = []
+    open: Vec<u64> = []
+    has_body: bool = false
+    findings: Vec<web.dom.Finding> = []
+}
+
+fn is_void(tag: str) -> bool {
+    match tag {
+        "area" | "base" | "br" | "col" | "embed" | "hr" | "img" | "input" | "link" | "meta" | "source" | "track" | "wbr" => true
+        _ => false
+    }
+}
+
+fn is_raw(tag: str) -> bool { tag == "script" || tag == "style" || tag == "title" || tag == "textarea" }
+
+fn is_head_only(tag: str) -> bool {
+    match tag {
+        "head" | "meta" | "title" | "link" | "base" | "style" | "script" | "template" | "noscript" => true
+        _ => false
+    }
+}
+
+fn ends_paragraph(tag: str) -> bool {
+    match tag {
+        "address" | "article" | "aside" | "blockquote" | "div" | "dl" | "figcaption" | "figure" | "footer" | "form" => true
+        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "header" | "hr" | "main" | "nav" | "ol" | "p" | "pre" | "section" | "table" | "ul" => true
+        _ => false
+    }
+}
+
+fn is_shape(tag: str) -> bool {
+    match tag {
+        "path" | "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon" | "g" | "svg" | "use" | "stop" | "image" => true
+        _ => false
+    }
+}
+
+fn Builder.note(mut b: Builder, severity: web.dom.Severity, code: str, message: str, line: u64) {
+    b.findings.push(web.dom.Finding { severity, code: code.clone(), message: message.clone(), file: b.file.clone(), line })
+}
+
+fn Builder.tag_at(b: Builder, node: u64) -> str {
+    match b.nodes[node].kind {
+        .Element { tag, .. } => tag.clone()
+        .Text { .. } => ""
+    }
+}
+
+fn Builder.current(b: Builder) -> u64 { b.open[b.open.len() - 1] }
+
+fn Builder.add(mut b: Builder, move kind: web.dom.Kind, line: u64) -> u64 {
+    let parent = b.current()
+    let id = b.nodes.len()
+    b.nodes.push(web.dom.Node { kind: move kind, parent: .Some(parent), children: [], line })
+    b.nodes[parent].children.push(id)
+    id
+}
+
+fn Builder.advance(mut b: Builder, to: u64) {
+    b.line += b.text[b.at..to].count("\n")
+    b.at = to
+}
+
+fn Builder.is_open(b: Builder, tag: str) -> bool {
+    for node in b.open { if b.tag_at(node) == tag { return true } }
+    false
+}
+
+fn Builder.close(mut b: Builder, tag: str) {
+    while b.open.len() > 1 {
+        let last = b.current()
+        let _ = b.open.pop() catch { NotFound => 0 }
+        if b.tag_at(last) == tag { return }
+    }
+}
+
+fn Builder.need_body(mut b: Builder) {
+    if b.has_body { return }
+    if b.is_open("head") { b.close("head") }
+    let body = b.add(.Element { tag: "body", attrs: [] }, b.line)
+    b.open.push(body)
+    b.has_body = true
+}
+
+fn Builder.imply_ends(mut b: Builder, tag: str) {
+    let last = b.tag_at(b.current())
+    if last == "p" && ends_paragraph(tag) { b.close("p") }
+    if last == "li" && tag == "li" { b.close("li") }
+    if (last == "dt" || last == "dd") && (tag == "dt" || tag == "dd") { b.close(last) }
+    if last == "option" && tag == "option" { b.close(last) }
+}
+
+fn Builder.add_text(mut b: Builder, end: u64) {
+    let raw = b.text[b.at..end].clone()
+    let line = b.line
+    let blank = raw.trim().is_empty()
+    if !blank && !b.is_open("template") { b.need_body() }
+    if (!blank || b.has_body) && !raw.is_empty() {
+        let value = b.decode(raw, line)
+        let _ = b.add(.Text { value }, line)
+    }
+    b.advance(end)
+}
+
+fn named_entity(name: str) -> Option<u32> {
+    .Some(match name {
+        "amp" => 38
+        "lt" => 60
+        "gt" => 62
+        "quot" => 34
+        "apos" => 39
+        "nbsp" => 160
+        "copy" => 169
+        "reg" => 174
+        "trade" => 8482
+        "hellip" => 8230
+        "mdash" => 8212
+        "ndash" => 8211
+        "lsquo" => 8216
+        "rsquo" => 8217
+        "ldquo" => 8220
+        "rdquo" => 8221
+        "laquo" => 171
+        "raquo" => 187
+        "bull" => 8226
+        "middot" => 183
+        "times" => 215
+        "divide" => 247
+        "minus" => 8722
+        "plusmn" => 177
+        "deg" => 176
+        "larr" => 8592
+        "uarr" => 8593
+        "rarr" => 8594
+        "darr" => 8595
+        "euro" => 8364
+        "pound" => 163
+        "yen" => 165
+        "cent" => 162
+        "sect" => 167
+        "para" => 182
+        "check" => 10003
+        "star" => 9734
+        "starf" => 9733
+        "hearts" => 9829
+        "infin" => 8734
+        "ne" => 8800
+        "le" => 8804
+        "ge" => 8805
+        "zwnj" => 8204
+        "zwj" => 8205
+        "shy" => 173
+        "ensp" => 8194
+        "emsp" => 8195
+        "thinsp" => 8201
+        _ => return .None
+    })
+}
+
+fn numeric_entity(name: str) -> Option<u32> {
+    if !name.starts_with("#") { return .None }
+    let hex = name.starts_with("#x") || name.starts_with("#X")
+    let code: u64 = 0
+    let from: u64 = if hex { 2 } else { 1 }
+    if from >= name.len() || name.len() > 9 { return .None }
+    for i in from..name.len() {
+        let c = std.text.ascii_lower(name.byte(i))
+        if web.css.is_digit(c) { code = code * (if hex { 16 } else { 10 }) + (c - 48).to_u64() } else if hex && c >= 97 && c <= 102 { code = code * 16 + (c - 87).to_u64() } else { return .None }
+    }
+    if code == 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) { return .None }
+    .Some(code.to_u32())
+}
+
+fn Builder.decode(mut b: Builder, raw: str, first_line: u64) -> str {
+    if !raw.contains("&") { return raw.clone() }
+    let out = ""
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < raw.len() {
+        if raw.byte(i) != 38 {
+            i += 1
+            continue
+        }
+        let end = i + 1
+        while end < raw.len() && (web.css.is_letter(raw.byte(end)) || web.css.is_digit(raw.byte(end)) || (end == i + 1 && raw.byte(end) == 35)) { end += 1 }
+        let name = raw[i + 1..end].clone()
+        if name.is_empty() || end >= raw.len() || raw.byte(end) != 59 {
+            i = end
+            continue
+        }
+        let found = named_entity(name)
+        if found.is_none() { found = numeric_entity(name) }
+        let .Some(code) = found else {
+            b.note(.Warning, "unknown-entity", "Entity `&$name;` is not known and stays as text", first_line + raw[0..i].count("\n"))
+            i = end + 1
+            continue
+        }
+        out.push(raw[from..i])
+        out.push_scalar(code)
+        i = end + 1
+        from = i
+    }
+    if from < raw.len() { out.push(raw[from..raw.len()]) }
+    out
+}
+
+fn Builder.read_attrs(mut b: Builder, from: u64) -> (Vec<web.dom.Attr>, u64, bool) {
+    let attrs: Vec<web.dom.Attr> = []
+    let i = from
+    let n = b.text.len()
+    while i < n {
+        let c = b.text.byte(i)
+        if web.css.is_space(c) {
+            i += 1
+            continue
+        }
+        if c == 62 { return (attrs, i + 1, false) }
+        if c == 47 {
+            if i + 1 < n && b.text.byte(i + 1) == 62 { return (attrs, i + 2, true) }
+            i += 1
+            continue
+        }
+        let start = i
+        i += 1
+        while i < n && !web.css.is_space(b.text.byte(i)) && b.text.byte(i) != 61 && b.text.byte(i) != 62 && b.text.byte(i) != 47 { i += 1 }
+        let name = web.css.lower(b.text[start..i])
+        let probe = i
+        while probe < n && web.css.is_space(b.text.byte(probe)) { probe += 1 }
+        let value = ""
+        if probe < n && b.text.byte(probe) == 61 {
+            i = probe + 1
+            while i < n && web.css.is_space(b.text.byte(i)) { i += 1 }
+            let open = i
+            if i < n && (b.text.byte(i) == 34 || b.text.byte(i) == 39) {
+                let quote = b.text.byte(i)
+                i += 1
+                while i < n && b.text.byte(i) != quote { i += 1 }
+                value = b.text[open + 1..i].clone()
+                i = std.num.min(i + 1, n)
+            } else {
+                while i < n && !web.css.is_space(b.text.byte(i)) && b.text.byte(i) != 62 { i += 1 }
+                value = b.text[open..i].clone()
+            }
+        }
+        let line = b.line + b.text[b.at..start].count("\n")
+        let decoded = b.decode(value, line)
+        let known = false
+        for attr in attrs { if attr.name == name { known = true } }
+        if known { b.note(.Warning, "duplicate-attribute", "Attribute `$name` is repeated. The first value is used", line) } else {
+            if name.starts_with("on") { b.note(.Warning, "no-effect", "Event attribute `$name` has no effect in a video", line) }
+            attrs.push(web.dom.Attr { name, value: decoded })
+        }
+    }
+    b.note(.Error, "html-syntax", "A tag is not closed with `>`", b.line)
+    (attrs, n, false)
+}
+
+fn Builder.start_tag(mut b: Builder, name_from: u64) {
+    let end = name_from
+    while end < b.text.len() && !web.css.is_space(b.text.byte(end)) && b.text.byte(end) != 62 && b.text.byte(end) != 47 { end += 1 }
+    let tag = web.css.lower(b.text[name_from..end])
+    let line = b.line
+    let (attrs, after, closed) = b.read_attrs(end)
+    b.advance(after)
+    if tag == "html" || (tag == "body" && b.has_body) {
+        if tag == "html" {
+            b.nodes[0].kind = .Element { tag, attrs }
+            b.nodes[0].line = line
+        } else { b.note(.Warning, "duplicate-body", "A second `<body>` tag is ignored", line) }
+        return
+    }
+    if tag == "body" {
+        if b.is_open("head") { b.close("head") }
+        b.has_body = true
+    } else if !b.has_body && !is_head_only(tag) && !b.is_open("template") { b.need_body() }
+    b.imply_ends(tag)
+    let node = b.add(.Element { tag: tag.clone(), attrs }, line)
+    if is_void(tag) { return }
+    if closed {
+        if is_shape(tag) || b.is_open("svg") { return }
+        b.note(.Warning, "self-closing-tag", "`<$tag/>` does not close the element in HTML. Write `<$tag></$tag>`", line)
+    }
+    if is_raw(tag) {
+        let stop = b.raw_end(tag)
+        if stop > b.at {
+            let raw = b.text[b.at..stop].clone()
+            let text_line = b.line
+            let value = if tag == "title" || tag == "textarea" { b.decode(raw, text_line) } else { move raw }
+            b.nodes.push(web.dom.Node { kind: .Text { value }, parent: .Some(node), children: [], line: text_line })
+            b.nodes[node].children.push(b.nodes.len() - 1)
+        }
+        b.advance(stop)
+        if stop >= b.text.len() {
+            b.note(.Error, "unclosed-tag", "`<$tag>` is not closed", line)
+            return
+        }
+        let close = b.text.find_from(">", stop) catch { NotFound => b.text.len() - 1 }
+        b.advance(close + 1)
+        return
+    }
+    b.open.push(node)
+}
+
+fn Builder.raw_end(b: Builder, tag: str) -> u64 {
+    let i = b.at
+    while i < b.text.len() {
+        let found = b.text.find_from("</", i) catch { NotFound => return b.text.len() }
+        let stop = found + 2 + tag.len()
+        if stop <= b.text.len() && b.text.is_char_boundary(stop) && web.css.lower(b.text[found + 2..stop]) == tag { return found }
+        i = found + 2
+    }
+    b.text.len()
+}
+
+fn Builder.end_tag(mut b: Builder, name_from: u64) {
+    let close = b.text.find_from(">", name_from) catch { NotFound => b.text.len() }
+    let tag = web.css.lower(b.text[name_from..close].trim())
+    let line = b.line
+    b.advance(std.num.min(close + 1, b.text.len()))
+    if tag == "html" || tag == "body" { return }
+    if !b.is_open(tag) {
+        b.note(.Warning, "stray-end-tag", "`</$tag>` has no matching start tag", line)
+        return
+    }
+    let i = b.open.len() - 1
+    while b.tag_at(b.open[i]) != tag {
+        let inner = b.tag_at(b.open[i])
+        if inner == "body" {
+            b.note(.Warning, "stray-end-tag", "`</$tag>` has no matching start tag", line)
+            return
+        }
+        if inner != "p" && inner != "li" && inner != "dt" && inner != "dd" {
+            let from = b.nodes[b.open[i]].line
+            b.note(.Warning, "unclosed-tag", "`<$inner>` from line $from is closed by `</$tag>`", line)
+        }
+        i -= 1
+    }
+    b.close(tag)
+}
+
+pub fn parse(text: str, file: str) -> Page {
+    let b = Builder { text: text.replace("\r\n", "\n"), file: file.clone() }
+    b.nodes.push(web.dom.Node { kind: .Element { tag: "html", attrs: [] }, parent: .None, children: [], line: 1 })
+    b.open.push(0)
+    if b.text.starts_with("\u{feff}") { b.at = 3 }
+    while b.at < b.text.len() {
+        let next = b.text.find_from("<", b.at) catch { NotFound => b.text.len() }
+        while next + 1 < b.text.len() && !opens_tag(b.text.byte(next + 1)) { next = b.text.find_from("<", next + 1) catch { NotFound => b.text.len() } }
+        if next + 1 == b.text.len() { next = b.text.len() }
+        if next > b.at {
+            b.add_text(next)
+            continue
+        }
+        if b.text.matches_at(next, "<!--") {
+            let end = b.text.find_from("-->", next + 4) catch { NotFound => b.text.len() }
+            if end == b.text.len() { b.note(.Error, "html-syntax", "A comment is not closed with `-->`", b.line) }
+            b.advance(std.num.min(end + 3, b.text.len()))
+            continue
+        }
+        let mark = b.text.byte(next + 1)
+        if mark == 33 || mark == 63 {
+            let end = b.text.find_from(">", next) catch { NotFound => b.text.len() }
+            b.advance(std.num.min(end + 1, b.text.len()))
+            continue
+        }
+        if mark == 47 { b.end_tag(next + 2) } else { b.start_tag(next + 1) }
+    }
+    for i in 1..b.open.len() {
+        let tag = b.tag_at(b.open[i])
+        if tag != "body" && tag != "head" && tag != "p" && tag != "li" {
+            let line = b.nodes[b.open[i]].line
+            b.note(.Warning, "unclosed-tag", "`<$tag>` is not closed", line)
+        }
+    }
+    Page { document: web.dom.Document { nodes: b.nodes.clone(), root: 0 }, findings: b.findings.clone() }
+}
+
+fn opens_tag(b: u8) -> bool { web.css.is_letter(b) || b == 47 || b == 33 || b == 63 }

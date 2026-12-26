@@ -1,0 +1,137 @@
+namespace web.css
+
+pub fn is_space(b: u8) -> bool { b == 32 || (b >= 9 && b <= 13) }
+pub fn is_digit(b: u8) -> bool { b >= 48 && b <= 57 }
+pub fn is_letter(b: u8) -> bool { (b >= 65 && b <= 90) || (b >= 97 && b <= 122) }
+pub fn is_name_byte(b: u8) -> bool { is_letter(b) || is_digit(b) || b == 45 || b == 95 || b >= 128 }
+
+const SPACE: u8 = 32
+const COMMA: u8 = 44
+const SLASH: u8 = 47
+
+pub fn lower(text: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b < 65 || b > 90 { continue }
+        out.push(text[from..i])
+        out.push_byte(b + 32)
+        from = i + 1
+    }
+    out.push(text[from..text.len()])
+    out
+}
+
+pub fn quoted_end(text: str, open: u64) -> u64 {
+    let quote = text.byte(open)
+    let i = open + 1
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == 92 { i += 2 } else if b == quote { return i + 1 } else { i += 1 }
+    }
+    text.len()
+}
+
+pub fn split_top(text: str, separator: u8) -> Vec<str> {
+    let out: Vec<str> = []
+    let depth: u64 = 0
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == 34 || b == 39 {
+            i = quoted_end(text, i)
+            continue
+        }
+        if b == 40 { depth += 1 } else if b == 41 && depth > 0 { depth -= 1 }
+        if depth == 0 && (b == separator || (separator == SPACE && is_space(b))) {
+            push_piece(mut out, text[from..i], separator)
+            from = i + 1
+        }
+        i += 1
+    }
+    push_piece(mut out, text[from..text.len()], separator)
+    out
+}
+
+fn push_piece(mut out: Vec<str>, piece: str, separator: u8) {
+    let clean = piece.trim()
+    if separator == SPACE && clean.is_empty() { return }
+    out.push(move clean)
+}
+
+pub struct Call { name: str, args: str }
+
+pub fn call_of(text: str) -> Option<Call> {
+    if !text.ends_with(")") { return .None }
+    let open = text.find("(") catch { NotFound => return .None }
+    if open == 0 || closing_paren(text, open) != text.len() - 1 { return .None }
+    .Some(Call { name: lower(text[0..open]), args: text[open + 1..text.len() - 1].trim() })
+}
+
+pub fn closing_paren(text: str, open: u64) -> u64 {
+    let depth: u64 = 0
+    let i = open
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == 34 || b == 39 {
+            i = quoted_end(text, i)
+            continue
+        }
+        if b == 40 { depth += 1 }
+        if b == 41 {
+            depth -= 1
+            if depth == 0 { return i }
+        }
+        i += 1
+    }
+    text.len()
+}
+
+pub fn unquote(text: str) -> str {
+    let n = text.len()
+    if n < 2 { return text.clone() }
+    let quote = text.byte(0)
+    if (quote != 34 && quote != 39) || text.byte(n - 1) != quote { return text.clone() }
+    let inner = text[1..n - 1].clone()
+    unescape(inner)
+}
+
+fn hex_value(b: u8) -> Option<u32> {
+    if is_digit(b) { return .Some((b - 48).to_u32()) }
+    if b >= 97 && b <= 102 { return .Some((b - 87).to_u32()) }
+    if b >= 65 && b <= 70 { return .Some((b - 55).to_u32()) }
+    .None
+}
+
+fn unescape(text: str) -> str {
+    if !text.contains("\\") { return text.clone() }
+    let out = ""
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) != 92 {
+            i += 1
+            continue
+        }
+        out.push(text[from..i])
+        i += 1
+        let code: u32 = 0
+        let digits: u64 = 0
+        while i < text.len() && digits < 6 {
+            let .Some(v) = hex_value(text.byte(i)) else { break }
+            code = code * 16 + v
+            digits += 1
+            i += 1
+        }
+        from = i
+        if digits > 0 {
+            out.push_scalar(if code == 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) { 0xfffd } else { code })
+            if i < text.len() && text.byte(i) == 32 { i += 1 }
+            from = i
+        } else { i += 1 }
+    }
+    if from < text.len() { out.push(text[from..text.len()]) }
+    out
+}

@@ -1,0 +1,46 @@
+namespace web.markup
+
+fn codes(page: Page) -> Vec<str> { [f.code.clone() for f in page.findings] }
+
+test "attributes, entities and lines are read" {
+    let page = parse("<!doctype html>\n<html lang=en>\n<body>\n<p id='a' class=big data-x=\"1 &amp; 2\">A &lt;b&gt; &#8212; &#x41;<br>end</p></body></html>", "a.html")
+    let d = page.document
+    assert d.attr(d.root, "lang") == .Some("en")
+    let p = d.in_order().find_index { n => d.tag(n) == "p" } ?? 0
+    let node = d.in_order()[p]
+    assert d.attr(node, "id") == .Some("a")
+    assert d.attr(node, "class") == .Some("big")
+    assert d.attr(node, "data-x") == .Some("1 & 2")
+    assert d.text(node) == "A <b> — Aend"
+    assert d.nodes[node].line == 4
+    assert d.nodes[node].children.len() == 3
+    assert page.findings.is_empty()
+}
+
+test "missing body and implied ends are repaired" {
+    let page = parse("<style>p > b { color: red }</style><p>one<p>two<ul><li>a<li>b</ul>", "a.html")
+    let d = page.document
+    let body = d.nodes[0].children[1]
+    assert d.tag(body) == "body"
+    assert [d.tag(n) for n in d.nodes[body].children] == ["p", "p", "ul"]
+    let list = d.nodes[body].children[2]
+    assert [d.text(n) for n in d.nodes[list].children] == ["a", "b"]
+    assert d.text(d.nodes[0].children[0]) == "p > b { color: red }"
+    assert page.findings.is_empty()
+}
+
+test "raw text keeps markup and svg shapes close themselves" {
+    let page = parse("<body><script>if (a < b && c) { x('</div>') }</script><svg viewBox='0 0 1 1'><path d='M0 0'/><circle r=1 /></svg><p>x</p></body>", "a.html")
+    let d = page.document
+    let body = d.nodes[0].children[0]
+    assert [d.tag(n) for n in d.nodes[body].children] == ["script", "svg", "p"]
+    assert d.text(d.nodes[body].children[0]) == "if (a < b && c) { x('</div>') }"
+    assert d.nodes[d.nodes[body].children[1]].children.len() == 2
+    assert d.attr(d.nodes[body].children[1], "viewbox") == .Some("0 0 1 1")
+}
+
+test "broken markup is reported with its line" {
+    let page = parse("<body>\n<div><span>x</div>\n</b>\n<div/>\n&nope;", "a.html")
+    assert codes(page) == ["unclosed-tag", "stray-end-tag", "self-closing-tag", "unknown-entity", "unclosed-tag"]
+    assert [f.line for f in page.findings] == [2, 3, 4, 5, 4]
+}

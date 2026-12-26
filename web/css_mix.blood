@@ -1,0 +1,392 @@
+namespace web.css
+
+fn blend(a: f64, b: f64, k: f64) -> f64 { a + (b - a) * k }
+
+pub fn mix_color(a: web.style.Rgba, b: web.style.Rgba, k: f64) -> web.style.Rgba {
+    let alpha = blend(a.a, b.a, k)
+    if alpha <= 0.0 { return web.style.Rgba {} }
+    web.style.Rgba {
+        r: std.f64.clamp(blend(a.r * a.a, b.r * b.a, k) / alpha, 0.0, 1.0)
+        g: std.f64.clamp(blend(a.g * a.a, b.g * b.a, k) / alpha, 0.0, 1.0)
+        b: std.f64.clamp(blend(a.b * a.a, b.b * b.a, k) / alpha, 0.0, 1.0)
+        a: std.f64.min(alpha, 1.0)
+    }
+}
+
+fn length_parts(v: web.style.Length) -> Option<(f64, f64)> {
+    match v {
+        .Auto => .None
+        .Px(px) => .Some((px, 0.0))
+        .Percent(percent) => .Some((0.0, percent))
+        .Calc { px, percent } => .Some((px, percent))
+    }
+}
+
+pub fn mix_length(a: web.style.Length, b: web.style.Length, k: f64) -> web.style.Length {
+    if a is .Px(x) && b is .Px(y) { return .Px(blend(x, y, k)) }
+    if a is .Percent(x) && b is .Percent(y) { return .Percent(blend(x, y, k)) }
+    let .Some(from) = length_parts(a) else { return if k < 0.5 { a } else { b } }
+    let .Some(to) = length_parts(b) else { return if k < 0.5 { a } else { b } }
+    .Calc { px: blend(from.0, to.0, k), percent: blend(from.1, to.1, k) }
+}
+
+fn mix_optional(a: Option<f64>, b: Option<f64>, k: f64) -> Option<f64> {
+    if a is .Some(x) && b is .Some(y) { return .Some(blend(x, y, k)) }
+    if k < 0.5 { a } else { b }
+}
+
+fn mix_paint(a: Option<web.style.Rgba>, b: Option<web.style.Rgba>, k: f64) -> Option<web.style.Rgba> {
+    if a is .Some(x) && b is .Some(y) { return .Some(mix_color(x, y, k)) }
+    if k < 0.5 { a } else { b }
+}
+
+fn mix_shadows(a: [web.style.Shadow], b: [web.style.Shadow], k: f64) -> Vec<web.style.Shadow> {
+    let out: Vec<web.style.Shadow> = []
+    for i in 0..std.num.max(a.len(), b.len()) {
+        let blank = web.style.Shadow { x: 0.0, y: 0.0, blur: 0.0, spread: 0.0, color: web.style.Rgba {}, inset: if i < a.len() { a[i].inset } else { b[i].inset } }
+        let from = if i < a.len() { a[i] } else { blank }
+        let to = if i < b.len() { b[i] } else { blank }
+        if from.inset != to.inset { return if k < 0.5 { a.to_vec() } else { b.to_vec() } }
+        out.push(web.style.Shadow {
+            x: blend(from.x, to.x, k), y: blend(from.y, to.y, k)
+            blur: std.f64.max(blend(from.blur, to.blur, k), 0.0), spread: blend(from.spread, to.spread, k)
+            color: mix_color(from.color, to.color, k), inset: from.inset
+        })
+    }
+    out
+}
+
+fn mix_filter(a: web.style.Filter, b: web.style.Filter, k: f64) -> Option<web.style.Filter> {
+    match (a, b) {
+        (.Blur(x), .Blur(y)) => .Some(.Blur(std.f64.max(blend(x, y, k), 0.0)))
+        (.Brightness(x), .Brightness(y)) => .Some(.Brightness(std.f64.max(blend(x, y, k), 0.0)))
+        (.Contrast(x), .Contrast(y)) => .Some(.Contrast(std.f64.max(blend(x, y, k), 0.0)))
+        (.Saturate(x), .Saturate(y)) => .Some(.Saturate(std.f64.max(blend(x, y, k), 0.0)))
+        (.Grayscale(x), .Grayscale(y)) => .Some(.Grayscale(std.f64.clamp(blend(x, y, k), 0.0, 1.0)))
+        _ => .None
+    }
+}
+
+fn no_filter(like: web.style.Filter) -> web.style.Filter {
+    match like {
+        .Blur(_) => .Blur(0.0)
+        .Brightness(_) => .Brightness(1.0)
+        .Contrast(_) => .Contrast(1.0)
+        .Saturate(_) => .Saturate(1.0)
+        .Grayscale(_) => .Grayscale(0.0)
+    }
+}
+
+pub fn filters_match(a: [web.style.Filter], b: [web.style.Filter]) -> bool {
+    for i in 0..std.num.min(a.len(), b.len()) { if mix_filter(a[i], b[i], 0.0).is_none() { return false } }
+    true
+}
+
+fn mix_filters(a: [web.style.Filter], b: [web.style.Filter], k: f64) -> Vec<web.style.Filter> {
+    if !filters_match(a, b) { return if k < 0.5 { a.to_vec() } else { b.to_vec() } }
+    let out: Vec<web.style.Filter> = []
+    for i in 0..std.num.max(a.len(), b.len()) {
+        let from = if i < a.len() { a[i] } else { no_filter(b[i]) }
+        let to = if i < b.len() { b[i] } else { no_filter(a[i]) }
+        if mix_filter(from, to, k) is .Some(f) { out.push(f) }
+    }
+    out
+}
+
+fn no_transform(like: web.style.Transform) -> web.style.Transform {
+    match like {
+        .Translate { .. } => .Translate { x: .Px(0.0), y: .Px(0.0) }
+        .Scale { .. } => .Scale { x: 1.0, y: 1.0 }
+        .Rotate { .. } => .Rotate { degrees: 0.0 }
+        .Skew { .. } => .Skew { x: 0.0, y: 0.0 }
+        .Matrix(_) => .Matrix(canvas.Affine {})
+    }
+}
+
+fn mix_transform(a: web.style.Transform, b: web.style.Transform, k: f64) -> Option<web.style.Transform> {
+    match (a, b) {
+        (.Translate { x: ax, y: ay }, .Translate { x: bx, y: by }) => .Some(.Translate { x: mix_length(ax, bx, k), y: mix_length(ay, by, k) })
+        (.Scale { x: ax, y: ay }, .Scale { x: bx, y: by }) => .Some(.Scale { x: blend(ax, bx, k), y: blend(ay, by, k) })
+        (.Rotate { degrees: x }, .Rotate { degrees: y }) => .Some(.Rotate { degrees: blend(x, y, k) })
+        (.Skew { x: ax, y: ay }, .Skew { x: bx, y: by }) => .Some(.Skew { x: blend(ax, bx, k), y: blend(ay, by, k) })
+        (.Matrix(x), .Matrix(y)) => .Some(.Matrix(mix_matrix(x, y, k)))
+        _ => .None
+    }
+}
+
+fn tangent(turn: f64) -> f64 { std.f64.tan(turn * std.f64.PI / 180.0) }
+
+fn matrix_of(list: [web.style.Transform]) -> Option<canvas.Affine> {
+    let m = canvas.Affine {}
+    for t in list {
+        let step: canvas.Affine = match t {
+            .Translate { x, y } => {
+                let .Some(across) = length_parts(x) else { return .None }
+                let .Some(down) = length_parts(y) else { return .None }
+                if across.1 != 0.0 || down.1 != 0.0 { return .None }
+                canvas.Affine { e: across.0, f: down.0 }
+            }
+            .Scale { x, y } => canvas.Affine { a: x, d: y }
+            .Rotate { degrees } => {
+                let (s, c) = std.f64.sin_cos(degrees * std.f64.PI / 180.0)
+                canvas.Affine { a: c, b: s, c: -s, d: c }
+            }
+            .Skew { x, y } => canvas.Affine { b: tangent(y), c: tangent(x) }
+            .Matrix(own) => own
+        }
+        m = m.then(step)
+    }
+    .Some(m)
+}
+
+@derive(Copy)
+struct Parts { x: f64, y: f64, sx: f64, sy: f64, turn: f64, a: f64, b: f64, c: f64, d: f64 }
+
+fn decompose(m: canvas.Affine) -> Parts {
+    let a = m.a
+    let b = m.b
+    let c = m.c
+    let d = m.d
+    let sx = std.f64.hypot(a, b)
+    let sy = std.f64.hypot(c, d)
+    if a * d - b * c < 0.0 { if a < d { sx = -sx } else { sy = -sy } }
+    if sx != 0.0 {
+        a = a / sx
+        b = b / sx
+    }
+    if sy != 0.0 {
+        c = c / sy
+        d = d / sy
+    }
+    let turn = std.f64.atan2(b, a)
+    if turn != 0.0 {
+        let (s, k) = std.f64.sin_cos(-turn)
+        let next = (a * k - b * s, a * s + b * k, c * k - d * s, c * s + d * k)
+        a = next.0
+        b = next.1
+        c = next.2
+        d = next.3
+    }
+    Parts { x: m.e, y: m.f, sx, sy, turn, a, b, c, d }
+}
+
+fn mix_matrix(from: canvas.Affine, to: canvas.Affine, k: f64) -> canvas.Affine {
+    let p = decompose(from)
+    let q = decompose(to)
+    if (p.sx < 0.0 && q.sy < 0.0) || (p.sy < 0.0 && q.sx < 0.0) {
+        p.sx = -p.sx
+        p.sy = -p.sy
+        p.turn += if p.turn < 0.0 { std.f64.PI } else { -std.f64.PI }
+    }
+    if p.turn - q.turn > std.f64.PI { p.turn -= std.f64.TAU } else if q.turn - p.turn > std.f64.PI { q.turn -= std.f64.TAU }
+    let (s, c) = std.f64.sin_cos(blend(p.turn, q.turn, k))
+    canvas.Affine { e: blend(p.x, q.x, k), f: blend(p.y, q.y, k) }
+        .then(canvas.Affine { a: c, b: s, c: -s, d: c })
+        .then(canvas.Affine { a: blend(p.a, q.a, k), b: blend(p.b, q.b, k), c: blend(p.c, q.c, k), d: blend(p.d, q.d, k) })
+        .then(canvas.Affine { a: blend(p.sx, q.sx, k), d: blend(p.sy, q.sy, k) })
+}
+
+fn pairs_match(a: [web.style.Transform], b: [web.style.Transform]) -> bool {
+    for i in 0..std.num.min(a.len(), b.len()) { if mix_transform(a[i], b[i], 0.0).is_none() { return false } }
+    true
+}
+
+pub fn transforms_match(a: [web.style.Transform], b: [web.style.Transform]) -> bool {
+    pairs_match(a, b) || (matrix_of(a).is_some() && matrix_of(b).is_some())
+}
+
+pub fn mix_transforms(a: [web.style.Transform], b: [web.style.Transform], k: f64) -> Vec<web.style.Transform> {
+    if pairs_match(a, b) {
+        let out: Vec<web.style.Transform> = []
+        for i in 0..std.num.max(a.len(), b.len()) {
+            let from = if i < a.len() { a[i] } else { no_transform(b[i]) }
+            let to = if i < b.len() { b[i] } else { no_transform(a[i]) }
+            if mix_transform(from, to, k) is .Some(t) { out.push(t) }
+        }
+        return out
+    }
+    if matrix_of(a) is .Some(from) && matrix_of(b) is .Some(to) { return [web.style.Transform.Matrix(mix_matrix(from, to, k))] }
+    if k < 0.5 { a.to_vec() } else { b.to_vec() }
+}
+
+fn mix_stops(a: [web.style.Stop], b: [web.style.Stop], k: f64) -> Vec<web.style.Stop> {
+    [web.style.Stop { at: blend(a[i].at, b[i].at, k), color: mix_color(a[i].color, b[i].color, k) } for i in 0..a.len()]
+}
+
+fn mix_fill(a: web.style.Fill, b: web.style.Fill, k: f64) -> Option<web.style.Fill> {
+    if a is .Linear { degrees: x, stops: from } && b is .Linear { degrees: y, stops: to } {
+        if from.len() != to.len() { return .None }
+        return .Some(.Linear { degrees: blend(x, y, k), stops: mix_stops(from, to, k) })
+    }
+    if a is .Radial { x: ax, y: ay, rx: arx, ry: ary, stops: from } && b is .Radial { x: bx, y: by, rx: brx, ry: bry, stops: to } {
+        if from.len() != to.len() { return .None }
+        return .Some(.Radial {
+            x: mix_length(ax, bx, k), y: mix_length(ay, by, k), rx: mix_length(arx, brx, k), ry: mix_length(ary, bry, k)
+            stops: mix_stops(from, to, k)
+        })
+    }
+    if a is .Image { url: x, .. } && b is .Image { url: y, .. } { if x == y { return .Some(a.clone()) } }
+    .None
+}
+
+pub fn images_match(a: [web.style.Fill], b: [web.style.Fill]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if mix_fill(a[i], b[i], 0.0).is_none() { return false } }
+    true
+}
+
+fn mix_images(a: [web.style.Fill], b: [web.style.Fill], k: f64) -> Vec<web.style.Fill> {
+    if !images_match(a, b) { return if k < 0.5 { a.to_vec() } else { b.to_vec() } }
+    let out: Vec<web.style.Fill> = []
+    for i in 0..a.len() { if mix_fill(a[i], b[i], k) is .Some(f) { out.push(f) } }
+    out
+}
+
+pub fn Draft.mix(mut d: Draft, a: Draft, b: Draft, name: str, k: f64) {
+    if d.mix_box(a, b, name, k) || d.mix_number(a, b, name, k) || d.mix_list(a, b, name, k) { return }
+    if k < 0.5 { d.copy_choice(a, name) } else { d.copy_choice(b, name) }
+}
+
+fn Draft.mix_box(mut d: Draft, a: Draft, b: Draft, name: str, k: f64) -> bool {
+    if index_in(SIDES, name) is .Some(i) {
+        put_edge(mut d.style.inset, i, mix_length(edge(a.style.inset, i), edge(b.style.inset, i), k))
+        return true
+    }
+    if side_of(name, "margin-", "") is .Some(i) {
+        put_edge(mut d.style.margin, i, mix_length(edge(a.style.margin, i), edge(b.style.margin, i), k))
+        return true
+    }
+    if side_of(name, "padding-", "") is .Some(i) {
+        put_edge(mut d.style.padding, i, mix_length(edge(a.style.padding, i), edge(b.style.padding, i), k))
+        return true
+    }
+    if side_of(name, "border-", "-width") is .Some(i) {
+        put_edge(mut d.style.border, i, mix_length(edge(a.style.border, i), edge(b.style.border, i), k))
+        return true
+    }
+    if side_of(name, "border-", "-color") is .Some(i) {
+        let from = if a.border_colored[i] { edge_color(a.style.border_colors, i) } else { a.style.color }
+        let to = if b.border_colored[i] { edge_color(b.style.border_colors, i) } else { b.style.color }
+        put_edge_color(mut d.style.border_colors, i, mix_color(from, to, k))
+        d.border_colored[i] = true
+        return true
+    }
+    if corner_of(name) is .Some(i) {
+        put_corner(mut d.style.radius, i, mix_length(corner(a.style.radius, i), corner(b.style.radius, i), k))
+        return true
+    }
+    let x = a.style
+    let y = b.style
+    match name {
+        "width" => { d.style.width = mix_length(x.width, y.width, k) }
+        "height" => { d.style.height = mix_length(x.height, y.height, k) }
+        "min-width" => { d.style.min_width = mix_length(x.min_width, y.min_width, k) }
+        "min-height" => { d.style.min_height = mix_length(x.min_height, y.min_height, k) }
+        "max-width" => { d.style.max_width = mix_length(x.max_width, y.max_width, k) }
+        "max-height" => { d.style.max_height = mix_length(x.max_height, y.max_height, k) }
+        "row-gap" => { d.style.row_gap = mix_length(x.row_gap, y.row_gap, k) }
+        "column-gap" => { d.style.column_gap = mix_length(x.column_gap, y.column_gap, k) }
+        "flex-basis" => { d.style.basis = mix_length(x.basis, y.basis, k) }
+        "transform-origin" => {
+            d.style.origin_x = mix_length(x.origin_x, y.origin_x, k)
+            d.style.origin_y = mix_length(x.origin_y, y.origin_y, k)
+        }
+        _ => return false
+    }
+    true
+}
+
+fn Draft.mix_number(mut d: Draft, a: Draft, b: Draft, name: str, k: f64) -> bool {
+    let x = a.style
+    let y = b.style
+    match name {
+        "opacity" => { d.style.opacity = std.f64.clamp(blend(x.opacity, y.opacity, k), 0.0, 1.0) }
+        "color" => { d.style.color = mix_color(x.color, y.color, k) }
+        "background-color" => { d.backdrop = mix_color(a.backdrop, b.backdrop, k) }
+        "font-size" => { d.style.font_size = std.f64.max(blend(x.font_size, y.font_size, k), 0.0) }
+        "font-weight" => { d.style.font_weight = std.f64.round(std.f64.clamp(blend(x.font_weight.to_f64(), y.font_weight.to_f64(), k), 1.0, 1000.0)).to_u64() }
+        "letter-spacing" => { d.style.letter_spacing = blend(x.letter_spacing, y.letter_spacing, k) }
+        "line-height" => {
+            d.line_factor = mix_optional(a.line_factor, b.line_factor, k)
+            d.style.line_height = mix_optional(x.line_height, y.line_height, k)
+        }
+        "flex-grow" => { d.style.grow = std.f64.max(blend(x.grow, y.grow, k), 0.0) }
+        "flex-shrink" => { d.style.shrink = std.f64.max(blend(x.shrink, y.shrink, k), 0.0) }
+        "fill" => { d.style.svg_fill = mix_paint(x.svg_fill, y.svg_fill, k) }
+        "stroke" => { d.style.svg_stroke = mix_paint(x.svg_stroke, y.svg_stroke, k) }
+        "stroke-width" => { d.style.svg_stroke_width = std.f64.max(blend(x.svg_stroke_width, y.svg_stroke_width, k), 0.0) }
+        "stroke-dashoffset" => { d.style.svg_dash_offset = blend(x.svg_dash_offset, y.svg_dash_offset, k) }
+        "z-index" => {
+            if x.z_index is .Some(from) && y.z_index is .Some(to) { d.style.z_index = .Some(std.f64.round(blend(from.to_f64(), to.to_f64(), k)).to_i64()) } else { return false }
+        }
+        "visibility" => { d.style.visible = if k <= 0.0 { x.visible } else if k >= 1.0 { y.visible } else { x.visible || y.visible } }
+        _ => return false
+    }
+    true
+}
+
+fn Draft.mix_list(mut d: Draft, a: Draft, b: Draft, name: str, k: f64) -> bool {
+    let x = a.style
+    let y = b.style
+    match name {
+        "transform" => { d.style.transform = mix_transforms(x.transform, y.transform, k) }
+        "translate" => { d.moved = mix_transforms(a.moved, b.moved, k) }
+        "rotate" => { d.turned = mix_transforms(a.turned, b.turned, k) }
+        "scale" => { d.scaled = mix_transforms(a.scaled, b.scaled, k) }
+        "filter" => { d.style.filter = mix_filters(x.filter, y.filter, k) }
+        "box-shadow" => { d.style.box_shadow = mix_shadows(x.box_shadow, y.box_shadow, k) }
+        "text-shadow" => { d.style.text_shadow = mix_shadows(x.text_shadow, y.text_shadow, k) }
+        "background-image" => { d.images = mix_images(a.images, b.images, k) }
+        "background-position" => {
+            if a.places.len() != b.places.len() { return false }
+            d.places = mix_transforms(a.places, b.places, k)
+        }
+        "stroke-dasharray" => {
+            if x.svg_dashes.len() != y.svg_dashes.len() { return false }
+            d.style.svg_dashes = [blend(x.svg_dashes[i], y.svg_dashes[i], k) for i in 0..x.svg_dashes.len()]
+        }
+        _ => return false
+    }
+    true
+}
+
+fn Draft.copy_choice(mut d: Draft, from: Draft, name: str) {
+    if side_of(name, "border-", "-style") is .Some(i) {
+        d.border_solid[i] = from.border_solid[i]
+        return
+    }
+    let s = from.style
+    match name {
+        "display" => { d.style.display = s.display }
+        "position" => { d.style.position = s.position }
+        "z-index" => { d.style.z_index = s.z_index }
+        "isolation" => { d.style.isolate = s.isolate }
+        "box-sizing" => { d.style.border_box = s.border_box }
+        "overflow" => { d.style.clip = s.clip }
+        "flex-direction" => { d.style.direction = s.direction }
+        "flex-wrap" => { d.style.wrap = s.wrap }
+        "justify-content" => { d.style.justify = s.justify }
+        "align-items" => { d.style.align_items = s.align_items }
+        "align-content" => { d.style.align_content = s.align_content }
+        "align-self" => { d.style.align_self = s.align_self }
+        "justify-items" => { d.style.justify_items = s.justify_items }
+        "justify-self" => { d.style.justify_self = s.justify_self }
+        "order" => { d.style.order = s.order }
+        "font-style" => { d.style.italic = s.italic }
+        "font-family" => { d.style.font_family = s.font_family.clone() }
+        "text-align" => { d.style.text_align = s.text_align }
+        "white-space" => { d.style.white_space = s.white_space }
+        "text-transform" => { d.style.text_case = s.text_case }
+        "text-decoration" => { d.style.underline = s.underline }
+        "list-style" => { d.list_markers = from.list_markers }
+        "background-size" => { d.fits = from.fits.clone() }
+        "background-position" => { d.places = from.places.clone() }
+        "background-repeat" => { d.repeats = from.repeats.clone() }
+        "background-clip" => { d.style.clip_background_to_text = s.clip_background_to_text }
+        "mix-blend-mode" => { d.style.blend = s.blend }
+        "object-fit" => { d.style.object_fit = s.object_fit }
+        "stroke-dasharray" => { d.style.svg_dashes = s.svg_dashes.clone() }
+        "fill-rule" => { d.style.svg_even_odd = s.svg_even_odd }
+        _ => {}
+    }
+}

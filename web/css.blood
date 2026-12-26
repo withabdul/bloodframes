@@ -1,0 +1,342 @@
+namespace web.css
+
+pub struct Decl { name: str, value: str, important: bool, line: u64 }
+
+pub struct Rule { selectors: Vec<Selector>, decls: Vec<Decl> }
+
+pub struct Keyframe { at: f64, decls: Vec<Decl>, curve: Option<Curve> }
+
+pub struct Keyframes { name: str, frames: Vec<Keyframe>, properties: Vec<str> }
+
+pub struct FontFace { family: str, urls: Vec<str>, weight_from: u64, weight_to: u64, italic: bool, line: u64 }
+
+pub struct Sheet {
+    file: str
+    rules: Vec<Rule> = []
+    keyframes: Vec<Keyframes> = []
+    fonts: Vec<FontFace> = []
+    findings: Vec<web.dom.Finding> = []
+}
+
+fn Sheet.note(mut s: Sheet, severity: web.dom.Severity, code: str, message: str, line: u64) {
+    s.findings.push(web.dom.Finding { severity, code: code.clone(), message: message.clone(), file: s.file.clone(), line })
+}
+
+fn newlines(text: str) -> u64 { text.count("\n") }
+
+fn without_comments(text: str) -> str {
+    if !text.contains("/*") { return text.clone() }
+    let out = ""
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == 34 || b == 39 {
+            i = quoted_end(text, i)
+            continue
+        }
+        if !text.matches_at(i, "/*") {
+            i += 1
+            continue
+        }
+        out.push(text[from..i])
+        let end = (text.find_from("*/", i + 2) catch { NotFound => text.len() }) + 2
+        if end > text.len() { end = text.len() }
+        out.push(" ")
+        out.push(std.text.repeat("\n", newlines(text[i..end])))
+        i = end
+        from = end
+    }
+    if from < text.len() { out.push(text[from..text.len()]) }
+    out
+}
+
+fn next_of(text: str, from: u64, stops: [u8]) -> u64 {
+    let depth: u64 = 0
+    let i = from
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == 34 || b == 39 {
+            i = quoted_end(text, i)
+            continue
+        }
+        if depth == 0 { for stop in stops { if b == stop { return i } } }
+        if b == 40 { depth += 1 } else if b == 41 && depth > 0 { depth -= 1 }
+        i += 1
+    }
+    text.len()
+}
+
+fn block_end(text: str, open: u64) -> u64 {
+    let depth: u64 = 0
+    let i = open
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == 34 || b == 39 {
+            i = quoted_end(text, i)
+            continue
+        }
+        if b == 123 { depth += 1 }
+        if b == 125 {
+            depth -= 1
+            if depth == 0 { return i }
+        }
+        i += 1
+    }
+    text.len()
+}
+
+struct Block { prelude: str, body: str, line: u64, body_line: u64, has_body: bool }
+
+fn blocks(mut s: Sheet, text: str, first_line: u64) -> Vec<Block> {
+    let out: Vec<Block> = []
+    let i: u64 = 0
+    let line = first_line
+    while i < text.len() {
+        let b = text.byte(i)
+        if is_space(b) || b == 59 {
+            if b == 10 { line += 1 }
+            i += 1
+            continue
+        }
+        if text.matches_at(i, "<!--") || text.matches_at(i, "-->") {
+            i += if b == 60 { 4 } else { 3 }
+            continue
+        }
+        if b == 125 {
+            s.note(.Error, "css-syntax", "Unexpected `}`", line)
+            i += 1
+            continue
+        }
+        let stop = if b == 64 { next_of(text, i, [123, 59]) } else { next_of(text, i, [123]) }
+        let prelude = text[i..stop].trim()
+        let body_line = line + newlines(text[i..stop])
+        if stop >= text.len() || text.byte(stop) == 59 {
+            if b != 64 { s.note(.Error, "css-syntax", "Expected `{` after `$prelude`", line) }
+            out.push(Block { prelude, body: "", line, body_line, has_body: false })
+            i = std.num.min(stop + 1, text.len())
+            line = body_line
+            continue
+        }
+        let end = block_end(text, stop)
+        if end >= text.len() { s.note(.Error, "css-syntax", "Missing `}` for `$prelude`", line) }
+        let body = text[stop + 1..end].clone()
+        let after_line = body_line + newlines(body)
+        out.push(Block { prelude, body, line, body_line, has_body: true })
+        i = std.num.min(end + 1, text.len())
+        line = after_line
+    }
+    out
+}
+
+pub fn declarations(mut s: Sheet, text: str, first_line: u64) -> Vec<Decl> {
+    let out: Vec<Decl> = []
+    let i: u64 = 0
+    let line = first_line
+    while i < text.len() {
+        let end = next_of(text, i, [59, 123])
+        let piece = text[i..end].clone()
+        let lead: u64 = 0
+        while lead < piece.len() && is_space(piece.byte(lead)) { lead += 1 }
+        let at = line + newlines(piece[0..lead])
+        line += newlines(piece)
+        if end < text.len() && text.byte(end) == 123 {
+            let close = std.num.min(block_end(text, end) + 1, text.len())
+            s.note(.Error, "unsupported-nesting", "Nested rule `${piece.trim()}` is not supported. Write it as its own rule", at)
+            line += newlines(text[end..close])
+            i = close
+            continue
+        }
+        i = std.num.min(end + 1, text.len())
+        let clean = piece.trim()
+        if clean.is_empty() { continue }
+        let colon = clean.find(":") catch {
+            NotFound => {
+                s.note(.Error, "css-syntax", "Expected `property: value`, found `$clean`", at)
+                continue
+            }
+        }
+        let raw = clean[0..colon].trim()
+        let name = if raw.starts_with("--") { move raw } else { lower(raw) }
+        let value = clean[colon + 1..clean.len()].trim()
+        let important = false
+        if lower(value).ends_with("important") {
+            let bang = value.rfind("!") catch { NotFound => value.len() }
+            if bang < value.len() && lower(value[bang + 1..value.len()].trim()) == "important" {
+                value = value[0..bang].trim()
+                important = true
+            }
+        }
+        out.push(Decl { name, value, important, line: at })
+    }
+    out
+}
+
+pub fn is_keyword(value: str) -> bool { value == "inherit" || value == "initial" || value == "unset" }
+
+fn judge(name: str, value: str) -> Outcome {
+    if name == "content" { return if content_text(value, .None).is_some() { .Applied } else { .BadValue } }
+    let trial = Draft.new()
+    if !is_keyword(value) { return trial.set(name, value, Units {}) }
+    for each in longhands(name) { if trial.set(each, "~", Units {}) == .UnknownProperty { return .UnknownProperty } }
+    .Applied
+}
+
+pub fn Sheet.check(mut s: Sheet, decl: Decl) {
+    if decl.name.starts_with("--") || decl.value.contains("var(") { return }
+    s.report(decl, decl.value)
+}
+
+pub fn Sheet.report(mut s: Sheet, decl: Decl, value: str) {
+    let name = decl.name
+    match judge(name, value) {
+        .Applied => {}
+        .Approximate => s.note(.Warning, "approximate-value", "`$name: $value` uses a fixed 45 degree angle. A browser fits the corner to the box", decl.line)
+        .NoEffect => s.note(.Warning, "no-effect", "`$name` has no effect in a video", decl.line)
+        .BadValue => s.note(.Error, "unsupported-value", "`$name: $value` is not supported", decl.line)
+        .UnknownProperty => s.note(.Error, "unsupported-property", "Property `$name` is not supported", decl.line)
+    }
+}
+
+pub fn content_text(value: str, owner: Option<(web.dom.Document, u64)>) -> Option<str> {
+    if value == "none" || value == "normal" { return .Some("") }
+    let out = ""
+    for part in split_top(value, SPACE) {
+        if part.starts_with("\"") || part.starts_with("'") {
+            out.push(unquote(part))
+            continue
+        }
+        let .Some(call) = call_of(part) else { return .None }
+        if call.name != "attr" { return .None }
+        if owner is .Some(pair) { out.push(pair.0.attr(pair.1, call.args) ?? "") }
+    }
+    .Some(out)
+}
+
+pub fn Sheet.parse(text: str, file: str, line: u64) -> Sheet {
+    let s = Sheet { file: file.clone() }
+    let clean = without_comments(text)
+    for block in blocks(mut s, clean, line) {
+        if block.prelude.starts_with("@") {
+            s.add_at_rule(block)
+            continue
+        }
+        if !block.has_body { continue }
+        let decls = declarations(mut s, block.body, block.body_line)
+        for decl in decls { s.check(decl) }
+        let .Some(found) = selectors(block.prelude) else {
+            s.note(.Error, "unsupported-selector", "Selector `${block.prelude}` is not supported", block.line)
+            continue
+        }
+        s.rules.push(Rule { selectors: found, decls })
+    }
+    s
+}
+
+fn Sheet.add_at_rule(mut s: Sheet, block: Block) {
+    let words = split_top(block.prelude, SPACE)
+    let kind = lower(words[0])
+    if kind == "@charset" { return }
+    if (kind == "@keyframes" || kind == "@-webkit-keyframes") && words.len() == 2 && block.has_body {
+        s.add_keyframes(unquote(words[1]), block)
+        return
+    }
+    if kind == "@font-face" && block.has_body {
+        s.add_font(block)
+        return
+    }
+    s.note(.Error, "unsupported-at-rule", "`${block.prelude}` is not supported", block.line)
+}
+
+fn frame_places(text: str) -> Option<Vec<f64>> {
+    let out: Vec<f64> = []
+    for part in split_top(lower(text), COMMA) {
+        let at: Option<f64> = match part {
+            "from" => .Some(0.0)
+            "to" => .Some(1.0)
+            _ => if part.ends_with("%") { fraction(part) } else { Option.None }
+        }
+        let .Some(v) = at else { return .None }
+        if v < 0.0 || v > 1.0 { return .None }
+        out.push(v)
+    }
+    .Some(out)
+}
+
+fn Sheet.add_keyframes(mut s: Sheet, name: str, block: Block) {
+    let frames: Vec<Keyframe> = []
+    let properties: Vec<str> = []
+    for inner in blocks(mut s, block.body, block.body_line) {
+        let .Some(places) = frame_places(inner.prelude) else {
+            s.note(.Error, "unsupported-keyframe", "Keyframe `${inner.prelude}` is not supported. Use `from`, `to` or a percentage", inner.line)
+            continue
+        }
+        let shape: Option<Curve> = .None
+        let kept: Vec<Decl> = []
+        for decl in declarations(mut s, inner.body, inner.body_line) {
+            if decl.name == "animation-timing-function" {
+                shape = curve(decl.value)
+                if shape.is_none() { s.report(decl, decl.value) }
+                continue
+            }
+            if decl.name.starts_with("animation") || decl.name.starts_with("--") || decl.name == "content" {
+                s.note(.Error, "unsupported-keyframe", "`${decl.name}` cannot be animated here", decl.line)
+                continue
+            }
+            if decl.important {
+                s.note(.Warning, "no-effect", "`!important` is ignored inside keyframes", decl.line)
+                continue
+            }
+            s.check(decl)
+            for each in longhands(decl.name) { if !properties.contains(each) { properties.push(each.clone()) } }
+            kept.push(decl.clone())
+        }
+        for at in places { frames.push(Keyframe { at, decls: kept.clone(), curve: shape }) }
+    }
+    frames.sort_by_key { frame => (frame.at * 1_000_000_000.0).to_u64() }
+    s.keyframes.push(Keyframes { name: name.clone(), frames, properties })
+}
+
+fn font_weight(word: str) -> Option<u64> {
+    match word {
+        "normal" => .Some(400)
+        "bold" => .Some(700)
+        _ => {
+            let .Some(v) = number(word) else { return .None }
+            if v < 1.0 || v > 1000.0 { .None } else { .Some(v.to_u64()) }
+        }
+    }
+}
+
+fn Sheet.add_font(mut s: Sheet, block: Block) {
+    let face = FontFace { family: "", urls: [], weight_from: 400, weight_to: 400, italic: false, line: block.line }
+    for decl in declarations(mut s, block.body, block.body_line) {
+        let ok = true
+        match decl.name {
+            "font-family" => { face.family = unquote(decl.value) }
+            "src" => {
+                for part in split_top(decl.value, COMMA) {
+                    let words = split_top(part, SPACE)
+                    if words.is_empty() { continue }
+                    if call_of(words[0]) is .Some(call) && call.name == "url" { face.urls.push(unquote(call.args)) } else { ok = false }
+                }
+            }
+            "font-weight" => {
+                let ends = [font_weight(word) for word in split_top(lower(decl.value), SPACE)]
+                if ends.is_empty() || ends.len() > 2 { ok = false } else if ends[0] is .Some(from) && ends[ends.len() - 1] is .Some(to) {
+                    face.weight_from = from
+                    face.weight_to = to
+                } else { ok = false }
+            }
+            "font-style" => { face.italic = decl.value != "normal" }
+            "font-display" => {}
+            _ => { ok = false }
+        }
+        if !ok { s.note(.Warning, "unsupported-font-descriptor", "`${decl.name}: ${decl.value}` in `@font-face` is not supported", decl.line) }
+    }
+    if face.family.is_empty() || face.urls.is_empty() {
+        s.note(.Error, "invalid-font-face", "`@font-face` needs `font-family` and a `src` with `url(...)`", block.line)
+        return
+    }
+    s.fonts.push(face)
+}
