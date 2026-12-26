@@ -281,7 +281,7 @@ fn write_png(img: canvas.Image, output: str) needs { std.sys.Process, std.sys.Fs
     if !(result.status is .Code { code: 0 }) || sent.is_err() { fail media.Failure { source: output.clone(), reason: "ffmpeg could not write the PNG" } }
 }
 
-pub fn Film.snapshot(mut film: Film, t: f64, output: str) needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, text.Shaper, script.ScriptHost } fails { std.sys.IoError, media.Failure } {
+pub fn Film.draw_at(mut film: Film, t: f64) -> canvas.Image needs { std.sys.Process, std.sys.Fs, text.Shaper, script.ScriptHost } fails { media.Failure } {
     let frame = std.num.min(std.f64.round(t * film.fps.to_f64()).to_u64(), film.frames - 1)
     let reel = media.video.Reel.new(film.clips.clone(), film.fps)?
     defer reel.close()
@@ -293,5 +293,9 @@ pub fn Film.snapshot(mut film: Film, t: f64, output: str) needs { std.sys.Proces
     }
     let img = if shots.is_empty() { film.paint(batch, frame) } else { film.paint_shot(shots[0], batch, frame) }
     for s in film.scripted { s.release(shots) }
-    write_png(img, output)?
+    img
+}
+
+pub fn Film.snapshot(mut film: Film, t: f64, output: str) needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, text.Shaper, script.ScriptHost } fails { std.sys.IoError, media.Failure } {
+    write_png(film.draw_at(t)?, output)?
 }
