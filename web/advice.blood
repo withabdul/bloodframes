@@ -8,7 +8,15 @@ struct Listing { ok: bool, errors: u64, warnings: u64, findings: Vec<Entry> }
 
 pub fn hint(code: str) -> str {
     match code {
-        "unsupported-script" => "Remove the script and animate with CSS `@keyframes`"
+        "unsupported-script" => "Put the script in the HTML file"
+        "script-error" => "Correct the script. The line is the place in your file that started the problem"
+        "script-stopped" => "Look for an endless loop, or for data that grows without a limit"
+        "slow-setup" => "Do less work before the first frame"
+        "missing-timeline" => "Register it with `window.__timelines = window.__timelines || {}; window.__timelines[\"id\"] = gsap.timeline({ paused: true })`"
+        "unknown-timeline" => "Use the same name in `window.__timelines` and in `data-composition-id`"
+        "unregistered-animation" => "Add the tweens to the paused timeline"
+        "late-asset" => "Add the file to the HTML, or load it while the page starts"
+        "media-control" => "Use `data-start`, `data-duration` and `data-media-start`"
         "unsupported-property" => "Remove it, or use a supported property such as `transform`, `opacity`, `filter`, flex or absolute positioning"
         "unsupported-value" => "Use a simpler value for this property"
         "unsupported-selector" => "Give the element a class and select that class"

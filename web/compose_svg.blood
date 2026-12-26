@@ -117,7 +117,7 @@ fn ink_shape(s: Scene, mut w: Work, node: u64, style: web.style.Style, frame: we
     if color.a <= 0.0 || style.svg_stroke_width <= 0.0 { return }
     let given: Option<f64> = if s.document.attr(node, "pathlength") is .Some(text) { web.css.number(text.trim()) } else { .None }
     let shown = dashed(path, style.svg_dashes, style.svg_dash_offset, given)
-    if !shown.is_empty() { w.marks.push(.Stroke { path: shown, paint: .Color(color), width: style.svg_stroke_width, round: false }) }
+    if !shown.is_empty() { w.marks.push(.Stroke { path: shown, paint: .Color(color), width: style.svg_stroke_width, round: style.svg_round_cap }) }
 }
 
 fn span(a: canvas.Pt, b: canvas.Pt) -> f64 { std.f64.sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y)) }

@@ -129,4 +129,5 @@ pub struct Style {
     svg_dashes: Vec<f64> = []
     svg_dash_offset: f64 = 0.0
     svg_even_odd: bool = false
+    svg_round_cap: bool = false
 }

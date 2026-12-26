@@ -34,7 +34,7 @@ const HINT: u64 = 1
 const AUTHOR: u64 = 2
 const INLINE: u64 = 3
 
-struct Ranked { layer: u64, weight: u64, order: u64, decl: web.css.Decl }
+pub struct Ranked { layer: u64, weight: u64, order: u64, decl: web.css.Decl }
 
 fn Ranked.rank(r: Ranked) -> (u64, u64, u64) { (r.layer + (if r.decl.important { 10 } else { 0 }), r.weight, r.order) }
 
@@ -55,6 +55,7 @@ pub struct Page {
     moving: Vec<bool>
     order: Vec<u64>
     units: web.css.Units
+    matched: Vec<Option<Vec<Ranked>>>
 }
 
 fn finding(severity: web.dom.Severity, code: str, message: str, file: str, line: u64) -> web.dom.Finding {
@@ -84,7 +85,7 @@ pub fn Page.new(document: web.dom.Document, file: str, sheets: [web.css.Sheet], 
         document: document.clone(), file: file.clone(), source: document.clone(), lengths: media_lengths.clone()
         clock: web.clock.Clock { composition: .None, spans: [], hosts: [], above: [] }
         fonts: [], findings: [], browser: web.css.Sheet.parse(BROWSER_SHEET, "browser", 1), sheets: sheets.to_vec()
-        decls: [], vars: [], drafts: [], styles: [], moving: [], order: [], units: web.css.Units {}
+        decls: [], vars: [], drafts: [], styles: [], moving: [], order: [], units: web.css.Units {}, matched: []
     }
     page.refresh()
     page
@@ -112,6 +113,7 @@ pub fn Page.refresh(mut page: Page) {
     page.drafts = Vec.filled<web.css.Draft>(count, web.css.Draft.new())
     page.styles = Vec.filled<web.style.Style>(count, web.style.Style {})
     page.moving = Vec.filled<bool>(count, false)
+    page.matched = Vec.filled<Option<Vec<Ranked>>>(count, .None)
     page.check_tags()
     let nodes = page.order.clone()
     page.style_nodes(nodes)
@@ -136,6 +138,25 @@ pub fn Page.set_inline(mut page: Page, node: u64, css: str) {
         if page.document.nodes[next].parent is .Some(parent) && inside.contains(parent) { inside.push(next) } else { break }
     }
     page.style_nodes(inside)
+}
+
+pub fn Page.restyle(mut page: Page, changed: [u64]) {
+    let touched = Vec.filled<bool>(page.document.nodes.len(), false)
+    for node in changed { touched[node] = true }
+    let nodes: Vec<u64> = []
+    for node in page.order {
+        if page.document.nodes[node].parent is .Some(parent) && touched[parent] { touched[node] = true }
+        if touched[node] { nodes.push(node) }
+    }
+    page.style_nodes(nodes)
+}
+
+pub fn Page.still(page: Page) -> Page {
+    Page {
+        document: page.document.clone(), file: page.file.clone(), clock: page.clock.clone(), order: page.order.clone(), units: page.units
+        source: web.dom.Document { nodes: [], root: 0 }, lengths: Map.new<u64, f64>(), browser: web.css.Sheet { file: "" }, fonts: [], findings: [], sheets: []
+        decls: [], vars: [], drafts: [], styles: [], moving: [], matched: []
+    }
 }
 
 fn wants(sheets: [web.css.Sheet], document: web.dom.Document, node: u64, pseudo: web.css.Pseudo) -> Option<str> {
@@ -267,7 +288,7 @@ fn svg_transform(text: str) -> str {
     out.trim()
 }
 
-fn Page.collect(mut page: Page, node: u64) -> Vec<web.css.Decl> {
+fn Page.sheet_matches(page: Page, node: u64) -> Vec<Ranked> {
     let ranked: Vec<Ranked> = []
     let tag = page.document.tag(node)
     let pseudo: web.css.Pseudo = if tag == "::before" { .Before } else if tag == "::after" { .After } else { .Itself }
@@ -286,6 +307,12 @@ fn Page.collect(mut page: Page, node: u64) -> Vec<web.css.Decl> {
             for decl in rule.decls { ranked.push(Ranked { layer, weight, order, decl: decl.clone() }) }
         }
     }
+    ranked
+}
+
+fn Page.collect(mut page: Page, node: u64) -> Vec<web.css.Decl> {
+    if page.matched[node].is_none() { page.matched[node] = .Some(page.sheet_matches(node)) }
+    let ranked = page.matched[node].clone() ?? []
     let own = web.css.Sheet { file: page.file.clone() }
     for decl in hints(page.document, node) {
         own.check(decl)
@@ -487,6 +514,12 @@ fn Page.draft_at(page: Page, node: u64, above: web.css.Draft, t: f64) -> web.css
 }
 
 pub fn Page.at(page: Page, t: f64) -> Vec<web.style.Style> {
+    let out = page.motion_at(t)
+    for node in page.order { if !page.clock.shows(node, t) { out[node].visible = false } }
+    out
+}
+
+pub fn Page.motion_at(page: Page, t: f64) -> Vec<web.style.Style> {
     let out = page.styles.clone()
     let live: Map<u64, web.css.Draft> = Map.new<u64, web.css.Draft>()
     for node in page.order {
@@ -497,7 +530,6 @@ pub fn Page.at(page: Page, t: f64) -> Vec<web.style.Style> {
             out[node] = fitted(draft.finish(), above)
             live.insert(node, draft)
         }
-        if !page.clock.shows(node, t) { out[node].visible = false }
     }
     out
 }

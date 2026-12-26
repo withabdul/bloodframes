@@ -1,0 +1,102 @@
+namespace script
+
+const PIECES: u64 = 256
+
+struct Outline { points: Vec<canvas.Pt>, starts: Vec<bool> }
+
+fn Outline.add(mut o: Outline, p: canvas.Pt, starts: bool) {
+    o.points.push(p)
+    o.starts.push(starts)
+}
+
+fn between(a: f64, b: f64, k: f64) -> f64 { a + (b - a) * k }
+
+fn cubic(a: f64, b: f64, c: f64, d: f64, k: f64) -> f64 {
+    let ab = between(a, b, k)
+    let bc = between(b, c, k)
+    let cd = between(c, d, k)
+    between(between(ab, bc, k), between(bc, cd, k), k)
+}
+
+fn outline_of(d: str) -> Outline fails { web.svg_path.PathError } {
+    let o = Outline { points: [], starts: [] }
+    let at = canvas.Pt { x: 0.0, y: 0.0 }
+    let first = at
+    for step in web.svg_path.parse(d)? {
+        match step {
+            .Move { x, y } => {
+                let p = canvas.Pt { x, y }
+                o.add(p, true)
+                first = p
+                at = p
+            }
+            .Line { x, y } => {
+                let p = canvas.Pt { x, y }
+                o.add(p, false)
+                at = p
+            }
+            .Quad { cx, cy, x, y } => {
+                let c = canvas.Pt { x: cx, y: cy }
+                let p = canvas.Pt { x, y }
+                for i in 1..PIECES + 1 {
+                    let k = i.to_f64() / PIECES.to_f64()
+                    o.add(canvas.Pt { x: between(between(at.x, c.x, k), between(c.x, p.x, k), k), y: between(between(at.y, c.y, k), between(c.y, p.y, k), k) }, false)
+                }
+                at = p
+            }
+            .Cubic { ax, ay, bx, by, x, y } => {
+                let b = canvas.Pt { x: ax, y: ay }
+                let c = canvas.Pt { x: bx, y: by }
+                let p = canvas.Pt { x, y }
+                for i in 1..PIECES + 1 {
+                    let k = i.to_f64() / PIECES.to_f64()
+                    o.add(canvas.Pt { x: cubic(at.x, b.x, c.x, p.x, k), y: cubic(at.y, b.y, c.y, p.y, k) }, false)
+                }
+                at = p
+            }
+            .Close => {
+                o.add(first, false)
+                at = first
+            }
+        }
+    }
+    o
+}
+
+fn Outline.step(o: Outline, i: u64) -> f64 {
+    if i == 0 || o.starts[i] { return 0.0 }
+    let dx = o.points[i].x - o.points[i - 1].x
+    let dy = o.points[i].y - o.points[i - 1].y
+    std.f64.sqrt(dx * dx + dy * dy)
+}
+
+fn Outline.length(o: Outline) -> f64 {
+    let total = 0.0
+    for i in 0..o.points.len() { total += o.step(i) }
+    total
+}
+
+fn Outline.point(o: Outline, distance: f64) -> canvas.Pt {
+    if o.points.is_empty() { return canvas.Pt { x: 0.0, y: 0.0 } }
+    let left = std.f64.max(distance, 0.0)
+    for i in 1..o.points.len() {
+        let step = o.step(i)
+        if step > 0.0 && left <= step {
+            let k = left / step
+            return canvas.Pt { x: between(o.points[i - 1].x, o.points[i].x, k), y: between(o.points[i - 1].y, o.points[i].y, k) }
+        }
+        left -= step
+    }
+    o.points[o.points.len() - 1]
+}
+
+fn Outline.bounds(o: Outline) -> Option<web.picture.Rect> {
+    if o.points.is_empty() { return .None }
+    let low = o.points[0]
+    let high = o.points[0]
+    for p in o.points {
+        low = canvas.Pt { x: std.f64.min(low.x, p.x), y: std.f64.min(low.y, p.y) }
+        high = canvas.Pt { x: std.f64.max(high.x, p.x), y: std.f64.max(high.y, p.y) }
+    }
+    .Some(web.picture.Rect { x: low.x, y: low.y, w: high.x - low.x, h: high.y - low.y })
+}

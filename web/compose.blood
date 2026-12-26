@@ -22,6 +22,17 @@ struct Lifted { at: u64, z: i64 }
 
 pub fn Shelf.new() -> Shelf { Shelf { nodes: Map.new<u64, u64>(), urls: Map.new<str, u64>(), sizes: [], naturals: Map.new<u64, web.box.Natural>() } }
 
+pub fn Shelf.show(mut shelf: Shelf, node: u64, url: str) -> bool {
+    let .Some(index) = shelf.urls.lookup(url) else {
+        let _ = shelf.nodes.remove(node)
+        let _ = shelf.naturals.remove(node)
+        return false
+    }
+    shelf.nodes.insert(node, index)
+    shelf.naturals.insert(node, shelf.sizes[index])
+    true
+}
+
 fn Scene.box(s: Scene, at: u64) -> view web.box.Box { s.tree.boxes[at] }
 fn Scene.style(s: Scene, at: u64) -> view web.style.Style { s.styles[s.tree.boxes[at].node] }
 fn Scene.tag(s: Scene, at: u64) -> str { s.document.tag(s.tree.boxes[at].node) }
