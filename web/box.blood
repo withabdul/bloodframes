@@ -1,0 +1,20 @@
+namespace web.box
+
+@derive(Copy)
+pub struct Sides { top: f64 = 0.0, right: f64 = 0.0, bottom: f64 = 0.0, left: f64 = 0.0 }
+
+pub struct Box {
+    node: u64
+    parent: Option<u64>
+    border_box: web.picture.Rect
+    border: Sides
+    padding: Sides
+    runs: Vec<TextRun>
+}
+
+pub struct TextRun { node: u64, x: f64, baseline: f64, part: text.Part }
+
+pub struct Tree { boxes: Vec<Box>, findings: Vec<web.dom.Finding> }
+
+@derive(Copy)
+pub struct Natural { width: f64, height: f64 }
