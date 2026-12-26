@@ -1,6 +1,6 @@
 namespace command
 
-pub const USAGE: str = r#"bloodframes turns HTML and CSS into video.
+const USAGE: str = r#"bloodframes turns HTML and CSS into video.
 
   bloodframes render film.html -o film.mp4 [--fps 30]
   bloodframes snapshot film.html --at 2.5 -o frame.png   (repeat --at for more frames)
@@ -88,7 +88,7 @@ fn without_extension(path: str) -> str {
     path.clone()
 }
 
-pub fn read_command(args: [str]) -> Command {
+fn read_command(args: [str]) -> Command {
     if args.is_empty() { return .Help }
     let verb = match args[0] {
         "help" | "--help" | "-h" => return .Help
@@ -121,7 +121,7 @@ pub fn read_command(args: [str]) -> Command {
     .Film(job)
 }
 
-pub fn Job.snapshot_path(job: Job, index: u64) -> str {
+fn Job.snapshot_path(job: Job, index: u64) -> str {
     if job.times.len() == 1 { return job.output.clone() }
     let stem = without_extension(job.output)
     let ending = job.output[stem.len()..job.output.len()].clone()

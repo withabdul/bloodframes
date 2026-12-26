@@ -35,7 +35,7 @@ fn is_loop(path: Path, from: u64, to: u64) -> bool {
     to - from > 2 && std.f64.abs(a.x - b.x) + std.f64.abs(a.y - b.y) < 0.0001
 }
 
-pub fn outline_stroke(path: Path, radius: f64, round: bool) -> Path {
+fn outline_stroke(path: Path, radius: f64, round: bool) -> Path {
     outline(path, radius, round, false)
 }
 

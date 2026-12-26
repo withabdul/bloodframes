@@ -1,8 +1,8 @@
 namespace text
 
-pub const SANS: str = "Inter"
-pub const SERIF: str = "Source Serif 4"
-pub const MONO: str = "JetBrains Mono"
+const SANS: str = "Inter"
+const SERIF: str = "Source Serif 4"
+const MONO: str = "JetBrains Mono"
 
 const WEIGHT_AXIS: u32 = 0x77676874
 const OPTICAL_AXIS: u32 = 0x6f70737a
@@ -39,8 +39,6 @@ pub struct Look { face: u32, weight: i32, optical: i32, flags: i32 }
 pub struct Metrics { ascent: f64, descent: f64, line_gap: f64, x_height: f64, cap_height: f64, underline_offset: f64, underline_size: f64 }
 
 pub struct Choice { looks: Vec<Look>, missing: Vec<str> }
-
-pub fn Metrics.line_height(m: Metrics) -> f64 { m.ascent + m.descent + m.line_gap }
 
 fn new_face(source: FaceSource, handle: u64) -> Face needs { Shaper } {
     let range = [0.0f32, 0.0, 0.0]

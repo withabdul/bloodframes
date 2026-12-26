@@ -22,7 +22,7 @@ struct Glyphs { glyf: Vec<u8>, loca: Vec<u8>, left: Vec<i64> }
 @derive(Copy)
 struct Bounds { x0: i64, y0: i64, x1: i64, y1: i64 }
 
-pub fn is_woff(bytes: [u8]) -> bool {
+fn is_woff(bytes: [u8]) -> bool {
     bytes.len() > 44 && bytes[0] == 0x77 && bytes[1] == 0x4f && bytes[2] == 0x46 && (bytes[3] == 0x46 || bytes[3] == 0x32)
 }
 

@@ -99,12 +99,12 @@ fn read_info(text: str) -> Info {
     info
 }
 
-pub fn Clip.covers(c: Clip, frame: u64, fps: u64) -> bool {
+fn Clip.covers(c: Clip, frame: u64, fps: u64) -> bool {
     let t = frame.to_f64() / fps.to_f64()
     t >= c.start - 0.000001 && t < c.start + c.duration - 0.000001
 }
 
-pub fn Clip.media_time(c: Clip, frame: u64, fps: u64) -> f64 {
+fn Clip.media_time(c: Clip, frame: u64, fps: u64) -> f64 {
     c.media_start + (frame.to_f64() / fps.to_f64() - c.start) * c.rate
 }
 

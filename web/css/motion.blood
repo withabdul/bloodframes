@@ -1,6 +1,6 @@
 namespace web.css
 
-pub fn curve(text: str) -> Option<Curve> {
+fn curve(text: str) -> Option<Curve> {
     let named: Option<Curve> = match text {
         "linear" => .Some(.Linear)
         "ease" => .Some(.Bezier { ax: 0.25, ay: 0.1, bx: 0.25, by: 1.0 })

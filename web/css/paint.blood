@@ -53,7 +53,7 @@ fn side_degrees(text: str) -> Option<f64> {
     })
 }
 
-pub fn is_approximate(value: str) -> bool {
+fn is_approximate(value: str) -> bool {
     for corner in ["to top right", "to right top", "to top left", "to left top", "to bottom right", "to right bottom", "to bottom left", "to left bottom"] {
         if value.contains(corner) { return true }
     }
@@ -80,7 +80,7 @@ fn place_word(word: str, units: Units) -> Option<web.style.Length> {
     }
 }
 
-pub fn place(text: str, units: Units) -> Option<(web.style.Length, web.style.Length)> {
+fn place(text: str, units: Units) -> Option<(web.style.Length, web.style.Length)> {
     let words = split_top(lower(text), SPACE)
     if words.is_empty() || words.len() > 2 { return .None }
     let first = words[0].clone()
@@ -144,7 +144,7 @@ fn radial(parts: [str], units: Units, current: web.style.Rgba) -> Option<web.sty
     .Some(.Radial { x, y, rx, ry, stops })
 }
 
-pub fn image(text: str, units: Units, current: web.style.Rgba) -> Option<web.style.Fill> {
+fn image(text: str, units: Units, current: web.style.Rgba) -> Option<web.style.Fill> {
     let .Some(call) = call_of(text) else { return .None }
     if call.name == "url" {
         return .Some(.Image { url: unquote(call.args), fit: .None, x: .Percent(0.0), y: .Percent(0.0), repeat: true })
@@ -157,7 +157,7 @@ pub fn image(text: str, units: Units, current: web.style.Rgba) -> Option<web.sty
     }
 }
 
-pub fn shadows(text: str, units: Units, current: web.style.Rgba) -> Option<Vec<web.style.Shadow>> {
+fn shadows(text: str, units: Units, current: web.style.Rgba) -> Option<Vec<web.style.Shadow>> {
     let out: Vec<web.style.Shadow> = []
     if text == "none" { return .Some(out) }
     for layer in split_top(text, COMMA) {
@@ -192,7 +192,7 @@ fn numbers(parts: [str], units: Units) -> Option<Vec<f64>> {
     .Some(out)
 }
 
-pub fn move_by(parts: [str], units: Units) -> Option<web.style.Transform> {
+fn move_by(parts: [str], units: Units) -> Option<web.style.Transform> {
     let sizes: Vec<web.style.Length> = []
     for part in parts {
         let .Some(size) = length(part, units) else { return .None }
@@ -204,7 +204,7 @@ pub fn move_by(parts: [str], units: Units) -> Option<web.style.Transform> {
     .Some(.Translate { x: sizes[0], y: if sizes.len() > 1 { sizes[1] } else { .Px(0.0) } })
 }
 
-pub fn scale_by(parts: [str], units: Units) -> Option<web.style.Transform> {
+fn scale_by(parts: [str], units: Units) -> Option<web.style.Transform> {
     let .Some(v) = numbers(parts, units) else { return .None }
     if v.is_empty() || v.len() > 3 || (v.len() == 3 && v[2] != 1.0) { return .None }
     .Some(.Scale { x: v[0], y: if v.len() > 1 { v[1] } else { v[0] } })
@@ -258,7 +258,7 @@ fn calls(text: str) -> Option<Vec<Call>> {
     .Some(out)
 }
 
-pub fn transforms(text: str, units: Units) -> Option<Vec<web.style.Transform>> {
+fn transforms(text: str, units: Units) -> Option<Vec<web.style.Transform>> {
     let .Some(list) = calls(text) else { return .None }
     let out: Vec<web.style.Transform> = []
     for call in list {
@@ -269,7 +269,7 @@ pub fn transforms(text: str, units: Units) -> Option<Vec<web.style.Transform>> {
     .Some(out)
 }
 
-pub fn filters(text: str, units: Units) -> Option<Vec<web.style.Filter>> {
+fn filters(text: str, units: Units) -> Option<Vec<web.style.Filter>> {
     let .Some(list) = calls(text) else { return .None }
     let out: Vec<web.style.Filter> = []
     for call in list {

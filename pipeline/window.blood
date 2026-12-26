@@ -9,7 +9,7 @@ pub struct Clock { t_ns: u64 }
 @derive(Copy, Eq, Show)
 pub enum RenderError { Surface, Encoder }
 
-pub fn frame_time_ns(frame: u64, fps: u64) -> u64 { frame * 1_000_000_000 / fps }
+fn frame_time_ns(frame: u64, fps: u64) -> u64 { frame * 1_000_000_000 / fps }
 
 const FRAMES_IN_FLIGHT: u64 = 3
 

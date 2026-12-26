@@ -2,7 +2,7 @@ namespace web.css
 
 fn blend(a: f64, b: f64, k: f64) -> f64 { a + (b - a) * k }
 
-pub fn mix_color(a: web.style.Rgba, b: web.style.Rgba, k: f64) -> web.style.Rgba {
+fn mix_color(a: web.style.Rgba, b: web.style.Rgba, k: f64) -> web.style.Rgba {
     let alpha = blend(a.a, b.a, k)
     if alpha <= 0.0 { return web.style.Rgba {} }
     web.style.Rgba {
@@ -22,7 +22,7 @@ fn length_parts(v: web.style.Length) -> Option<(f64, f64)> {
     }
 }
 
-pub fn mix_length(a: web.style.Length, b: web.style.Length, k: f64) -> web.style.Length {
+fn mix_length(a: web.style.Length, b: web.style.Length, k: f64) -> web.style.Length {
     if a is .Px(x) && b is .Px(y) { return .Px(blend(x, y, k)) }
     if a is .Percent(x) && b is .Percent(y) { return .Percent(blend(x, y, k)) }
     let .Some(from) = length_parts(a) else { return if k < 0.5 { a } else { b } }
@@ -195,7 +195,7 @@ pub fn transforms_match(a: [web.style.Transform], b: [web.style.Transform]) -> b
     pairs_match(a, b) || (matrix_of(a).is_some() && matrix_of(b).is_some())
 }
 
-pub fn mix_transforms(a: [web.style.Transform], b: [web.style.Transform], k: f64) -> Vec<web.style.Transform> {
+fn mix_transforms(a: [web.style.Transform], b: [web.style.Transform], k: f64) -> Vec<web.style.Transform> {
     if pairs_match(a, b) {
         let out: Vec<web.style.Transform> = []
         for i in 0..std.num.max(a.len(), b.len()) {

@@ -5,11 +5,6 @@ const BEND: f64 = 0.5522847498
 @derive(Copy)
 struct Radii { tl: canvas.Pt, tr: canvas.Pt, br: canvas.Pt, bl: canvas.Pt }
 
-fn sharp() -> Radii {
-    let none = canvas.pt(0.0, 0.0)
-    Radii { tl: none, tr: none, br: none, bl: none }
-}
-
 pub fn resolve(length: web.style.Length, whole: f64) -> f64 {
     match length {
         .Auto => 0.0
@@ -59,7 +54,7 @@ fn Radii.inside(r: Radii, by: web.box.Sides) -> Radii {
 
 fn Radii.is_sharp(r: Radii) -> bool { r.tl.x <= 0.0 && r.tr.x <= 0.0 && r.br.x <= 0.0 && r.bl.x <= 0.0 }
 
-pub fn rect_steps(r: web.picture.Rect) -> Vec<web.picture.Step> {
+fn rect_steps(r: web.picture.Rect) -> Vec<web.picture.Step> {
     [.Move { x: r.x, y: r.y }, .Line { x: r.x + r.w, y: r.y }, .Line { x: r.x + r.w, y: r.y + r.h }, .Line { x: r.x, y: r.y + r.h }, .Close]
 }
 

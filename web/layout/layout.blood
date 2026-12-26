@@ -276,9 +276,6 @@ fn Work.settle(mut w: Work, scene: Scene, mut f: Frag, ox: f64, oy: f64, cbw: f6
     }
 }
 
-@derive(Copy)
-struct Span { at: f64, size: Option<f64> }
-
 fn free_margins(space: f64, low: bool, high: bool, only_start: bool) -> f64 {
     if low && high { if space < 0.0 && only_start { 0.0 } else { space * 0.5 } } else if low { space } else { 0.0 }
 }

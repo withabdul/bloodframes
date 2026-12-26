@@ -222,7 +222,7 @@ fn Store.remote(store: Store, url: str) -> str needs { std.sys.Env, std.sys.Fs, 
     path
 }
 
-pub fn download_args(url: str, output: str, rules: Rules) -> Vec<str> {
+fn download_args(url: str, output: str, rules: Rules) -> Vec<str> {
     let follow = if has_scheme(url, "https://") { "=https" } else { "=http,https" }
     [
         "-q", "--silent", "--show-error", "--fail", "--globoff", "--location", "--max-redirs", "5"

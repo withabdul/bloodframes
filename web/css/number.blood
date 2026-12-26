@@ -52,12 +52,12 @@ pub fn number_with(text: str, unit: str) -> Option<f64> {
     number(text[0..text.len() - unit.len()])
 }
 
-pub fn fraction(text: str) -> Option<f64> {
+fn fraction(text: str) -> Option<f64> {
     if number_with(text, "%") is .Some(v) { return .Some(v / 100.0) }
     number(text)
 }
 
-pub fn degrees(text: str) -> Option<f64> {
+fn degrees(text: str) -> Option<f64> {
     if text == "0" { return .Some(0.0) }
     if number_with(text, "deg") is .Some(v) { return .Some(v) }
     if number_with(text, "grad") is .Some(v) { return .Some(v * 0.9) }
@@ -66,7 +66,7 @@ pub fn degrees(text: str) -> Option<f64> {
     .None
 }
 
-pub fn seconds(text: str) -> Option<f64> {
+fn seconds(text: str) -> Option<f64> {
     if number_with(text, "ms") is .Some(v) { return .Some(v / 1000.0) }
     number_with(text, "s")
 }
@@ -194,7 +194,7 @@ fn single(text: str, units: Units) -> Option<Term> {
     if reader.at == text.len() { .Some(term) } else { .None }
 }
 
-pub fn length(text: str, units: Units) -> Option<web.style.Length> {
+fn length(text: str, units: Units) -> Option<web.style.Length> {
     if text == "auto" { return .Some(.Auto) }
     let .Some(term) = single(text, units) else { return .None }
     if term.number { return if term.px == 0.0 { .Some(.Px(0.0)) } else { .None } }
@@ -208,7 +208,7 @@ pub fn pixels(text: str, units: Units) -> Option<f64> {
     .Some(term.px)
 }
 
-pub fn plain_number(text: str, units: Units) -> Option<f64> {
+fn plain_number(text: str, units: Units) -> Option<f64> {
     if number(text) is .Some(v) { return .Some(v) }
     let .Some(term) = single(text, units) else { return .None }
     if term.number { .Some(term.px) } else { .None }

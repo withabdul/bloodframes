@@ -1,6 +1,6 @@
 namespace command
 
-pub fn report(error: pipeline.RenderError) -> u8 needs { std.sys.Stdio } {
+fn report(error: pipeline.RenderError) -> u8 needs { std.sys.Stdio } {
     match error {
         .Surface => {
             std.sys.Stdio.eprintln("GPU offscreen surface failed")
@@ -32,7 +32,7 @@ pub fn run_drawing<F: pipeline.Drawing + std.Shareable>(args: [str], film: pipel
     0
 }
 
-pub fn run_intro(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, ui.WindowHost } fails { std.sys.IoError } {
+fn run_intro(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, ui.WindowHost } fails { std.sys.IoError } {
     let output = output_of(args, "out/intro.mp4")
     let spec = pipeline.Spec { width_pt: 960.0, height_pt: 540.0, fps: 30, frames: 180 }
     pipeline.render_window(spec, output, tracks_of(args, 6.0, 0.3), intro.draw) catch {

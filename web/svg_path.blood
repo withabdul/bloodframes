@@ -90,7 +90,7 @@ fn Reader.point(mut r: Reader, d: [u8], base: canvas.Pt) -> canvas.Pt fails { Pa
 
 fn angle_of(x: f64, y: f64) -> f64 { std.f64.atan2(y, x) }
 
-pub fn arc(mut out: Vec<web.picture.Step>, from: canvas.Pt, radii: canvas.Pt, degrees: f64, large: bool, sweep: bool, to: canvas.Pt) {
+fn arc(mut out: Vec<web.picture.Step>, from: canvas.Pt, radii: canvas.Pt, degrees: f64, large: bool, sweep: bool, to: canvas.Pt) {
     let rx = std.f64.abs(radii.x)
     let ry = std.f64.abs(radii.y)
     if from.x == to.x && from.y == to.y { return }

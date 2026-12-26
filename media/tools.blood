@@ -6,7 +6,7 @@ pub fn Failure.text(f: Failure) -> str { if f.source.is_empty() { f.reason.clone
 
 pub const SAFE_FORMATS: str = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mp3,ogg,wav,flac,aac"
 
-pub fn missing_tool_message(name: str) -> str {
+fn missing_tool_message(name: str) -> str {
     "$name was not found. Install FFmpeg with `winget install Gyan.FFmpeg`, open a new terminal, then try again."
 }
 

@@ -201,7 +201,7 @@ fn flat_lines(path: [web.picture.Step]) -> Vec<Vec<canvas.Pt>> {
     out
 }
 
-pub fn dashed(path: [web.picture.Step], dashes: [f64], offset: f64, given_length: Option<f64>) -> Vec<web.picture.Step> {
+fn dashed(path: [web.picture.Step], dashes: [f64], offset: f64, given_length: Option<f64>) -> Vec<web.picture.Step> {
     let total = 0.0
     for d in dashes { total += std.f64.max(d, 0.0) }
     if !(total > 0.0) { return path.to_vec() }
