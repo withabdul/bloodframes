@@ -72,6 +72,16 @@ fn trace_all(mut trail: Trail, t: Tape, from: u64, to: u64, m: canvas.Affine) {
     }
 }
 
+fn Tape.skip(t: Tape, from: u64) -> u64 {
+    let i = from
+    while i < t.len() {
+        let c = t.command(i)
+        if c.op == 20 || c.op >= 70 { break }
+        i = c.from + c.count
+    }
+    i
+}
+
 fn Board.set_number(mut b: Board, c: Command, t: Tape) {
     let v = t.num(c, 0)
     match c.op {
@@ -334,45 +344,43 @@ fn Boards.manage(mut b: Boards, c: Command, t: Tape) {
     }
 }
 
-pub fn Boards.play(mut b: Boards, fonts: text.FontSet, limit_ms: f64) -> bool needs { text.Shaper } {
-    let tape = Tape { ops: std.mem.take(mut b.ops), bytes: std.mem.take(mut b.bytes) }
-    let began = std.perf.now_ns()
-    let i: u64 = 0
+fn Boards.run_on(mut b: Boards, mut board: Board, id: u64, tape: Tape, from: u64, fonts: text.FontSet, latest: u64) -> Option<u64> needs { text.Shaper } {
+    let i = from
     let turn: u64 = 0
-    let id: u64 = 0
-    let now: Option<Board> = .None
-    let in_time = true
     while i < tape.len() {
         let c = tape.command(i)
+        if c.op == 20 || c.op >= 70 { break }
         i = c.from + c.count
         turn += 1
-        if turn % DEADLINE_EVERY == 0 && (std.perf.now_ns() - began).to_f64() / 1000000.0 > limit_ms {
-            in_time = false
-            break
-        }
-        if c.op == 20 || c.op >= 70 {
-            if now is .Some(_) { if std.mem.replace(mut now, .None) is .Some(old) { b.known.insert(id, move old) } }
-            if c.op == 20 {
-                id = tape.whole(c, 0)
-                now = b.known.remove(id)
-            } else {
-                b.manage(c, tape)
-                now = b.known.remove(id)
-            }
-            continue
-        }
-        let board = std.mem.replace(mut now, .None) ?? continue
+        if turn % DEADLINE_EVERY == 0 && std.perf.now_ns() > latest { return .None }
         if c.op == 60 { b.paint_image(mut board, id, c, tape) } else if c.op == 59 {
             let style = b.book.fonts[board.state.font].clone()
             let words = set_words(tape.words(c, 4), style, board.state.spacing, fonts, mut b.outlines)
             board.paint_words(words, style, lines_of(style, fonts), c, tape, b.book, mut b.scratch)
         } else { board.run(c, tape, b.book, mut b.scratch) }
-        now = .Some(move board)
     }
-    if std.mem.replace(mut now, .None) is .Some(old) { b.known.insert(id, move old) }
+    .Some(i)
+}
+
+pub fn Boards.play(mut b: Boards, fonts: text.FontSet, limit_ms: f64) -> bool needs { text.Shaper } {
+    let tape = Tape { ops: std.mem.take(mut b.ops), bytes: std.mem.take(mut b.bytes) }
+    let latest = std.perf.now_ns() + (limit_ms * 1000000.0).to_u64()
+    let next: Option<u64> = .Some(0)
+    let id: u64 = 0
+    while next is .Some(i) {
+        if i >= tape.len() { break }
+        let c = tape.command(i)
+        if c.op == 20 { id = tape.whole(c, 0) } else if c.op >= 70 { b.manage(c, tape) }
+        let from = if c.op == 20 || c.op >= 70 { c.from + c.count } else { i }
+        if b.known.remove(id) is .Some(found) {
+            let board = move found
+            next = b.run_on(mut board, id, tape, from, fonts, latest)
+            b.known.insert(id, move board)
+        } else { next = .Some(tape.skip(from)) }
+    }
     b.ops = move tape.ops
     b.bytes = move tape.bytes
-    in_time
+    next is .Some(_)
 }
 
 pub fn Boards.contains(b: Boards, id: u64, p: canvas.Pt, odd: bool, stroke: bool, own: bool) -> bool {

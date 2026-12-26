@@ -336,6 +336,12 @@ static JSValue plain_color(JSContext *ctx, JSValueConst self, int argc, JSValueC
     return list;
 }
 
+static JSValue collect(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+    (void)self, (void)argc, (void)argv;
+    JS_RunGC(JS_GetRuntime(ctx));
+    return JS_UNDEFINED;
+}
+
 static JSValue flush_pens(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) { return send(ctx, recorder(ctx)); }
 
 static JSValue make_pen(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
@@ -506,7 +512,7 @@ BfRecorder *bfscript_recorder_open(JSContext *ctx, JSValueConst bf) {
     JS_SetPropertyStr(ctx, bf, "pathPrototype", define_class(ctx, &r->path_class, "Path2D", free_path, 1));
     static const struct { const char *name; JSCFunction *run; int length; } TOOLS[] = {
         {"makePen", make_pen, 1}, {"makePath", make_path, 0}, {"extendPath", extend_path, 2}, {"pathNumbers", path_numbers, 2}, {"record", record, 2}, {"recordBytes", record_bytes, 3},
-        {"recordColor", record_color, 3}, {"plainColor", plain_color, 1}, {"flushPens", flush_pens, 0}, {"png", make_png, 3},
+        {"recordColor", record_color, 3}, {"plainColor", plain_color, 1}, {"flushPens", flush_pens, 0}, {"collect", collect, 0}, {"png", make_png, 3},
     };
     for (size_t i = 0; i < sizeof TOOLS / sizeof TOOLS[0]; i++) JS_SetPropertyStr(ctx, bf, TOOLS[i].name, JS_NewCFunction(ctx, TOOLS[i].run, TOOLS[i].name, TOOLS[i].length));
     return r;

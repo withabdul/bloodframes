@@ -1,6 +1,6 @@
 # Architecture
 
-bloodframes reads one HTML file and writes one MP4 file. It does not use a browser. The program is in Blood. Two C files connect it to QuickJS and to WebGL.
+bloodframes reads one HTML file and writes one MP4 file. It does not use a browser. The program is in Blood. Three C files connect it to QuickJS, to WebGL and to the 2D canvas.
 
 ## Folders
 
@@ -14,6 +14,7 @@ A namespace has the same name as its folder. Large folders under `web/` have the
 | `web/film/` | One HTML film: open, check, snapshot and render. `stage.blood` has the frame loop |
 | `script/` | JavaScript. Blood side in `*.blood`, browser objects in `js/`, QuickJS connection in `shim/host.c` |
 | `gl/` | WebGL 2 for scripts. Browser objects in `js/`, ANGLE connection in `shim/webgl.c` |
+| `canvas2d/` | The 2D canvas for scripts. Browser objects in `js/`, call recorder in `shim/recorder.c`, drawing in `*.blood` |
 | `text/` | Fonts, line breaks, shaping and glyph outlines |
 | `canvas/` | Pixels: paths, coverage, blur, images and NV12 |
 | `media/` | Asset rules and cache, images, video frames, sound mix, ffmpeg calls |
@@ -28,7 +29,7 @@ A namespace has the same name as its folder. Large folders under `web/` have the
 2. `web.markup` makes a document tree. `media.assets` finds each file or download.
 3. If the page has scripts, `script.Scripted.open` runs them until the page is ready. If not, `web.cascade` calculates the styles directly.
 4. `Film.sample` tests some frames and collects findings. It also finds out if the scripts keep a state. If there is an error, the render stops here.
-5. For each frame, the film gets its styles at time `t`. With scripts, the script clock moves to `t` first, and the result is a `Shot`: page, styles, images and WebGL frames.
+5. For each frame, the film gets its styles at time `t`. With scripts, the script clock moves to `t` first, and the result is a `Shot`: page, styles, images and canvas frames.
 6. `web.layout` gives boxes. `web.compose` changes them to a `Picture`, a list of paint marks. `web.paint` paints the marks on an image.
 7. The image becomes NV12 and goes to ffmpeg through a pipe. ffmpeg mixes the sound tracks in the same run.
 
@@ -40,7 +41,7 @@ The correct picture for frame `n` is the picture after a new start of the page a
 
 - `Film.sample` visits some frames in time order, then goes back to three of them. A print of the document and the canvases shows if the picture is the same again.
 - If it is the same, the film depends only on time. A snapshot jumps to its frame, which is fast.
-- If it is not the same, the film counts frames, uses an old value, or keeps a WebGL picture. Then `Film.go_to` steps through each frame up to the wanted one. Lint does the same.
+- If it is not the same, the film counts frames, uses an old value, or keeps a canvas picture. Then `Film.go_to` steps through each frame up to the wanted one. Lint does the same.
 - A runtime that `Film.sample` used does not make pictures. `Scripted.restart` starts the page again with the same assets. It uses the same list of allowed web files, and only from the cache.
 - The render compares its frames with the three prints. A difference gives the finding `kept-state`: the MP4 is correct, but a snapshot can be different.
 
@@ -52,6 +53,7 @@ SVG shapes have one source: `web.compose.shape_steps`. The painter uses it, and 
 
 - One JavaScript runtime makes all shots, in time order, on the main thread. It runs on a fiber, so a script can ask Blood a question and wait for the answer.
 - WebGL calls run on the same thread as the script. A lock lets only one runtime use the GPU at a time. The pixels come back through a ring of three buffers.
+- 2D canvas calls are only recorded. Blood draws them on the same thread when a script reads pixels, when the record is large, and at the end of each frame call. All 2D canvases share one record, so a copy from one to another sees the correct pixels.
 - Workers paint a batch while the main thread sends the last batch to ffmpeg and makes the next shots. Workers only read shots.
 - A batch has 12 frames. With WebGL it can be smaller, because each frame then keeps about four copies of the canvas size. `CANVAS_MEMORY` in `web/film/stage.blood` sets the limit.
 - The `intro` film uses the GPU window code in `pipeline/window.blood`. HTML films do not.
@@ -71,6 +73,7 @@ SVG shapes have one source: `web.compose.shape_steps`. The painter uses it, and 
 - `script/shim/host.c` owns the QuickJS runtime, the fiber, the time limits, and the text that goes between JavaScript and Blood.
 - A C function that film code can reach must read all numbers and names first, and take a pointer into a buffer last. Reading a value can run film code that frees the buffer or selects another canvas.
 - The files in `js/` take the built-ins that they use when the runtime starts, so a film cannot replace them.
+- `canvas2d/shim/recorder.c` owns the record of the 2D canvas calls and the copies of 2D canvas frames. `canvas2d.Boards` in Blood owns the pixels, the drawing state and the pictures. A canvas without new drawing gives its last copy again.
 - `gl/shim/webgl.c` owns the ANGLE display, the contexts, the GPU memory count and the canvas frames. `host.c` uses it only through `webgl.h`.
 - ANGLE keeps compiled programs in memory, so a restarted page does not compile its shaders again.
 - Blood must release each canvas frame that it gets. `script.Scripted.release` does this.
@@ -85,7 +88,7 @@ SVG shapes have one source: `web.compose.shape_steps`. The painter uses it, and 
 - A render or a snapshot writes to a `.part-NUMBER` file in the output folder. It gets the final name only after success, so a failure keeps the old file.
 - If a video file is damaged or cut off, and the film needs the missing part, the render stops with an error. A video that is only shorter than its clip keeps its last picture.
 - Scripts cannot load a new file after the first frame. This keeps each render the same.
-- Scripts have limits: 512 MB of memory with the files that they load, 512 levels of nested elements, 20 seconds for setup and 10 seconds for each frame call. WebGL has a limit of 2 GB for each runtime.
+- Scripts have limits: 512 MB of memory with the files that they load, 512 levels of nested elements, 20 seconds for setup and 10 seconds for each frame call. WebGL has a limit of 2 GB for each runtime. All 2D canvases and their pictures together have 512 MB, and one 2D canvas can have 16,777,216 pixels.
 - The program looks for the ANGLE files beside the executable. Without them, WebGL films give a finding.
 
 ## Tests

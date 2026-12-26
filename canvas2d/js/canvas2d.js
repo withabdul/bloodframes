@@ -9,11 +9,12 @@
     text: 59, image: 60, pixels: 61, make: 70, resize: 71, free: 72, picture: 73, dropPicture: 74, copy: 75, roundRect: 10, push: 11, pop: 12,
   };
   const MODES = ["source-over", "source-in", "source-out", "source-atop", "destination-over", "destination-in", "destination-out", "destination-atop", "lighter", "copy", "xor", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity"];
-  const LARGEST_SIDE = 16384, MOST_PIXELS = 16777216, MOST_BYTES = 536870912, MOST_KNOWN = 4096, MOST_SAVES = 65536;
+  const LARGEST_SIDE = 16384, MOST_PIXELS = 16777216, MOST_BYTES = 536870912, MOST_KNOWN = 4096, MOST_SAVES = 65536, COLLECT_AFTER = 67108864;
   const FILL = 0, STROKE = 1, SHADOW = 2;
 
   let nextId = 1;
   let used = 0;
+  let added = 0;
   const reserve = (bytes, what) => {
     if (used + bytes > MOST_BYTES) {
       const error = new RangeError(`${what} needs too much memory. All 2D canvases and pictures together can have ${MOST_BYTES >> 20} MB`);
@@ -21,6 +22,11 @@
       throw error;
     }
     used += bytes;
+    added += bytes;
+    if (added > COLLECT_AFTER) {
+      added = 0;
+      bf.collect();
+    }
   };
   const cleaner = new FinalizationRegistry((clean) => clean());
   const remembered = (make) => {
@@ -45,15 +51,16 @@
     : `rgba(${byteOf(r)}, ${byteOf(g)}, ${byteOf(b)}, ${Number(a.toFixed(3))})`;
   const badValue = (name, value) => bf.report("warning", "canvas-value", `The canvas ignores \`${name} = ${JSON.stringify(value)}\`, because it cannot read this value`);
 
-  const lengthOf = remembered((text) => {
-    const plain = /^(-?(?:\d+\.?\d*|\.\d+))px$/.exec(text);
-    return plain ? Number(plain[1]) : null;
-  });
+  const UNITS = { px: () => 1, pt: () => 4 / 3, em: (size) => size, rem: () => 16 };
+  const lengthOf = (text, size) => {
+    const found = /^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|pt|em|rem)\s*$/i.exec(text);
+    return found ? Number(found[1]) * UNITS[found[2].toLowerCase()](size) : null;
+  };
   const fontOf = remembered((text) => {
     const found = ask("pen-font", safe(text));
     if (found === "") return null;
     const [id, shown, ...notices] = found.split("\x1f");
-    return { id: Number(id), text: shown, notices: pairs(notices) };
+    return { id: Number(id), text: shown, size: Number(/([\d.e+-]+)px /.exec(shown)[1]), notices: pairs(notices) };
   });
   const pairs = (list) => list.map((_, i) => i).filter((i) => i % 2 === 0).map((i) => [list[i], list[i + 1]]);
   const filterOf = remembered((text) => Number(ask("pen-filter", safe(text)) || -1));
@@ -301,11 +308,13 @@
     for (const [code, message] of found.notices) bf.report("warning", code, message);
     this._now.font = found.text;
     this._now.fontId = found.id;
+    this._now.fontSize = found.size;
     record(this, OP.font, found.id);
+    if (this._now.letterSpacing !== "0px") record(this, OP.spacing, lengthOf(this._now.letterSpacing, found.size));
   });
   attribute("letterSpacing", function (v) {
-    const px = lengthOf(String(v));
-    if (px === null) return void bf.report("error", "unsupported-canvas", `The canvas letterSpacing \`${v}\` is not supported. Use px`);
+    const px = lengthOf(String(v), this._now.fontSize);
+    if (px === null) return void bf.report("error", "unsupported-canvas", `The canvas letterSpacing \`${v}\` is not supported. Use px, pt, em or rem`);
     this._now.letterSpacing = String(v);
     record(this, OP.spacing, px);
   });
@@ -378,6 +387,7 @@
     isContextLost() { return false; },
     getContextAttributes() { return { alpha: this._alpha, colorSpace: "srgb", desynchronized: false, willReadFrequently: false }; },
     drawFocusIfNeeded() {},
+    drawElementImage() { throw bf.unsupported("drawElementImage"); },
     setTransform(...args) {
       const m = args.length === 0 ? [1, 0, 0, 1, 0, 0] : matrixOf(args);
       if (finite(m)) record(this, OP.setTransform, ...m);

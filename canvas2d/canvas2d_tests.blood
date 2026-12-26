@@ -179,14 +179,14 @@ fresh(); c.filter = 'grayscale(1)'; c.fillStyle = '#f00'; c.fillRect(0, 0, 10, 1
 
 test "text uses the film fonts, alignment, baselines and metrics" {
     provide { std.sys.Host, text.Shaper, script.ScriptHost } {
-        let wrong = mistakes("c.font = '20px Inter'; const w = (t) => c.measureText(t).width; const plain = w('Hamburg'); say(plain > 60 && plain < 100, Math.abs(w('ab ') - w('ab') - w(' ')) < 0.01, w(''), w('a\\nb') === w('a b')); c.letterSpacing = '2px'; say(Math.abs(w('Hamburg') - plain - 14) < 0.5); c.letterSpacing = '0px';
+        let wrong = mistakes("c.font = '20px Inter'; const w = (t) => c.measureText(t).width; const plain = w('Hamburg'); say(plain > 60 && plain < 100, Math.abs(w('ab ') - w('ab') - w(' ')) < 0.01, w(''), w('a\\nb') === w('a b')); c.letterSpacing = '2px'; say(Math.abs(w('Hamburg') - plain - 14) < 0.5); c.letterSpacing = '0.1em'; say(Math.abs(w('Hamburg') - plain - 14) < 0.5); c.letterSpacing = '0px';
 const m = c.measureText('Hg'); say(m instanceof TextMetrics, m.actualBoundingBoxAscent > 13 && m.actualBoundingBoxAscent < 16, m.actualBoundingBoxDescent > 3, m.fontBoundingBoxAscent > m.actualBoundingBoxAscent, m.alphabeticBaseline, Math.abs(m.emHeightAscent + m.emHeightDescent - 20) < 0.01);
 const wide = board(200, 80); const box = (draw) => { wide.reset(); wide.font = '20px Inter'; draw(wide); const d = wide.getImageData(0, 0, 200, 80).data; let x0 = 999, x1 = -1, y0 = 999, y1 = -1; for (let i = 3; i < d.length; i += 4) if (d[i] > 60) { const x = (i >> 2) % 200, y = Math.floor((i >> 2) / 200); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); } return [x0, x1, y0, y1]; };
 const size = c.measureText('HHH').width; const at = (align) => box((k) => { k.textAlign = align; k.fillText('HHH', 100, 40); }); const left = at('left'), right = at('right'), center = at('center'); say(Math.abs(left[0] - 100) < 4, Math.abs(right[1] - 100) < 4, Math.abs(left[0] - center[0] - size / 2) <= 1, Math.abs(left[0] - right[0] - size) <= 1, at('start').join() === left.join(), at('end').join() === right.join(), left[3]);
 const on = (baseline) => box((k) => { k.textBaseline = baseline; k.fillText('H', 100, 40); }); const [alphabetic, top, hanging, middle, bottom] = ['alphabetic', 'top', 'hanging', 'middle', 'bottom'].map((b) => on(b)[3]); say(alphabetic, top >= hanging, hanging > middle, middle > alphabetic, bottom < alphabetic, Math.abs((on('middle')[2] + on('middle')[3]) / 2 - 40) < 2.5);
 const long = box((k) => k.fillText('HHHHHHHH', 10, 40, 50)); say(long[0] >= 10, long[1] <= 60, long[1] > 50, long[3] - long[2] === left[3] - left[2]); const thin = box((k) => { k.lineWidth = 1; k.strokeText('H', 100, 40); }), full = box((k) => k.fillText('H', 100, 40)); say(thin[1] - thin[0] >= full[1] - full[0], wide.getImageData(0, 0, 200, 80).data.some((v) => v > 0));
 c.font = 'bold 40px serif'; say(c.font); c.font = '12px/2 \"JetBrains Mono\", monospace'; say(c.font, Math.abs(w('iiii') - w('MMMM')) < 0.01);", [
-            "true true 0 true", "true"
+            "true true 0 true", "true", "true"
             "true true true true 0 true"
             "true true true true true true 39"
             "39 true true true true true"
@@ -243,7 +243,7 @@ test "canvas problems become findings with their line" {
         let start = "const c = document.getElementById('a').getContext('2d');\n"
         let cases: Vec<(str, str)> = [
             ("c.fillStyle = 'no-color';", "canvas-value"), ("c.font = 'large';", "canvas-value"), ("c.lineCap = 'flat';", "canvas-value"), ("new Path2D('M0 0 L5');", "canvas-value")
-            ("c.filter = 'url(#x)';", "unsupported-canvas"), ("c.direction = 'rtl';", "unsupported-canvas"), ("c.wordSpacing = '4px';", "unsupported-canvas"), ("c.canvas.captureStream();", "script-error")
+            ("c.filter = 'url(#x)';", "unsupported-canvas"), ("c.drawElementImage(c.canvas, 0, 0);", "script-error"), ("c.letterSpacing = '5%';", "unsupported-canvas"), ("c.direction = 'rtl';", "unsupported-canvas"), ("c.wordSpacing = '4px';", "unsupported-canvas"), ("c.canvas.captureStream();", "script-error")
             ("c.font = '20px Missing, serif';", "missing-font"), ("c.fillText('\u{e123}', 5, 5);", "missing-glyph"), ("c.canvas.toDataURL('image/jpeg');", "canvas-format")
             ("c.canvas.width = 100000;", "canvas-size"), ("for (let i = 0; i < 50; i++) document.createElement('canvas').getContext('2d').canvas.width = 5000 + (document.querySelector('canvas').x = 0);", "none")
             ("document.createElement('canvas').getContext('webgl');", "unsupported-canvas")
@@ -252,6 +252,7 @@ test "canvas problems become findings with their line" {
         for each in cases {
             let film = open("<canvas id=\"a\" width=\"40\" height=\"40\"></canvas>", "$start${each.0}")
             let found = [f.line for f in film.findings if f.code == each.1 && f.line == 4 && f.file == "film.html"]
+            if each.1 != "none" && web.advice.hint(each.1).is_empty() { wrong.push("${each.1} has no hint") }
             if (each.1 == "none") != film.findings.is_empty() || (each.1 != "none" && found.len() != 1) { wrong.push("${each.0}: ${web.advice.as_text(film.findings)}") }
             film.close()
         }
@@ -296,6 +297,20 @@ test "a frame without new drawing shares the last canvas picture" {
             script.ScriptHost.copy_frame(first.frames[0], mut bytes)
             assert bytes[10 * 4 + 2] == 255 && bytes[9 * 4 + 2] == 0
             s.release([move first, move second, move third, move other])
+        }
+    }
+}
+
+test "canvases that a script no longer uses give their memory back" {
+    provide { std.sys.Host, text.Shaper, script.ScriptHost } {
+        let film = film_of("const o = new OffscreenCanvas(2000, 2000), k = o.getContext('2d'); k.fillStyle = 'red'; k.fillRect(0, 0, 50, 50); c.drawImage(o, 0, 0); c.fillStyle = c.createPattern(o, 'repeat');")
+        defer film.close()
+        for s in mut film.scripted {
+            for i in 0..60u64 {
+                let shot = s.shoot(i.to_f64() / 30.0)
+                s.release([move shot])
+            }
+            assert web.advice.as_text(s.report.findings) == "0 errors, 0 warnings"
         }
     }
 }
