@@ -108,7 +108,7 @@ What the engine does not know stays a finding. Examples are `@container`, `@prop
 - `gl/shim/webgl.c` owns the ANGLE display, the contexts, the GPU memory count and the canvas frames. `host.c` uses it only through `webgl.h`.
 - `gpu/shim/lane.c` owns the wgpu objects. Scripts have only an index and a count for each object, and the lane checks both, with each size, offset and enum, before a call.
 - wgpu-native can stop with a Rust panic, for example after an internal error. The lane catches a panic, a stack overflow and a job of more than 20 seconds, and does not use that thread again. The film gets `webgpu-lost`, and the process continues. After three such threads, WebGPU does not start again in this process.
-- `gpu/shim/compiled.c` keeps the results of `D3DCompile` in memory (64 MB), so a restarted page does not compile its shaders again.
+- `gpu/shim/compiled.c` keeps the results of `D3DCompile` in memory (64 MB) and in `%LOCALAPPDATA%\bloodframes\shaders` (256 MB), so a restarted page and the next command do not compile the same shaders again. A file is used only if its source, its hash and the version of the compiler are the same.
 - ANGLE keeps compiled programs in memory, so a restarted page does not compile its shaders again.
 - Blood must release each canvas frame that it gets. `script.Scripted.release` does this.
 

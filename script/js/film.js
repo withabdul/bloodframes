@@ -214,7 +214,9 @@
         bf.loadClock(baseline.clock);
         bf.loadExtras(baseline.extras);
       }
+      const isFirst = filmTime < 0;
       show(0);
+      if (isFirst) baseline.clock.frames = bf.withNewLoops(baseline.clock.frames);
     }
     if (t > filmTime) show(t);
     bf.flushPens();

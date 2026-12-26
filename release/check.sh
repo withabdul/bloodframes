@@ -58,6 +58,30 @@ FILM
 clean "$system:$ffmpeg" "snapshot sample/gpu.html --at 0.5 -o gpu.png"
 color=$(ffmpeg -v error -i gpu.png -vf crop=1:1:32:32 -f rawvideo -pix_fmt rgb24 - | od -An -tx1 | tr -d ' ')
 [ "$color" = ff0000 ] || stop "The WebGPU film has the color $color, not ff0000"
+cat > sample/shader.html <<'FILM'
+<div data-composition-id="m" data-no-timeline data-start="0" data-width="64" data-height="64" data-duration="1"><canvas id="c" width="64" height="64"></canvas></div>
+<script type="module">
+const adapter = await navigator.gpu.requestAdapter(), device = await adapter.requestDevice(), context = document.getElementById("c").getContext("webgpu");
+context.configure({ device, format: "bgra8unorm" });
+const module = device.createShaderModule({ code: "@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i & 1) * 4 - 1, f32(i >> 1) * 4 - 1, 0, 1); } @fragment fn fs() -> @location(0) vec4f { return vec4f(0, 1, 0, 1); }" });
+const pipeline = device.createRenderPipeline({ layout: "auto", vertex: { module }, fragment: { module, targets: [{ format: "bgra8unorm" }] } });
+const encoder = device.createCommandEncoder(), pass = encoder.beginRenderPass({ colorAttachments: [{ view: context.getCurrentTexture().createView(), loadOp: "clear", storeOp: "store" }] });
+pass.setPipeline(pipeline); pass.draw(3); pass.end();
+device.queue.submit([encoder.finish()]);
+</script>
+FILM
+shader_is_green() {
+    clean "$system:$ffmpeg" "snapshot sample/shader.html --at 0.5 -o shader.png"
+    color=$(ffmpeg -v error -i shader.png -vf crop=1:1:32:32 -f rawvideo -pix_fmt rgb24 - | od -An -tx1 | tr -d ' ')
+    [ "$color" = 00ff00 ] || stop "The shader film has the color $color, not 00ff00 ($1)"
+    ls local/bloodframes/shaders/*.dxbc >/dev/null 2>&1 || stop "No compiled shader is kept ($1)"
+}
+shader_is_green "first run"
+shader_is_green "kept shaders"
+for file in local/bloodframes/shaders/*.dxbc; do printf 'damaged' | dd of="$file" bs=1 seek=300 conv=notrunc 2>/dev/null; done
+shader_is_green "damaged shaders"
+for file in local/bloodframes/shaders/*.dxbc; do : > "$file"; done
+shader_is_green "empty shaders"
 mv wgpu_native.dll kept.dll
 if answer=$(clean "$system:$ffmpeg" "lint sample/gpu.html" 2>&1); then stop "The WebGPU film passed without wgpu_native.dll"; fi
 case $answer in *webgpu-missing*) ;; *) stop "The WebGPU film without wgpu_native.dll said: $answer" ;; esac

@@ -361,3 +361,13 @@ test "gsap animates corners with two radii and a slash gives a finding" {
         assert list(split).contains("GSAP splits `borderRadius` at each space")
     }
 }
+
+test "a loop that a library starts in the first frame still runs after a seek back" {
+    provide { std.sys.Host, text.Shaper, ScriptHost } {
+        let code = "const own = () => requestAnimationFrame(own); own(); let ticks = 0, seen = -1, on = false; const loop = () => { ticks++; requestAnimationFrame(loop); }; addEventListener('hf-seek', (e) => { if (!on) { on = true; loop(); } if (ticks !== seen) { seen = ticks; document.getElementById('a').textContent = e.detail.time; } });"
+        let s = open_film(plain("<div id=\"a\"></div>", code))
+        defer s.close()
+        assert list(s) == CLEAN
+        for t in [0.0f64, 1.0, 3.0, 1.0, 2.0, 0.5] { assert content(s.at(t), "a") == "$t" || content(s.at(t), "a") == "${t.to_i64()}" }
+    }
+}

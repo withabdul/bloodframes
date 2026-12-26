@@ -156,6 +156,7 @@ Use `lottie-web` with the `svg` renderer. The time starts at the start of the ne
 - Call `await renderer.init()` in the module, before the first frame.
 - Calculate particles from the time if you can. If a compute shader adds a step for each frame, the frames are still correct and in order, but the speed changes with `--fps`, and `lint` gives `counts-frames`.
 - WebGPU needs `wgpu_native.dll` beside the program, and Direct3D 12.
+- The first run of a film compiles its shaders. With noise or bloom this can take some seconds. The results are kept in `%LOCALAPPDATA%\bloodframes\shaders`, so the next commands start faster. You can delete this folder.
 - `timestamp-query`, `shader-f16`, subgroups and external textures are not available. For a video, use `copyExternalImageToTexture`.
 - Write a value to `var<workgroup>` variables before you read them. They do not always start at zero, as they do in a browser.
 - An error in a render bundle can come later, when a pass uses the bundle.
