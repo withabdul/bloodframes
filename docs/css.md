@@ -296,7 +296,7 @@ SVG works inside the HTML. An SVG file in `<img>` or `background-image` does not
 - Text: `text` and `tspan` with `x`, `y`, `dx`, `dy` and `text-anchor`. `textLength`, `lengthAdjust` and `rotate` do not work.
 - These elements give the error `unsupported-tag`: `pattern` `textPath` `marker` `image` `foreignObject` `animate`. Use GSAP or `@keyframes` for movement.
 
-To draw a line slowly, set `pathLength="1"` and `stroke-dasharray: 1`, and animate `stroke-dashoffset` from 1 to 0.
+To draw a line slowly, set `pathLength="1"` and `stroke-dasharray: 1 2`, and animate `stroke-dashoffset` from 1 to 0. With GSAP, add `autoRound: false` to the tween. Without it, GSAP rounds the value and the line appears in one step.
 
 ### SVG filters
 

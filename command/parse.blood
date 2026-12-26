@@ -20,7 +20,7 @@ Options for render, snapshot and lint:
                     is less; `off` for no limit). The environment variable
                     BLOODFRAMES_MEMORY_LIMIT does the same
 
-Exit codes: 0 ok, 1 the film has errors, 2 GPU, 3 encoder, 4 too much memory,
+Exit codes: 0 ok, 1 the film has errors, 2 GPU (intro), 3 encoder, 4 too much memory,
 64 wrong command."#
 
 @derive(Copy, Eq, Show)
