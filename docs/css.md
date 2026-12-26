@@ -25,6 +25,7 @@ A test reads the tables on this page. Each value under "Works" is accepted by th
 - These elements give the error `unsupported-tag`: `table` `thead` `tbody` `tfoot` `tr` `td` `th` `caption` `form` `input` `select` `textarea` `progress` `meter` `iframe` `object` `embed` `dialog` `details` `summary` `ruby` `math`. Build a table with grid.
 - A name that the engine does not know, such as `<my-card>`, gives the warning `unknown-tag` and is drawn like `<span>`.
 - List markers are not drawn. Set `list-style: none`, and draw the marker with `::before` or with text.
+- `<picture>` uses the first `<source>` with a `type` (PNG, JPEG, GIF or WebP) and a `media` that fit, compared with the size of the film. In `srcset`, the picture for `1x` is used. Widths such as `800w` give `unsupported-srcset`. This works for the HTML of the film, not for elements that a script adds.
 - A `<button>` does not have the look of a browser button. Set its `border` and `background`.
 - An element must be closed. HTML closes only void tags such as `<img>` and `<br>` alone. `<div/>` does not close the element.
 
@@ -259,7 +260,7 @@ These properties give the warning `no-effect`, because a video has no pointer an
 
 | Selector | Works | Does not work |
 | --- | --- | --- |
-| Simple | `div` `#id` `.class` `*` `[data-kind]` `[data-kind="a"]` `[class^="a"]` `[class$="a"]` `[class*="a"]` `[class~="a"]` `[lang\|="en"]` | |
+| Simple | `div` `#id` `.class` `*` `[data-kind]` `[data-kind="a"]` `[class^="a"]` `[class$="a"]` `[class*="a"]` `[class~="a"]` `[lang\|="en"]` `[title="ABC" i]` `[title="abc" s]` | |
 | Combined | `.a .b` `.a > .b` `.a + .b` `.a ~ .b` `.a, .b` | |
 | Position | `:first-child` `:last-child` `:only-child` `:nth-child(2n + 1)` `:nth-last-child(2)` `:first-of-type` `:last-of-type` `:only-of-type` `:nth-of-type(odd)` `:nth-last-of-type(2)` `:root` `:empty` | `:nth-child(2 of .a)` |
 | Logic | `:not(.a)` `:is(.a, .b)` `:where(.a)` `:has(.a)` `:has(> .a)` | `:has(.a .b)` |

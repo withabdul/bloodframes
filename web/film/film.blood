@@ -87,6 +87,8 @@ pub fn Film.from_text(html: str, path: str, store: media.assets.Store, fps: u64)
     report.add_all(parsed.findings)
     let nested = web.nest.mounted(parsed.document, path, store)
     report.add_all(nested.findings)
+    web.spelling.check(nested.document, mut report)
+    web.srcset.settle(mut nested.document, mut report)
     if web.sources.has_scripts(nested.document) { return Film.with_scripts(script.Scripted.open(nested.document, path, store.clone(), script.Limits { fps }), nested.files, fps, mut report) }
     let sheets = web.sources.sheets(store, nested.document, mut report)
     let found = web.sources.media_files(store, nested.document, mut report)
@@ -244,6 +246,7 @@ fn Film.sample(mut film: Film, found: [web.sources.Media], mut report: web.sourc
     if film.keeps_state(marks) {
         look = film.new_look()
         film.pace.steps = true
+        film.find_counting(mut report)
         film.restart(false)
         for frame in frames {
             film.go_to(frame)

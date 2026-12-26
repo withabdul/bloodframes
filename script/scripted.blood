@@ -167,15 +167,29 @@ pub fn Scripted.pass(mut s: Scripted, t: f64) needs { std.sys.Fs, std.sys.Proces
     s.now.time = t
 }
 
+fn frame_hash(frame: u64) -> str needs { ScriptHost } {
+    let size = ScriptHost.frame_size(frame)
+    let bytes = Vec.filled<u8>((size >> 32) * (size & 0xffffffff) * 4, 0)
+    ScriptHost.copy_frame(frame, mut bytes)
+    std.enc.hex_32(std.hash.blake3(bytes.view_of()))
+}
+
+pub fn Scripted.traits(mut s: Scripted, shot: Shot) -> Map<(u64, str), str> needs { std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } {
+    let out = Map.new<(u64, str), str>()
+    for row in fields(s.run_frame("", "traits"), RECORD) {
+        let parts = fields(row, FIELD)
+        if parts.len() > 2 { out.insert((id_of(parts[0]), parts[1].clone()), parts[2].clone()) }
+    }
+    if !shot.frames.is_empty() { s.settle() }
+    let drawn = [node for node in shot.page.order if shot.page.document.tag(node) == "canvas" && shot.shelf.nodes.contains(node)]
+    for i in 0..std.num.min(drawn.len(), shot.frames.len()) { out.insert((drawn[i], "picture"), frame_hash(shot.frames[i])) }
+    out
+}
+
 pub fn Scripted.print(mut s: Scripted, shot: Shot) -> str needs { std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } {
     let out = std.enc.hex_32(std.hash.blake3(std.bytes.of_str(s.run_frame("", "fingerprint")).view_of()))
     if !shot.frames.is_empty() { s.settle() }
-    for frame in shot.frames {
-        let size = ScriptHost.frame_size(frame)
-        let bytes = Vec.filled<u8>((size >> 32) * (size & 0xffffffff) * 4, 0)
-        ScriptHost.copy_frame(frame, mut bytes)
-        out.push(std.enc.hex_32(std.hash.blake3(bytes.view_of())))
-    }
+    for frame in shot.frames { out.push(frame_hash(frame)) }
     out
 }
 

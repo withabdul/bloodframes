@@ -51,7 +51,7 @@ test "selectors find their elements and rank by specificity" {
     assert hits == ["2"]
     let cases = [
         ("div.x.y p", 2u64), (".x > p + p", 1), ("p ~ span", 1), ("p:first-child", 1), ("p:last-child", 1), ("p[data-k]", 1)
-        ("p[data-k=\"one\"]", 1), ("p:not([data-k])", 2), (":root p", 3), ("body > p", 1), ("*", 7), (".x p:not(:first-child)", 1), ("div:has(p)", 1), ("div:has(> b)", 0), ("p:has(+ span)", 1), ("p:hover", 0), ("p:not(:hover)", 3), ("p:first-of-type", 2), ("span:empty", 0), ("div:foo", 99)
+        ("p[data-k=\"one\"]", 1), ("p[data-k=\"ONE\"]", 0), ("p[data-k=\"ONE\" i]", 1), ("p[data-k=ONE i]", 1), ("p[data-k^='ON'I]", 1), ("p[data-k=\"one\" s]", 1), ("p[data-k=\"ONE\" s]", 0), ("p[data-k=\"one\" x]", 99), ("p:not([data-k])", 2), (":root p", 3), ("body > p", 1), ("*", 7), (".x p:not(:first-child)", 1), ("div:has(p)", 1), ("div:has(> b)", 0), ("p:has(+ span)", 1), ("p:hover", 0), ("p:not(:hover)", 3), ("p:first-of-type", 2), ("span:empty", 0), ("div:foo", 99)
     ]
     for case in cases {
         let count: u64 = 0

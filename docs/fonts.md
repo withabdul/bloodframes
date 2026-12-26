@@ -39,6 +39,7 @@ TTF, OTF, WOFF and WOFF2 files work, also variable fonts.
 ```
 
 - Write one `@font-face` for each weight. For a variable font, write the range: `font-weight: 100 900`.
+- A font of the film with the name of a bundled font, for example `Inter`, replaces the bundled font for its characters and its weights. The bundled font is still used for the others, and for `sans-serif`.
 - An address from the web works too, for example `https://cdn.jsdelivr.net/npm/@fontsource/poppins@5.2.7/files/poppins-latin-700-normal.woff2`. A `<link>` to a Google Fonts sheet also works.
 - `unicode-range` and `local()` are not used. `font-display` has no effect.
 

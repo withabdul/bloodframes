@@ -110,3 +110,16 @@ test "a file that is only a template is marked as a component" {
         assert nodes_with(opened(dir, [], page("<p>x</p>"), true)?.document, web.clock.COMPONENT, "true").is_empty()
     }
 }
+
+test "a value for a variable that the nested file does not declare gives a finding" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bfn")?
+        defer dir.close_quiet()
+        let declares = "<html data-composition-variables='[{\"id\":\"title\",\"type\":\"string\",\"default\":\"a\"}]'><body><div data-composition-id=\"c\"><p data-var-text=\"title\" class=\"tone\">a</p></div></body></html>"
+        let uses = "<template><div data-composition-id=\"c\"><style>p { color: var(--tone) }</style><p data-var-text=\"title\">a</p></div></template>"
+        for each in [(true, "title", ""), (true, "titel", "unknown-variable film.html:2;"), (true, "tone", "unknown-variable film.html:2;"), (false, "title", ""), (false, "tone", ""), (false, "ton", "unknown-variable film.html:2;")] {
+            let node = host("c", "c.html").replace("data-start", "data-variable-values='{\"${each.1}\":\"red\"}' data-start")
+            assert found(opened(dir, [("c.html", if each.0 { declares.clone() } else { uses.clone() })], page(node), true)?) == each.2
+        }
+    }
+}

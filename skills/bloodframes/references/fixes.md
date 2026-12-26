@@ -10,11 +10,13 @@ For a code that is not here, the hint is enough.
 | `unregistered-animation` | A `gsap.to()` is outside the timeline. Move it into `tl` |
 | `script-error` with "scripts cannot download this" | Add `<link rel="preload" href="...">` with this address to the HTML |
 | `asset` with "outside the film folder" | Copy the file beside the film. Use `--allow-outside` only if the user agrees |
+| `asset` with "offline mode" | Run `lint` one time without `--offline` |
 | `asset` with a network reason | Run the command again. Then check the address |
 | `late-asset` | Load the picture while the page starts: put it in the HTML, or `new Image().src = "..."` at the top of the script |
 | `missing-font` | Use a bundled font, or add `@font-face`. The name on the page must be the same |
 | `missing-glyph` | Copy the `@font-face` from the hint. For Japanese text, use Noto Sans JP |
-| `kept-state` | A frame depends on earlier frames. Search for `+=`, counters and `mixer.update`. `lint` does not find each case: a counter that adds a step in each frame gives no finding and has a different speed at 60 fps |
+| `kept-state` | A frame depends on earlier frames. Search for `+=`, counters and `mixer.update`. |
+| `counts-frames` | A script adds a step in each frame, so the speed changes with `--fps`. Write `x = speed * time`. `lint` cannot find this if the same canvas also shows the time |
 | `unsupported-value`, `unsupported-property` | See [css.md](css.md) |
 | `animation-jumps` | Write the same functions in each keyframe: `translateY(40px) scale(1)` to `translateY(0) scale(1)` |
 | `webgl-missing` | `libEGL.dll` and `libGLESv2.dll` must be beside `bloodframes.exe`. This is an installation problem, so tell the user |

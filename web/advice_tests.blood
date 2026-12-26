@@ -6,7 +6,21 @@ test "asset hints follow the rule that refused the file" {
     let script = as_text([found("asset", "scripts cannot download this without `--allow-script-network`")])
     assert script.contains("rel=\"preload\"") && !script.contains("--allow-outside")
     assert as_json([found("asset", "needs `--allow-script-network`")]).contains("preload")
-    assert as_text([found("asset", "`x.png` could not be loaded")]).contains("--allow-outside")
+    let cases = [
+        ("asset", "`../x.png` could not be loaded: the file is outside the film folder", "--allow-outside")
+        ("asset", "`x.png` could not be loaded: the file was not found", "Check the path")
+        ("asset", "`https://a.test/x.png` could not be loaded: not in the cache, and offline mode does not download", "without `--offline`")
+        ("asset", "`https://a.test/x.png` could not be loaded: curl: (28) Connection timed out after 15000 ms", "internet connection")
+        ("asset", "`https://a.test/x.png` could not be loaded: the download took longer than 60 s", "internet connection")
+        ("asset", "`http://127.0.0.1/x.png` could not be loaded: `127.0.0.1` is on a local or private network, which films cannot use", "private network")
+        ("script-error", "Error: https://a.test/x.json: not in the cache, and offline mode does not download", "without `--offline`")
+        ("script-error", "Error: https://a.test/x.json: scripts cannot download this without `--allow-script-network`, because", "preload")
+        ("script-error", "TypeError: x is not a function", "Correct the script")
+    ]
+    for each in cases {
+        let shown = as_text([found(each.0, each.1)])
+        assert shown.contains(each.2) && shown.contains("--allow-outside") == each.1.contains("outside the film folder")
+    }
 }
 
 test "depth and kept state findings have a hint" {

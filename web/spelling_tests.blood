@@ -1,0 +1,17 @@
+namespace web.spelling
+
+test "only names close to a timing attribute are misspelled" {
+    for each in [("data-duraton", "data-duration"), ("data-druation", "data-duration"), ("data-satrt", "data-start"), ("data-strt", "data-start"), ("data-mediastart", "data-media-start"), ("data-fadein", "data-fade-in"), ("data-playback-rat", "data-playback-rate"), ("data-volum", "data-volume"), ("data-edn", "data-end")] {
+        assert meant(each.0) == .Some(each.1.clone())
+    }
+    for own in ["data-state", "data-stat", "data-status", "data-start", "data-duration", "data-index", "data-delay", "data-rotation", "data-iteration", "data-value", "data-kind", "data-id", "data-end-label", "data-start-color", "data-ratio", "data-fade", "data-media", "data-narration", "data-animation", "data-track", "data-width", "duration", "data-speed", "data-column", "data-and"] {
+        assert meant(own).is_none()
+    }
+}
+
+test "a misspelled timing attribute gives a finding on its line" {
+    let html = "<div>\n<p data-duraton=\"2\" data-state=\"on\">a</p>\n<p data-duration=\"2\" data-durations=\"3\">b</p></div>"
+    let report = web.sources.Report { file: "film.html", findings: [] }
+    check(web.markup.parse(html, "film.html").document, mut report)
+    assert [("${f.code}:${f.line}") for f in report.findings] == ["unknown-timing:2"]
+}

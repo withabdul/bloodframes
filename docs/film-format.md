@@ -121,7 +121,7 @@ The film uses it two times:
 
 ## Variables
 
-`data-composition-variables` is a JSON list with `id`, `type` and `default`. The host changes the values with `data-variable-values`, a JSON object. A name that the nested file does not declare gives no finding, and the default stays. A main film has only the defaults: the command line cannot change them.
+`data-composition-variables` is a JSON list with `id`, `type` and `default`. The host changes the values with `data-variable-values`, a JSON object. A name that the nested file does not declare gives the warning `unknown-variable`. A main film has only the defaults: the command line cannot change them.
 
 | Use | Where |
 | --- | --- |
