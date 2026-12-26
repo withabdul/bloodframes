@@ -1,0 +1,382 @@
+namespace web.paint
+
+const RAMP_LAST: u64 = 1023
+const RAMP_STEPS: f64 = 1021.0
+const RAMP_START: f64 = 1.5
+
+pub struct Source { levels: Vec<canvas.Image> }
+
+struct Ramp { colors: Vec<u8>, from: f64, rate: f64, opaque: bool }
+
+@derive(Copy)
+struct Sampler { level: u64, blend: u64, map: canvas.Affine, x0: f64, y0: f64, x1: f64, y1: f64 }
+
+enum Ink {
+    Flat(u32)
+    Along { ramp: Ramp, dx: f64, dy: f64, start: f64 }
+    Around { ramp: Ramp, map: canvas.Affine }
+    Picture { source: u64, sampler: Sampler }
+}
+
+fn channel(v: f64) -> f64 { std.f64.clamp(v, 0.0, 1.0) }
+
+fn byte(v: f64) -> u32 { (channel(v) * 255.0 + 0.5).to_u32() }
+
+fn pack(c: web.style.Rgba) -> u32 {
+    let a = channel(c.a)
+    (byte(a) << 24) | (byte(channel(c.r) * a) << 16) | (byte(channel(c.g) * a) << 8) | byte(channel(c.b) * a)
+}
+
+fn premultiply(c: web.style.Rgba) -> web.style.Rgba {
+    web.style.Rgba { r: c.r * c.a, g: c.g * c.a, b: c.b * c.a, a: c.a }
+}
+
+fn pack_premultiplied(c: web.style.Rgba) -> u32 {
+    (byte(c.a) << 24) | (byte(c.r) << 16) | (byte(c.g) << 8) | byte(c.b)
+}
+
+fn color_at(stops: [web.style.Stop], t: f64) -> web.style.Rgba {
+    let last = premultiply(stops[0].color)
+    let at = stops[0].at
+    if t < at { return last }
+    for stop in stops {
+        let color = premultiply(stop.color)
+        let next = std.f64.max(stop.at, at)
+        if t < next {
+            let k = (t - at) / (next - at)
+            return web.style.Rgba {
+                r: ease.lerp(last.r, color.r, k), g: ease.lerp(last.g, color.g, k)
+                b: ease.lerp(last.b, color.b, k), a: ease.lerp(last.a, color.a, k)
+            }
+        }
+        at = next
+        last = color
+    }
+    last
+}
+
+fn ramp_of(stops: [web.style.Stop]) -> Ramp {
+    let from = stops[0].at
+    let to = from
+    let opaque = true
+    for stop in stops {
+        to = std.f64.max(to, stop.at)
+        if stop.color.a < 1.0 { opaque = false }
+    }
+    let span = std.f64.max(to - from, 0.000001)
+    let colors = Vec.filled<u8>((RAMP_LAST + 1) * 4, 0)
+    for i in 0..=RAMP_LAST {
+        let color = if i == 0 { premultiply(stops[0].color) } else if i == RAMP_LAST { premultiply(stops[stops.len() - 1].color) } else {
+            color_at(stops, from + span * (i - 1).to_f64() / RAMP_STEPS)
+        }
+        colors.put_u32_le(i * 4, pack_premultiplied(color))
+    }
+    Ramp { colors: move colors, from, rate: RAMP_STEPS / span, opaque }
+}
+
+fn ink_for(paint: web.picture.Paint, m: canvas.Affine) -> Option<Ink> {
+    match paint {
+        .Color(c) => if c.a > 0.0 { .Some(.Flat(pack(c))) } else { .None }
+        .Linear { x0, y0, x1, y1, stops } => {
+            if stops.is_empty() { return .None }
+            let dx = x1 - x0
+            let dy = y1 - y0
+            let square = dx * dx + dy * dy
+            if square == 0.0 || !can_invert(m) { return .Some(.Flat(pack(stops[stops.len() - 1].color))) }
+            let back = m.inverse()
+            .Some(.Along {
+                ramp: ramp_of(stops)
+                dx: (back.a * dx + back.b * dy) / square
+                dy: (back.c * dx + back.d * dy) / square
+                start: ((back.e - x0) * dx + (back.f - y0) * dy) / square
+            })
+        }
+        .Radial { x, y, rx, ry, stops } => {
+            if stops.is_empty() { return .None }
+            if rx <= 0.0 || ry <= 0.0 || !can_invert(m) { return .Some(.Flat(pack(stops[stops.len() - 1].color))) }
+            let unit = canvas.Affine { a: 1.0 / rx, d: 1.0 / ry, e: -x / rx, f: -y / ry }
+            .Some(.Around { ramp: ramp_of(stops), map: unit.then(m.inverse()) })
+        }
+    }
+}
+
+fn can_invert(m: canvas.Affine) -> bool { std.f64.abs(m.a * m.d - m.b * m.c) > 0.000000001 }
+
+fn half_size(img: canvas.Image) -> canvas.Image {
+    let w = (img.w + 1) / 2
+    let h = (img.h + 1) / 2
+    let out = canvas.Image.blank(w, h)
+    for y in 0..h {
+        let top = y * 2 * img.w
+        let below = std.num.min(y * 2 + 1, img.h - 1) * img.w
+        for x in 0..w {
+            let left = x * 2
+            let right = std.num.min(left + 1, img.w - 1)
+            let px = img.px.view_of()
+            out.px.put_u32_le((y * w + x) * 4, canvas.blend_pixel(
+                std.bytes.load_u32_le(px, (top + left) * 4), std.bytes.load_u32_le(px, (top + right) * 4),
+                std.bytes.load_u32_le(px, (below + left) * 4), std.bytes.load_u32_le(px, (below + right) * 4), 128, 128))
+        }
+    }
+    out
+}
+
+pub fn Source.flat(move img: canvas.Image) -> Source {
+    let levels: Vec<canvas.Image> = []
+    levels.push(move img)
+    Source { levels: move levels }
+}
+
+pub fn Source.new(move img: canvas.Image) -> Source {
+    let s = Source.flat(move img)
+    let last = s.levels.len() - 1
+    while s.levels[last].w > 1 || s.levels[last].h > 1 {
+        let next = half_size(s.levels[last])
+        s.levels.push(move next)
+        last += 1
+    }
+    s
+}
+
+fn length(x: f64, y: f64) -> f64 { std.f64.sqrt(x * x + y * y) }
+
+fn sampler_for(source: Source, from: web.picture.Rect, to: web.picture.Rect, m: canvas.Affine) -> Option<Sampler> {
+    if source.levels.is_empty() || from.w <= 0.0 || from.h <= 0.0 || to.w <= 0.0 || to.h <= 0.0 || !can_invert(m) { return .None }
+    if source.levels[0].w == 0 || source.levels[0].h == 0 { return .None }
+    let sx = from.w / to.w
+    let sy = from.h / to.h
+    let map = canvas.Affine { a: sx, d: sy, e: from.x - to.x * sx, f: from.y - to.y * sy }.then(m.inverse())
+    let shrink = (length(map.a, map.b) + length(map.c, map.d)) * 0.5
+    let last = source.levels.len() - 1
+    let level: u64 = 0
+    while level < last && shrink >= 2.0 {
+        shrink = shrink * 0.5
+        level += 1
+    }
+    let blend = if level < last && shrink > 1.2 { ((shrink - 1.2) / 0.8 * 256.0).to_u64() } else { 0 }
+    .Some(Sampler { level, blend, map, x0: from.x, y0: from.y, x1: from.x + from.w, y1: from.y + from.h })
+}
+
+@inline(always)
+fn keep_in(v: i64, lo: i64, hi: i64) -> u64 {
+    if v < lo { lo.to_u64() } else if v > hi { hi.to_u64() } else { v.to_u64() }
+}
+
+@overflow(wrap)
+fn sample_row(img: canvas.Image, s: Sampler, level: u64, x: f64, y: f64, mut line: [u8]) {
+    let shrink = 1.0 / (1u64 << level).to_f64()
+    let at = s.map.apply(canvas.pt(x + 0.5, y + 0.5))
+    let u = ((at.x * shrink - 0.5) * 65536.0 + 0.5).to_i64()
+    let v = ((at.y * shrink - 0.5) * 65536.0 + 0.5).to_i64()
+    let du = (s.map.a * shrink * 65536.0).to_i64()
+    let dv = (s.map.b * shrink * 65536.0).to_i64()
+    let wide = img.w.to_f64() - 1.0
+    let high = img.h.to_f64() - 1.0
+    let left = std.f64.clamp(std.f64.floor(s.x0 * shrink + 0.001), 0.0, wide).to_i64()
+    let right = std.num.max(left, std.f64.clamp(std.f64.ceil(s.x1 * shrink - 0.001) - 1.0, 0.0, wide).to_i64())
+    let top = std.f64.clamp(std.f64.floor(s.y0 * shrink + 0.001), 0.0, high).to_i64()
+    let bottom = std.num.max(top, std.f64.clamp(std.f64.ceil(s.y1 * shrink - 0.001) - 1.0, 0.0, high).to_i64())
+    let px = img.px.view_of()
+    let count = line.len() / 4
+    if du == 65536 && dv == 0 && (u & 0xff00) == 0 && (v & 0xff00) == 0 {
+        let row = keep_in(v >> 16, top, bottom) * img.w
+        let col = u >> 16
+        for i in 0..count {
+            std.bytes.store_u32_le_slice(mut line, i * 4, std.bytes.load_u32_le(px, (row + keep_in(col, left, right)) * 4))
+            col += 1
+        }
+        return
+    }
+    for i in 0..count {
+        let a = keep_in(u >> 16, left, right)
+        let b = keep_in((u >> 16) + 1, left, right)
+        let above = keep_in(v >> 16, top, bottom) * img.w
+        let below = keep_in((v >> 16) + 1, top, bottom) * img.w
+        std.bytes.store_u32_le_slice(mut line, i * 4, canvas.blend_pixel(
+            std.bytes.load_u32_le(px, (above + a) * 4), std.bytes.load_u32_le(px, (above + b) * 4),
+            std.bytes.load_u32_le(px, (below + a) * 4), std.bytes.load_u32_le(px, (below + b) * 4),
+            ((u >> 8) & 255).to_u64(), ((v >> 8) & 255).to_u64()))
+        u += du
+        v += dv
+    }
+}
+
+fn mix_rows(mut line: [u8], other: [u8], k: u64) {
+    for i in 0..(line.len() / 4) {
+        let a = std.bytes.load_u32_le(line, i * 4)
+        let b = std.bytes.load_u32_le(other, i * 4)
+        std.bytes.store_u32_le_slice(mut line, i * 4, canvas.blend_pixel(a, b, a, b, k, 0))
+    }
+}
+
+fn fixed(v: f64) -> i64 { (std.f64.clamp(v, -1.0e9, 1.0e9) * 1048576.0).to_i64() }
+
+@overflow(wrap)
+fn along_row(ramp: Ramp, start: f64, step: f64, mut line: [u8]) {
+    let colors = ramp.colors[0..(RAMP_LAST + 1) * 4]
+    let t = fixed((start - ramp.from) * ramp.rate + RAMP_START)
+    let dt = fixed(step * ramp.rate)
+    let last = RAMP_LAST.to_i64() << 20
+    for i in 0..(line.len() / 4) {
+        let held = if t < 0 { 0 } else if t > last { last } else { t }
+        std.bytes.store_u32_le_slice(mut line, i * 4, std.bytes.load_u32_le(colors, ((held >> 20) & 1023).to_u64() * 4))
+        t += dt
+    }
+}
+
+fn row_color(ink: Ink, y: u64) -> Option<u32> {
+    match ink {
+        .Flat(color) => .Some(color)
+        .Along { ramp, dx, dy, start } => {
+            if dx != 0.0 { return .None }
+            let t = (start + dy * (y.to_f64() + 0.5) - ramp.from) * ramp.rate + RAMP_START
+            .Some(std.bytes.load_u32_le(ramp.colors, std.f64.clamp(t, 0.0, RAMP_LAST.to_f64()).to_u64() * 4))
+        }
+        _ => .None
+    }
+}
+
+fn around_row(ramp: Ramp, map: canvas.Affine, x: f64, y: f64, mut line: [u8]) {
+    let colors = ramp.colors.view_of()
+    let at = map.apply(canvas.pt(x + 0.5, y + 0.5))
+    let px = at.x.to_f32()
+    let py = at.y.to_f32()
+    let dx = map.a.to_f32()
+    let dy = map.b.to_f32()
+    let from = ramp.from.to_f32()
+    let rate = ramp.rate.to_f32()
+    let start = RAMP_START.to_f32()
+    let last = RAMP_LAST.to_f32()
+    for i in 0..(line.len() / 4) {
+        let k = i.to_f32()
+        let u = px + dx * k
+        let v = py + dy * k
+        let t = (std.f32.sqrt(u * u + v * v) - from) * rate + start
+        std.bytes.store_u32_le_slice(mut line, i * 4, std.bytes.load_u32_le(colors, std.f32.clamp(t, 0.0, last).to_u64() * 4))
+    }
+}
+
+fn ink_row(ink: Ink, sources: [Source], x: u64, y: u64, mut line: [u8], mut spare: Vec<u8>) {
+    let fx = x.to_f64()
+    let fy = y.to_f64()
+    match ink {
+        .Flat(_) => {}
+        .Along { ramp, dx, dy, start } => along_row(ramp, start + dx * (fx + 0.5) + dy * (fy + 0.5), dx, mut line)
+        .Around { ramp, map } => around_row(ramp, map, fx, fy, mut line)
+        .Picture { source, sampler } => {
+            sample_row(sources[source].levels[sampler.level], sampler, sampler.level, fx, fy, mut line)
+            if sampler.blend > 0 {
+                grow(mut spare, line.len())
+                sample_row(sources[source].levels[sampler.level + 1], sampler, sampler.level + 1, fx, fy, mut spare[0..line.len()])
+                mix_rows(mut line, spare[0..line.len()], sampler.blend)
+            }
+        }
+    }
+}
+
+fn grow(mut v: Vec<u8>, size: u64) {
+    if v.len() < size { v = Vec.filled<u8>(size, 0) }
+}
+
+const FULL: u64 = 0xffffffffffffffff
+
+@overflow(wrap)
+fn lay_flat(mut line: [u8], cov: [u8], color: u32) {
+    let n = cov.len()
+    let opaque = color >= 0xff000000
+    let i: u64 = 0
+    while i < n {
+        if i + 8 <= n {
+            let eight = std.bytes.load_u64_le(cov, i)
+            if eight == 0 {
+                i += 8
+                continue
+            }
+            if opaque && eight == FULL {
+                for k in i..i + 8 { std.bytes.store_u32_le_slice(mut line, k * 4, color) }
+                i += 8
+                continue
+            }
+        }
+        let k = cov[i].to_u64()
+        if k > 0 {
+            let under = std.bytes.load_u32_le(line, i * 4)
+            std.bytes.store_u32_le_slice(mut line, i * 4, canvas.over(color, under, k + (k >> 7)))
+        }
+        i += 1
+    }
+}
+
+@inline(always)
+fn lay_eight(mut line: [u8], src: [u8]) {
+    for k in 0..8u64 {
+        let below = std.bytes.load_u32_le(line, k * 4)
+        std.bytes.store_u32_le_slice(mut line, k * 4, canvas.over(std.bytes.load_u32_le(src, k * 4), below, 256))
+    }
+}
+
+@overflow(wrap)
+fn lay_row(mut line: [u8], cov: [u8], src: [u8]) {
+    let n = cov.len()
+    let i: u64 = 0
+    while i < n {
+        if i + 8 <= n {
+            let eight = std.bytes.load_u64_le(cov, i)
+            if eight == 0 {
+                i += 8
+                continue
+            }
+            if eight == FULL {
+                lay_eight(mut line[i * 4..i * 4 + 32], src[i * 4..i * 4 + 32])
+                i += 8
+                continue
+            }
+        }
+        let k = cov[i].to_u64()
+        if k > 0 {
+            let color = std.bytes.load_u32_le(src, i * 4)
+            if color != 0 {
+                let under = std.bytes.load_u32_le(line, i * 4)
+                std.bytes.store_u32_le_slice(mut line, i * 4, canvas.over(color, under, k + (k >> 7)))
+            }
+        }
+        i += 1
+    }
+}
+
+fn blend_channel(mode: web.style.Blend, under: f64, top: f64) -> f64 {
+    match mode {
+        .Normal | .PlusLighter => top
+        .Multiply => under * top
+        .Screen => under + top - under * top
+        .Overlay => if under <= 0.5 { 2.0 * under * top } else { 1.0 - 2.0 * (1.0 - under) * (1.0 - top) }
+        .SoftLight => canvas.soft_light(under, top)
+    }
+}
+
+fn part(p: u32, shift: u32) -> f64 { ((p >> shift) & 255).to_f64() / 255.0 }
+
+fn blend_colors(mode: web.style.Blend, src: u32, dst: u32, k: f64) -> u32 {
+    let sa = part(src, 24) * k
+    let da = part(dst, 24)
+    let plus = mode == .PlusLighter
+    let out = byte(if plus { sa + da } else { sa + da - sa * da }) << 24
+    for shift in [16u32, 8, 0] {
+        let s = part(src, shift) * k
+        let d = part(dst, shift)
+        let mixed = if plus { s + d } else if sa <= 0.0 || da <= 0.0 { s + d } else {
+            s * (1.0 - da) + d * (1.0 - sa) + sa * da * blend_channel(mode, std.f64.min(d / da, 1.0), std.f64.min(s / sa, 1.0))
+        }
+        out = out | (byte(mixed) << shift)
+    }
+    out
+}
+
+fn lay_blended(mut line: [u8], cov: [u8], src: [u8], mode: web.style.Blend) {
+    for i in 0..cov.len() {
+        let color = std.bytes.load_u32_le(src, i * 4)
+        if cov[i] == 0 || color == 0 { continue }
+        let under = std.bytes.load_u32_le(line, i * 4)
+        std.bytes.store_u32_le_slice(mut line, i * 4, blend_colors(mode, color, under, cov[i].to_f64() / 255.0))
+    }
+}

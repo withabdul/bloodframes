@@ -1,0 +1,69 @@
+namespace web.svg_path
+
+fn end_of(step: web.picture.Step) -> (f64, f64) {
+    match step {
+        .Move { x, y } | .Line { x, y } => (x, y)
+        .Quad { x, y, .. } => (x, y)
+        .Cubic { x, y, .. } => (x, y)
+        .Close => (-1.0, -1.0)
+    }
+}
+
+fn close_to(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.0001 }
+
+fn ends_at(steps: [web.picture.Step], i: u64, x: f64, y: f64) -> bool {
+    let (ex, ey) = end_of(steps[i])
+    close_to(ex, x) && close_to(ey, y)
+}
+
+fn error_at(text: str) -> Option<u64> {
+    match try parse(text) {
+        .Ok(_) => .None
+        .Err(.Syntax { at }) => .Some(at)
+    }
+}
+
+test "absolute, relative and repeated commands" {
+    let steps = parse("M10 20 30 40 h5 v-5 l1,2 -1-2z m1 1 L0 0")?
+    assert steps.len() == 9
+    assert ends_at(steps, 1, 30.0, 40.0)
+    assert ends_at(steps, 2, 35.0, 40.0)
+    assert ends_at(steps, 3, 35.0, 35.0)
+    assert ends_at(steps, 5, 35.0, 35.0)
+    assert steps[6] is .Close
+    assert ends_at(steps, 7, 11.0, 21.0)
+}
+
+test "compact numbers and exponents" {
+    let steps = parse("M.5.5-1.5+2L1e2-2.5E-1")?
+    assert ends_at(steps, 0, 0.5, 0.5)
+    assert ends_at(steps, 1, -1.5, 2.0)
+    assert ends_at(steps, 2, 100.0, -0.25)
+}
+
+test "smooth curves mirror the last handle" {
+    let steps = parse("M0 0C0 10 10 10 10 0S20-10 20 0Q25 5 30 0t10 0")?
+    let .Cubic { ax, ay, .. } = steps[2] else { fail PathError.Syntax { at: 0 } }
+    assert close_to(ax, 10.0) && close_to(ay, -10.0)
+    let .Quad { cx, cy, .. } = steps[4] else { fail PathError.Syntax { at: 0 } }
+    assert close_to(cx, 35.0) && close_to(cy, -5.0)
+}
+
+test "arcs accept packed flags and follow the circle" {
+    let steps = parse("M10 0a10 10 0 0110 10")?
+    assert steps.len() == 2
+    assert ends_at(steps, 1, 20.0, 10.0)
+    let .Cubic { ax, ay, .. } = steps[1] else { fail PathError.Syntax { at: 0 } }
+    assert std.f64.abs(ax - 15.5228) < 0.001 && close_to(ay, 0.0)
+    let half = parse("M0 0A5 5 0 1 0 10 0")?
+    assert half.len() == 3
+    assert ends_at(half, 1, 5.0, 5.0)
+}
+
+test "errors give the byte offset" {
+    assert error_at("M0 0 L1") == .Some(7)
+    assert error_at("L1 1") == .Some(0)
+    assert error_at("M0 0 X1") == .Some(5)
+    assert error_at("M0 0z5") == .Some(5)
+    assert error_at("") == .None
+}

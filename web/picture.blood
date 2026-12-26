@@ -24,12 +24,13 @@ pub struct Layer {
     clip: Vec<Step> = []
     filter: Vec<web.style.Filter> = []
     blend: web.style.Blend = .Normal
+    isolate: bool = false
 }
 
 pub enum Mark {
     Fill { path: Vec<Step>, paint: Paint, even_odd: bool }
-    Stroke { path: Vec<Step>, paint: Paint, width: f64 }
-    Shadow { path: Vec<Step>, blur: f64, color: web.style.Rgba, inset: bool }
+    Stroke { path: Vec<Step>, paint: Paint, width: f64, round: bool }
+    Shadow { path: Vec<Step>, edge: Vec<Step>, blur: f64, color: web.style.Rgba, inset: bool }
     Image { source: u64, from: Rect, to: Rect }
     Open(Layer)
     Close

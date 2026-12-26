@@ -1,0 +1,176 @@
+namespace web.paint
+
+@derive(Copy)
+struct Kernel { reach: u64, edge: f32, scale: f32 }
+
+struct Plane { w: u64, h: u64, px: Vec<f32> }
+
+fn shrink_for(sigma: f64) -> u64 {
+    if sigma >= 40.0 { 16 } else if sigma >= 20.0 { 8 } else if sigma >= 10.0 { 4 } else if sigma >= 5.0 { 2 } else { 1 }
+}
+
+fn kernel_for(sigma: f64, shrink: u64) -> Kernel {
+    let f = shrink.to_f64()
+    let resampling = if shrink > 1 { (1.0 - 1.0 / (f * f)) / 12.0 + 1.0 / 6.0 } else { 0.0 }
+    let v = std.f64.max(sigma * sigma / (f * f) - resampling, 0.0) / 3.0
+    let reach: f64 = 0.0
+    while (reach + 1.0) * (reach + 2.0) / 3.0 <= v { reach += 1.0 }
+    let inner = reach * (reach + 1.0) * (2.0 * reach + 1.0) / 3.0
+    let edge = (v * (2.0 * reach + 1.0) - inner) / (2.0 * ((reach + 1.0) * (reach + 1.0) - v))
+    Kernel { reach: reach.to_u64(), edge: edge.to_f32(), scale: (1.0 / (2.0 * reach + 1.0 + 2.0 * edge)).to_f32() }
+}
+
+fn smear(src: [f32], w: u64, h: u64, k: Kernel, mut out: [f32]) {
+    for y in 0..h {
+        let row = src[y * w..(y + 1) * w]
+        let sum: f32 = 0.0
+        for x in 0..std.num.min(k.reach, w) { sum += row[x] }
+        for x in 0..w {
+            let ahead = x + k.reach
+            if ahead < w { sum += row[ahead] }
+            let sides: f32 = 0.0
+            if ahead + 1 < w { sides += row[ahead + 1] }
+            if x > k.reach { sides += row[x - k.reach - 1] }
+            out[x * h + y] = (sum + sides * k.edge) * k.scale
+            if x >= k.reach { sum -= row[x - k.reach] }
+        }
+    }
+}
+
+fn Plane.blur(mut p: Plane, k: Kernel) {
+    if k.reach == 0 && k.edge <= 0.0 { return }
+    let turned = Vec.filled<f32>(p.px.len(), 0.0)
+    for _ in 0..3u64 {
+        smear(p.px, p.w, p.h, k, mut turned)
+        smear(turned, p.h, p.w, k, mut p.px)
+    }
+}
+
+fn Plane.row_at(p: Plane, y: f64, shrink: f64, mut out: [f32]) {
+    let at = (y + 0.5) / shrink - 0.5
+    let lower = std.f64.floor(at)
+    let k = (at - lower).to_f32()
+    let last = p.h.to_f64() - 1.0
+    let a = std.f64.clamp(lower, 0.0, last).to_u64() * p.w
+    let b = std.f64.clamp(lower + 1.0, 0.0, last).to_u64() * p.w
+    for x in 0..p.w { out[x] = p.px[a + x] + (p.px[b + x] - p.px[a + x]) * k }
+}
+
+@inline(always)
+fn climb(mut run: [f32], from: f32, slope: f32) {
+    for k in 0..run.len() { run[k] = from + slope * k.to_f32() }
+}
+
+fn stretch_row(row: [f32], offset: f64, shrink: f64, mut out: [f32]) {
+    let last = row.len() - 1
+    let n = out.len()
+    let step = 1.0 / shrink
+    let x: u64 = 0
+    while x < n {
+        let at = (x.to_f64() + offset + 0.5) * step - 0.5
+        let cell = std.f64.max(std.f64.floor(at + 0.0000001), -1.0)
+        let end = std.num.min(n, std.num.max(x + 1, std.f64.ceil((cell + 1.5) * shrink - offset - 0.5 - 0.0001).to_u64()))
+        let i = if cell < 0.0 { 0 } else { std.num.min(cell.to_u64(), last) }
+        let next = if cell < 0.0 { 0 } else { std.num.min(i + 1, last) }
+        let rise = row[next] - row[i]
+        let from = row[i] + rise * (at - cell).to_f32()
+        let slope = rise * step.to_f32()
+        climb(mut out[x..end], from, slope)
+        x = end
+    }
+}
+
+fn channel_plane(img: canvas.Image, index: u64, shrink: u64) -> Plane {
+    let w = (img.w + shrink - 1) / shrink
+    let h = (img.h + shrink - 1) / shrink
+    let px = Vec.filled<f32>(w * h, 0.0)
+    if shrink == 1 {
+        for i in 0..(w * h) { px[i] = img.px[i * 4 + index].to_f32() }
+        return Plane { w, h, px: move px }
+    }
+    let scale = 1.0 / (shrink * shrink).to_f32()
+    for y in 0..img.h {
+        let base = (y / shrink) * w
+        let line = img.px[y * img.w * 4..(y + 1) * img.w * 4]
+        for cell in 0..w {
+            let sum: u32 = 0
+            for x in cell * shrink..std.num.min((cell + 1) * shrink, img.w) { sum += line[x * 4 + index].to_u32() }
+            px[base + cell] += sum.to_f32() * scale
+        }
+    }
+    Plane { w, h, px: move px }
+}
+
+fn put_channel(mut line: [u8], index: u64, level: [f32]) {
+    for x in 0..level.len() { line[x * 4 + index] = (level[x] + 0.5).to_u8() }
+}
+
+fn blur_image(mut img: canvas.Image, sigma: f64) {
+    if sigma <= 0.05 || img.w == 0 || img.h == 0 { return }
+    let shrink = shrink_for(sigma)
+    let k = kernel_for(sigma, shrink)
+    for index in 0..4u64 {
+        let plane = channel_plane(img, index, shrink)
+        plane.blur(k)
+        if shrink == 1 {
+            for i in 0..plane.px.len() { img.px[i * 4 + index] = (std.f32.clamp(plane.px[i], 0.0, 255.0) + 0.5).to_u8() }
+            continue
+        }
+        let row = Vec.filled<f32>(plane.w, 0.0)
+        let level = Vec.filled<f32>(img.w, 0.0)
+        for y in 0..img.h {
+            plane.row_at(y.to_f64(), shrink.to_f64(), mut row)
+            stretch_row(row, 0.0, shrink.to_f64(), mut level)
+            put_channel(mut img.px[y * img.w * 4..(y + 1) * img.w * 4], index, level)
+        }
+    }
+}
+
+@derive(Copy)
+struct Tint { m: [f32; 9], add: f32 }
+
+fn saturation(s: f64) -> Tint {
+    let r = (0.213 * (1.0 - s)).to_f32()
+    let g = (0.715 * (1.0 - s)).to_f32()
+    let b = (0.072 * (1.0 - s)).to_f32()
+    let k = s.to_f32()
+    Tint { m: [r + k, g, b, r, g + k, b, r, g, b + k], add: 0.0 }
+}
+
+fn gain(k: f64, add: f64) -> Tint {
+    let v = k.to_f32()
+    Tint { m: [v, 0.0, 0.0, 0.0, v, 0.0, 0.0, 0.0, v], add: add.to_f32() }
+}
+
+fn tint_image(mut img: canvas.Image, t: Tint) {
+    for i in 0..(img.w * img.h) {
+        let p = std.bytes.load_u32_le(img.px, i * 4)
+        if p == 0 { continue }
+        let a = (p >> 24).to_f32()
+        let r = ((p >> 16) & 255).to_f32()
+        let g = ((p >> 8) & 255).to_f32()
+        let b = (p & 255).to_f32()
+        let out = p & 0xff000000
+        for row in 0..3u64 {
+            let v = t.m[row * 3] * r + t.m[row * 3 + 1] * g + t.m[row * 3 + 2] * b + t.add * a
+            out = out | ((std.f32.clamp(v, 0.0, a) + 0.5).to_u32() << (16 - row.to_u32() * 8))
+        }
+        img.px.put_u32_le(i * 4, out)
+    }
+}
+
+fn apply_filter(mut img: canvas.Image, filter: web.style.Filter, scale: f64) {
+    match filter {
+        .Blur(sigma) => blur_image(mut img, sigma * scale)
+        .Brightness(k) => tint_image(mut img, gain(std.f64.max(k, 0.0), 0.0))
+        .Contrast(k) => tint_image(mut img, gain(std.f64.max(k, 0.0), 0.5 - 0.5 * std.f64.max(k, 0.0)))
+        .Saturate(k) => tint_image(mut img, saturation(std.f64.max(k, 0.0)))
+        .Grayscale(k) => tint_image(mut img, saturation(1.0 - channel(k)))
+    }
+}
+
+fn blur_reach(filters: [web.style.Filter], scale: f64) -> f64 {
+    let square: f64 = 0.0
+    for filter in filters { if filter is .Blur(sigma) { square += sigma * sigma } }
+    std.f64.ceil(std.f64.sqrt(square) * scale * 3.0)
+}
