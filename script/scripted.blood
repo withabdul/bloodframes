@@ -32,8 +32,9 @@ pub struct Scripted {
     loading: bool
 }
 
-pub fn Scripted.open(parsed: web.dom.Document, path: str, move store: media.assets.Store, move limits: Limits) -> Scripted needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } {
+pub fn Scripted.open(parsed: web.dom.Document, path: str, move store: media.assets.Store, move limits: Limits) -> Scripted needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper, ScriptHost } {
     let document = parsed.renumbered()
+    let store = web.prefetch.listed(store, document)
     let report = web.sources.Report { file: path.clone(), findings: [] }
     let early = web.sources.Report { file: path.clone(), findings: [] }
     let sheets = web.sources.sheets(store, document, mut report)
@@ -56,7 +57,7 @@ pub fn Scripted.open(parsed: web.dom.Document, path: str, move store: media.asse
     s
 }
 
-fn Scripted.start_engine(mut s: Scripted) needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } {
+fn Scripted.start_engine(mut s: Scripted) needs { std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } {
     s.engine.handle = ScriptHost.open(s.engine.limits.memory)
     s.engine.stopped = s.engine.handle == 0
     if s.engine.stopped { s.report.add(.Error, "script-stopped", "The JavaScript engine could not start", s.page.file.clone(), 1) }
@@ -64,7 +65,7 @@ fn Scripted.start_engine(mut s: Scripted) needs { std.sys.Env, std.sys.Fs, std.s
     if !s.due.media { s.report.add_all(s.origin.early) }
 }
 
-pub fn Scripted.restart(mut s: Scripted, keep_findings: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } {
+pub fn Scripted.restart(mut s: Scripted, keep_findings: bool) needs { std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } {
     s.close()
     s.page = s.origin.page.clone()
     s.assets.media = s.origin.media.clone()
@@ -75,6 +76,7 @@ pub fn Scripted.restart(mut s: Scripted, keep_findings: bool) needs { std.sys.En
     s.watched = Map.new<str, bool>()
     s.seconds = 0.0
     s.loading = true
+    if keep_findings { s.assets.store.rules.offline = true }
     if !keep_findings {
         s.report = s.origin.report.clone()
         s.seen = Set.new<str>()
@@ -89,7 +91,7 @@ pub fn Scripted.show_clip(mut s: Scripted, node: u64, sizes: Vec<web.box.Natural
 
 pub fn Scripted.close(s: Scripted) needs { ScriptHost } { if s.engine.handle != 0 { ScriptHost.close(s.engine.handle) } }
 
-fn Scripted.set_up(mut s: Scripted) needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } {
+fn Scripted.set_up(mut s: Scripted) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper, ScriptHost } {
     let began = std.perf.now_ns()
     let _ = s.call("begin", s.opening())
     s.run_programs()
@@ -114,7 +116,7 @@ fn Scripted.set_up(mut s: Scripted) needs { std.sys.Env, std.sys.Fs, std.sys.Pro
     s.take_page_findings()
 }
 
-fn Scripted.read_lengths(mut s: Scripted) needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } {
+fn Scripted.read_lengths(mut s: Scripted) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper, ScriptHost } {
     let rows = fields(s.call("lengths", ""), RECORD)
     s.seconds = std.num.parse_f64(rows[0]) ?? 0.0
     if s.due.media {

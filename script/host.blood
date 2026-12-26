@@ -38,13 +38,10 @@ pub struct Limits { memory: u64 = 536870912, setup_ms: f64 = 20000.0, frame_ms: 
 fn Scripted.host_text(mut s: Scripted) -> str needs { ScriptHost } {
     let bytes = Vec.filled<u8>(ScriptHost.text_len(s.engine.handle), 0)
     ScriptHost.copy_text(s.engine.handle, mut bytes)
-    std.text.from_utf8(bytes) catch {
-        _ => {
-            s.engine.stopped = true
-            s.report.add(.Error, "script-stopped", "The script gave text that is not UTF-8", s.page.file.clone(), 1)
-            ""
-        }
-    }
+    if (try std.text.from_utf8(bytes)) is .Ok(text) { return text }
+    s.engine.stopped = true
+    s.report.add(.Error, "script-stopped", "The script gave text that is not UTF-8", s.page.file.clone(), 1)
+    ""
 }
 
 fn fields(text: str, mark: u8) -> Vec<str> {

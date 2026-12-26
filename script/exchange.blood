@@ -1,12 +1,12 @@
 namespace script
 
-fn Scripted.call(mut s: Scripted, name: str, argument: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } {
+fn Scripted.call(mut s: Scripted, name: str, argument: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper, ScriptHost } {
     let out = s.run(.Call, argument, name)
     s.take_reports()
     out
 }
 
-fn Scripted.run(mut s: Scripted, kind: Kind, source: str, name: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } {
+fn Scripted.run(mut s: Scripted, kind: Kind, source: str, name: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper, ScriptHost } {
     if s.engine.stopped { return "" }
     let state = s.start(kind, source, name, s.engine.limits.setup_ms)
     while state == ASKING {
@@ -56,7 +56,7 @@ fn parted(question: str) -> (str, str) {
     (question[0..cut].clone(), if cut < question.len() { question[cut + 1..question.len()].clone() } else { "" })
 }
 
-fn Scripted.load(mut s: Scripted, question: str) -> Vec<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper } fails { media.Failure } {
+fn Scripted.load(mut s: Scripted, question: str) -> Vec<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper } fails { media.Failure } {
     let (kind, url) = parted(question)
     match kind {
         "bytes" => {
@@ -66,6 +66,7 @@ fn Scripted.load(mut s: Scripted, question: str) -> Vec<u8> needs { std.sys.Env,
             return std.sys.Fs.read(path) catch { _ => fail refuse("$url: the file could not be read") }
         }
         "pixels" => return media.images.straight(s.assets.store.locate("", url)?)?
+        "address" => return std.bytes.of_str(s.assets.store.address(url))
         "load" => return std.bytes.of_str(s.read_code(url)?)
         "image" => {
             if s.assets.shelves.shelf.urls.lookup(url).is_none() {
@@ -91,6 +92,7 @@ fn Scripted.reply(mut s: Scripted, question: str) -> Vec<u8> needs { text.Shaper
             ""
         }
         "bytes" | "load" | "pixels" => fail too_late(rest)
+        "address" => rest
         "image" => s.image_size(rest)?
         "html" => s.fragment(rest)
         "length" => "${s.outline(id_of(rest))?.length()}"

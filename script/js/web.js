@@ -116,6 +116,12 @@
       if (map.scopes) bf.report("error", "unsupported-import-map", "`scopes` in an import map is not supported");
     } catch (e) { bf.report("error", "invalid-import-map", `The import map is not valid JSON: ${e.message}`); }
   };
+  const addresses = new Map();
+  const moved = (base) => {
+    if (!/^(https?:)?\/\//i.test(base)) return base;
+    if (!addresses.has(base)) addresses.set(base, bf.ask("address\x1f" + base));
+    return addresses.get(base);
+  };
   bf.resolve = (base, name) => {
     let best = null;
     for (const [from, to] of maps) {
@@ -123,7 +129,7 @@
     }
     if (best) return bf.join("", best[1] + name.slice(best[0].length));
     if (!/^(\.{0,2}\/|[a-z][a-z0-9+.-]*:)/i.test(name)) throw new TypeError(`module "${name}" is not in the import map`);
-    return bf.join(base === PAGE ? "" : base, name);
+    return bf.join(base === PAGE ? "" : moved(base), name);
   };
 
   const bytesOf = (part) => part instanceof ArrayBuffer ? new Uint8Array(part) : ArrayBuffer.isView(part) ? new Uint8Array(part.buffer, part.byteOffset, part.byteLength) : part instanceof Blob ? part.bytes : new TextEncoder().encode(String(part));

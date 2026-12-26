@@ -1,0 +1,150 @@
+namespace media.assets
+
+const MOST_REDIRECTS: u64 = 5
+const PRIVATE_V4: [(u32, u32); 15] = [
+    (0x00000000, 8), (0x0a000000, 8), (0x64400000, 10), (0x7f000000, 8), (0xa9fe0000, 16)
+    (0xac100000, 12), (0xc0000000, 24), (0xc0000200, 24), (0xc0586300, 24), (0xc0a80000, 16)
+    (0xc6120000, 15), (0xc6336400, 24), (0xcb007100, 24), (0xe0000000, 4), (0xf0000000, 4)
+]
+
+struct Place { host: str, port: u64, literal: Option<std.sys.IpAddr> }
+
+fn is_public_v4(ip: std.sys.Ipv4Addr) -> bool {
+    for (start, length) in PRIVATE_V4 { if (ip.bits() >> (32 - length)) == (start >> (32 - length)) { return false } }
+    true
+}
+
+fn is_public(ip: std.sys.IpAddr) -> bool {
+    match ip {
+        .V4(v4) => is_public_v4(v4)
+        .V6(v6) => {
+            let b = v6.octets()
+            let translated = b[0] == 0 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b
+            if translated {
+                for i in 4..12u64 { if b[i] != 0 { return false } }
+                return is_public_v4(std.sys.Ipv4Addr.from_octets([b[12], b[13], b[14], b[15]]))
+            }
+            if (b[0] >> 5) != 1 { return false }
+            if b[0] == 0x20 && b[1] == 0x01 && b[2] < 2 { return false }
+            if b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x0d && b[3] == 0xb8 { return false }
+            if b[0] == 0x20 && b[1] == 0x02 { return false }
+            !(b[0] == 0x3f && b[1] == 0xff && b[2] < 16)
+        }
+    }
+}
+
+fn is_name(host: str) -> bool {
+    if host.is_empty() || host.len() > 253 || host.ends_with(".") { return false }
+    for i in 0..host.len() {
+        let b = host.byte(i)
+        let letter = (b >= 97 && b <= 122) || (b >= 65 && b <= 90)
+        if !letter && !(b >= 48 && b <= 57) && b != 45 && b != 46 && b != 95 { return false }
+    }
+    true
+}
+
+fn looks_like_number(host: str) -> bool {
+    let labels = host.split(".")
+    let last = labels[labels.len() - 1]
+    !last.is_empty() && last.byte(0) >= 48 && last.byte(0) <= 57
+}
+
+fn Place.of(url: str) -> Place fails { media.Failure } {
+    if has_control(url) { fail refuse(url, "the address is not valid") }
+    let secure = has_scheme(url, "https://")
+    let start = if secure { 8u64 } else { 7 }
+    let whole = url[start..origin_length(url)].clone()
+    if whole.contains("@") { fail refuse(url, "addresses with a user name or password are not allowed") }
+    let bad = "the host name in the address is not valid"
+    let host = whole.clone()
+    let port = ""
+    if whole.starts_with("[") {
+        let end = whole.find("]") catch { NotFound => fail refuse(url, bad) }
+        host = whole[1..end].clone()
+        port = whole[end + 1..whole.len()].clone()
+    } else if (try whole.find(":")) is .Ok(colon) {
+        host = whole[0..colon].clone()
+        port = whole[colon..whole.len()].clone()
+    }
+    let number: u64 = if secure { 443 } else { 80 }
+    if port.len() > 1 {
+        if !port.starts_with(":") { fail refuse(url, bad) }
+        for i in 1..port.len() { if port.byte(i) < 48 || port.byte(i) > 57 { fail refuse(url, bad) } }
+        number = std.num.parse_u64(port[1..port.len()]) ?? 0
+        if number == 0 || number > 65535 { fail refuse(url, bad) }
+    } else if !port.is_empty() && port != ":" { fail refuse(url, bad) }
+    if whole.starts_with("[") {
+        let ip = std.sys.Ipv6Addr.parse(host) catch { _ => fail refuse(url, bad) }
+        return Place { host, port: number, literal: .Some(.V6(ip)) }
+    }
+    if !is_name(host) { fail refuse(url, bad) }
+    if looks_like_number(host) {
+        let ip = std.sys.Ipv4Addr.parse(host) catch { _ => fail refuse(url, bad) }
+        return Place { host, port: number, literal: .Some(.V4(ip)) }
+    }
+    Place { host, port: number, literal: .None }
+}
+
+fn Place.addresses(place: Place, url: str, local_port: Option<u64>) -> Vec<std.sys.IpAddr> needs { std.sys.Dns } fails { media.Failure } {
+    let found: Vec<std.sys.IpAddr> = []
+    if place.literal is .Some(ip) { found.push(ip) } else {
+        let names = std.sys.Dns.resolve(place.host) catch { _ => fail refuse(url, "the host `${place.host}` was not found") }
+        for name in names { found.push(std.sys.IpAddr.parse(name) catch { _ => fail refuse(url, "the host `${place.host}` has an unknown kind of address") }) }
+    }
+    if found.is_empty() { fail refuse(url, "the host `${place.host}` was not found") }
+    for ip in found {
+        let test_server = local_port is .Some(port) && port == place.port && ip.text() == "127.0.0.1"
+        if !is_public(ip) && !test_server { fail refuse(url, "`${place.host}` is on a local or private network, which films cannot use") }
+    }
+    found
+}
+
+fn pinned(place: Place, addresses: [std.sys.IpAddr]) -> str {
+    let shown = [if ip is .V6(_) { "[${ip.text()}]" } else { ip.text() } for ip in addresses]
+    "${place.host}:${place.port}:${std.text.join(shown, ",")}"
+}
+
+fn download_args(url: str, output: str, place: Place, addresses: [std.sys.IpAddr], rules: Rules, seconds: u64) -> Vec<str> {
+    let args: Vec<str> = [
+        "-q", "--silent", "--show-error", "--fail", "--globoff", "--noproxy", "*"
+        "--proto", "=http,https", "--connect-timeout", "15"
+        "--max-time", "$seconds", "--max-filesize", "${rules.max_bytes}"
+        "--write-out", "%{http_code} %{remote_ip} %{redirect_url}"
+    ]
+    if place.literal.is_none() {
+        args.push("--resolve")
+        args.push(pinned(place, addresses))
+    }
+    for a in ["--output", output.clone(), "--url", url.clone()] { args.push(a.clone()) }
+    args
+}
+
+fn was_checked(addresses: [std.sys.IpAddr], used: str) -> bool {
+    let .Ok(ip) = try std.sys.IpAddr.parse(used) else { return false }
+    for known in addresses { if known == ip { return true } }
+    false
+}
+
+fn Store.download(store: Store, url: str, output: str, local_port: Option<u64>) -> str needs { std.sys.Env, std.sys.Process, std.sys.Dns } fails { media.Failure } {
+    let system = std.sys.Env.var("SystemRoot") ?? ""
+    let curl = if system.is_empty() { "curl" } else { std.path.join_in(std.path.host_flavor(), system, CURL) }
+    let end = std.perf.now_ns() + store.rules.max_seconds * 1_000_000_000
+    let address = url.clone()
+    for _ in 0..MOST_REDIRECTS + 1 {
+        let now = std.perf.now_ns()
+        if now >= end { fail refuse(url, "the download took longer than ${store.rules.max_seconds} s") }
+        let seconds = std.num.max((end - now) / 1_000_000_000, 1)
+        let place = Place.of(address)?
+        let addresses = place.addresses(address, local_port)?
+        let answer = media.run_tool(curl, download_args(address, output, place, addresses, store.rules, seconds), seconds + 20, url)?
+        let parts = answer.trim().split(" ")
+        if parts.len() < 2 || !was_checked(addresses, parts[1]) { fail refuse(url, "the download used an address that was not checked") }
+        if parts[0].starts_with("2") { return address }
+        if !parts[0].starts_with("3") || parts.len() < 3 || parts[2].is_empty() { fail refuse(url, "the server gave the unexpected answer ${parts[0]}") }
+        let next = parts[2].clone()
+        if !is_remote(next) { fail refuse(url, "the server sent the download to an address that is not http or https") }
+        if has_scheme(address, "https://") && !has_scheme(next, "https://") { fail refuse(url, "the server sent an https download to http") }
+        address = cut_at(next, [35])
+    }
+    fail refuse(url, "the server redirected more than $MOST_REDIRECTS times")
+}

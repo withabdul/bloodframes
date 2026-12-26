@@ -2,18 +2,20 @@ namespace media.assets
 
 const CURL: str = "System32\\curl.exe"
 const HASH_CHUNK: u64 = 1048576
+const UNLISTED: str = "scripts cannot download this without `--allow-script-network`, because the HTML and CSS do not name it. To allow only this file, add `<link rel=\"preload\" href=\"...\">`"
 
 pub struct Rules {
     offline: bool = false
     allow_outside: bool = false
     max_bytes: u64 = 268435456
     max_seconds: u64 = 60
+    script_network: bool = false
 }
 
-pub struct Store { folder: str, cache: str, rules: Rules }
+pub struct Store { folder: str, cache: str, rules: Rules, listed: Option<Map<str, str>> = .None }
 
 @derive(std.Json)
-struct Entry { url: str, hash: str }
+struct Entry { url: str, hash: str, address: str = "" }
 
 pub fn default_cache() -> str needs { std.sys.Env } {
     let base = std.sys.Env.var("LOCALAPPDATA") ?? std.sys.Env.var("HOME") ?? "."
@@ -42,7 +44,7 @@ fn lower_start(url: str, len: u64) -> str {
 
 fn has_scheme(url: str, scheme: str) -> bool { lower_start(url, scheme.len()) == scheme }
 
-fn is_remote(url: str) -> bool { has_scheme(url, "http://") || has_scheme(url, "https://") }
+pub fn is_remote(url: str) -> bool { has_scheme(url, "http://") || has_scheme(url, "https://") }
 
 fn scheme_length(url: str) -> u64 {
     for i in 0..url.len() {
@@ -104,12 +106,32 @@ pub fn join_url(base: str, url: str) -> str {
     "$origin${fold_dots(path)}$rest"
 }
 
-pub fn Store.locate(store: Store, base: str, url: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { media.Failure } {
+fn remote_address(url: str) -> Option<str> {
+    if url.starts_with("//") { return .Some(cut_at("https:$url", [35])) }
+    if is_remote(url) { .Some(cut_at(url, [35])) } else { .None }
+}
+
+pub fn Store.list(store: Store, url: str, mut listed: Map<str, str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } {
+    let .Some(remote) = remote_address(url.trim()) else { return }
+    if listed.contains(remote) { return }
+    let problem = if (try store.fetch(remote, .None)) is .Err(failure) { failure.reason.clone() } else { "" }
+    listed.insert(remote, problem)
+}
+
+pub fn Store.address(store: Store, url: str) -> str needs { std.sys.Fs } {
+    let .Some(remote) = remote_address(url.trim()) else { return url.clone() }
+    let note = std.sys.Fs.read_text("${store.copy_path(remote)}.json") ?? ""
+    let .Ok(entry) = try std.json.decode<Entry>(note) else { return remote }
+    if entry.url != remote || entry.address.is_empty() { remote } else { entry.address.clone() }
+}
+
+pub fn Store.copy_path(store: Store, url: str) -> str { std.path.join_in(std.path.host_flavor(), store.cache, key_of(std.bytes.of_str(url))) }
+
+pub fn Store.locate(store: Store, base: str, url: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } fails { media.Failure } {
     let full = join_url(base, url.trim())
     if full.is_empty() { fail refuse(url, "the address is empty") }
     if has_scheme(full, "data:") { return store.keep_data(full)? }
-    if full.starts_with("//") { return store.remote("https:$full")? }
-    if is_remote(full) { return store.remote(cut_at(full, [35]))? }
+    if remote_address(full) is .Some(remote) { return store.remote(remote)? }
     let scheme = scheme_length(full)
     if has_scheme(full, "file:") { return store.local(file_url_path(full), base, url)? }
     if scheme > 1 { fail refuse(url, "only file, data, http and https addresses are supported") }
@@ -153,7 +175,7 @@ fn Store.local(store: Store, path: str, base: str, url: str) -> str needs { std.
     real
 }
 
-fn key_of(bytes: [u8]) -> str { std.enc.hex_32(std.hash.blake3(bytes)) }
+pub fn key_of(bytes: [u8]) -> str { std.enc.hex_32(std.hash.blake3(bytes)) }
 
 fn hash_file(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let fd = std.sys.Fs.open(path, .Read)?
@@ -198,12 +220,19 @@ fn Store.entry_is_good(path: str, note: str, url: str) -> bool needs { std.sys.F
     entry.url == url && (hash_file(path) ?? "") == entry.hash
 }
 
-fn Store.remote(store: Store, url: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { media.Failure } {
-    if has_control(url) { fail refuse(url, "the address is not valid") }
-    let start = if has_scheme(url, "https://") { 8u64 } else { 7 }
-    if url[start..origin_length(url)].contains("@") { fail refuse(url, "addresses with a user name or password are not allowed") }
+fn Store.remote(store: Store, url: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } fails { media.Failure } {
+    let .Some(listed) = store.listed else { return store.fetch(url, .None)? }
+    let .Some(problem) = listed.lookup(url) else { fail refuse(url, UNLISTED) }
+    if !problem.is_empty() { fail refuse(url, problem) }
+    let path = store.copy_path(url)
+    if !Store.entry_is_good(path, "$path.json", url) { fail refuse(url, "the cached copy changed while the film was open") }
+    path
+}
+
+fn Store.fetch(store: Store, url: str, local_port: Option<u64>) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } fails { media.Failure } {
+    let _ = Place.of(url)?
     store.ready()?
-    let path = std.path.join_in(std.path.host_flavor(), store.cache, key_of(std.bytes.of_str(url)))
+    let path = store.copy_path(url)
     let note = "$path.json"
     let busy = "the asset cache could not be locked"
     let lock = std.sys.Fs.lock_path("$path.lock") catch { _ => fail refuse(url, busy) }
@@ -214,33 +243,15 @@ fn Store.remote(store: Store, url: str) -> str needs { std.sys.Env, std.sys.Fs, 
         fail refuse(url, reason)
     }
     let part = "$path.part"
-    store.download(url, part)?
-    let broken = "the asset cache could not be written"
-    let hash = hash_file(part) catch { _ => fail refuse(url, "the download gave no file") }
-    std.sys.Fs.rename_os(std.path.OsPath.from_str(part), std.path.OsPath.from_str(path)) catch { _ => fail refuse(url, broken) }
-    std.sys.Fs.write_atomic(note, std.bytes.of_str(std.json.encode(Entry { url: url.clone(), hash }))) catch { _ => fail refuse(url, broken) }
-    path
-}
-
-fn download_args(url: str, output: str, rules: Rules) -> Vec<str> {
-    let follow = if has_scheme(url, "https://") { "=https" } else { "=http,https" }
-    [
-        "-q", "--silent", "--show-error", "--fail", "--globoff", "--location", "--max-redirs", "5"
-        "--proto", "=http,https", "--proto-redir", follow, "--connect-timeout", "15"
-        "--max-time", "${rules.max_seconds}", "--max-filesize", "${rules.max_bytes}"
-        "--output", output.clone(), "--url", url.clone()
-    ]
-}
-
-fn Store.download(store: Store, url: str, output: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { media.Failure } {
-    let system = std.sys.Env.var("SystemRoot") ?? ""
-    let curl = if system.is_empty() { "curl" } else { std.path.join_in(std.path.host_flavor(), system, CURL) }
-    try {
-        let _ = media.run_tool(curl, download_args(url, output, store.rules), store.rules.max_seconds + 20, url)?
-    } catch {
+    let address = store.download(url, part, local_port) catch {
         media.Failure { source, reason } => {
-            let _ = try std.sys.Fs.remove(output)
+            let _ = try std.sys.Fs.remove(part)
             fail media.Failure { source, reason }
         }
     }
+    let broken = "the asset cache could not be written"
+    let hash = hash_file(part) catch { _ => fail refuse(url, "the download gave no file") }
+    std.sys.Fs.rename_os(std.path.OsPath.from_str(part), std.path.OsPath.from_str(path)) catch { _ => fail refuse(url, broken) }
+    std.sys.Fs.write_atomic(note, std.bytes.of_str(std.json.encode(Entry { url: url.clone(), hash, address }))) catch { _ => fail refuse(url, broken) }
+    path
 }

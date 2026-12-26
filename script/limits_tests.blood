@@ -99,3 +99,24 @@ test "elements can be 512 levels deep and not more" {
         }
     }
 }
+
+test "a restarted page follows the same network rule and downloads nothing" {
+    provide { std.sys.Host, text.Shaper, ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfagain")?
+        defer dir.close_quiet()
+        let folder = std.path.resolve(dir.join(".")?)?
+        let store = media.assets.Store { folder: folder.clone(), cache: folder, rules: media.assets.Rules {} }
+        save_copy(store, "https://cdn.test/named.json", "", "7")?
+        save_copy(store, "https://cdn.test/hidden.json", "", "8")?
+        let code = "const read = async (name) => { try { return await (await fetch('https://cdn.test/' + name)).text(); } catch (e) { return e.message.includes('--allow-script-network') ? 'refused' : 'failed'; } }; (async () => { document.getElementById('root').dataset.n = await read('named.json') + await read('hidden.json'); })();"
+        let html = plain("", code).replace("<body", "<link rel=\"preload\" href=\"https://cdn.test/named.json\"><body")
+        let s = Scripted.open(web.markup.parse(html, "film.html").document, "film.html", store, Limits {})
+        defer s.close()
+        for _ in 0..2u64 {
+            let shot = s.at(0.5)
+            assert shot.page.document.attr(node_of(shot, "root"), "data-n") == .Some("7refused")
+            s.restart(true)
+            assert s.assets.store.rules.offline && s.assets.store.listed.is_some()
+        }
+    }
+}

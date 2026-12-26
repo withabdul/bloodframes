@@ -63,19 +63,19 @@ pub fn urls_in(text: str) -> Vec<str> {
     out
 }
 
-fn read_sheet(store: media.assets.Store, href: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { media.Failure } {
+fn read_sheet(store: media.assets.Store, href: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } fails { media.Failure } {
     let path = store.locate("", href)?
     std.sys.Fs.read_text(path) catch { _ => fail media.Failure { source: href.clone(), reason: "the stylesheet is not readable UTF-8 text" } }
 }
 
-pub fn sheets(store: media.assets.Store, document: web.dom.Document, mut report: Report) -> Vec<web.css.Sheet> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn sheets(store: media.assets.Store, document: web.dom.Document, mut report: Report) -> Vec<web.css.Sheet> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } {
     let out: Vec<web.css.Sheet> = []
     for source in web.cascade.sheet_sources(document) {
         match source {
             .Embedded { text: css, line } => out.push(web.css.Sheet.parse(css, report.file, line))
             .Linked { href, line } => {
                 match try read_sheet(store, href) {
-                    .Ok(css) => out.push(web.css.Sheet.parse(rebased(css, href), href, 1))
+                    .Ok(css) => out.push(web.css.Sheet.parse(rebased(css, store.address(href)), href, 1))
                     .Err(failure) => report.failed(failure, href, report.file.clone(), line)
                 }
             }
@@ -84,14 +84,14 @@ pub fn sheets(store: media.assets.Store, document: web.dom.Document, mut report:
     out
 }
 
-fn try_font(store: media.assets.Store, mut fonts: text.FontSet, face: web.css.FontFace, url: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper } fails { media.Failure } {
+fn try_font(store: media.assets.Store, mut fonts: text.FontSet, face: web.css.FontFace, url: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper } fails { media.Failure } {
     let path = store.locate("", url)?
     let bytes = std.sys.Fs.read(path) catch { _ => fail media.Failure { source: url.clone(), reason: "the font file could not be read" } }
     let source = text.FaceSource { family: face.family.clone(), weight_min: face.weight_from, weight_max: face.weight_to, italic: face.italic }
     fonts.add(source, bytes) catch { _ => fail media.Failure { source: url.clone(), reason: "the file is not a usable TTF, OTF, WOFF or WOFF2 font" } }
 }
 
-pub fn fonts(store: media.assets.Store, sheets: [web.css.Sheet], mut report: Report) -> text.FontSet needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper } {
+pub fn fonts(store: media.assets.Store, sheets: [web.css.Sheet], mut report: Report) -> text.FontSet needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper } {
     let set = text.FontSet.bundled()
     for sheet in sheets {
         for face in sheet.fonts {
@@ -125,13 +125,13 @@ fn media_url(document: web.dom.Document, node: u64) -> Option<str> {
     .None
 }
 
-fn probe(store: media.assets.Store, url: str) -> (str, media.video.Info) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { media.Failure } {
+fn probe(store: media.assets.Store, url: str) -> (str, media.video.Info) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } fails { media.Failure } {
     let path = store.locate("", url)?
     let info = media.video.probe(path)?
     (path, info)
 }
 
-pub fn media_files(store: media.assets.Store, document: web.dom.Document, mut report: Report) -> Vec<Media> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn media_files(store: media.assets.Store, document: web.dom.Document, mut report: Report) -> Vec<Media> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } {
     let out: Vec<Media> = []
     for node in document.in_order() {
         let tag = document.tag(node)
@@ -168,7 +168,7 @@ pub fn lengths_of(found: [Media]) -> Map<u64, f64> {
 
 pub fn Shelves.new() -> Shelves { Shelves { shelf: web.compose.Shelf.new(), stills: [], by_path: Map.new<str, u64>(), failed: Set.new<str>() } }
 
-pub fn load_still(store: media.assets.Store, mut shelves: Shelves, url: str) -> u64 needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { media.Failure } {
+pub fn load_still(store: media.assets.Store, mut shelves: Shelves, url: str) -> u64 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } fails { media.Failure } {
     let path = store.locate("", url)?
     if shelves.by_path.lookup(path) is .Some(known) { return known }
     let img = media.images.decode(path)?
@@ -179,7 +179,7 @@ pub fn load_still(store: media.assets.Store, mut shelves: Shelves, url: str) -> 
     index
 }
 
-fn Shelves.add_url(mut shelves: Shelves, store: media.assets.Store, url: str, file: str, line: u64, mut report: Report) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+fn Shelves.add_url(mut shelves: Shelves, store: media.assets.Store, url: str, file: str, line: u64, mut report: Report) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } {
     if shelves.shelf.urls.contains(url) || shelves.failed.contains(url) { return }
     match try load_still(store, mut shelves, url) {
         .Ok(index) => shelves.shelf.urls.insert(url.clone(), index)
@@ -190,13 +190,13 @@ fn Shelves.add_url(mut shelves: Shelves, store: media.assets.Store, url: str, fi
     }
 }
 
-pub fn images(store: media.assets.Store, page: web.cascade.Page, mut report: Report) -> Shelves needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn images(store: media.assets.Store, page: web.cascade.Page, mut report: Report) -> Shelves needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } {
     let shelves = Shelves.new()
     shelves.add_page(store, page, mut report)
     shelves
 }
 
-pub fn Shelves.add_page(mut shelves: Shelves, store: media.assets.Store, page: web.cascade.Page, mut report: Report) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn Shelves.add_page(mut shelves: Shelves, store: media.assets.Store, page: web.cascade.Page, mut report: Report) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } {
     for node in page.order {
         let line = page.document.nodes[node].line
         for fill in page.styles[node].background {

@@ -29,7 +29,7 @@ fn Scripted.reuse_sheets(mut s: Scripted) {
     s.page.sheets = move sheets
 }
 
-fn Scripted.load_sheets(mut s: Scripted) needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper } {
+fn Scripted.load_sheets(mut s: Scripted) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper } {
     if !s.due.sheets { return }
     s.due.sheets = false
     s.due.styles = .Everything

@@ -13,6 +13,8 @@ test "commands read their options in any order" {
     assert shots.snapshot_path(0) == "s-0.5s.png" && shots.snapshot_path(1) != shots.snapshot_path(0)
     let .Some(plain) = job_of("render dir.v1/film.html") else { fail std.NotFound {} }
     assert plain.output == "dir.v1/film.mp4"
+    let .Some(open) = job_of("render f.html --allow-script-network") else { fail std.NotFound {} }
+    assert open.script_network && !open.allow_outside && !plain.script_network
     assert read_command([]) is .Help
     assert read_command(["intro"]) is .Intro
 }

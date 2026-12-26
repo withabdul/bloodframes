@@ -1,0 +1,136 @@
+namespace web.prefetch
+
+const MOST_FILES: u64 = 2000
+
+struct Mapping { from: str, to: str }
+
+struct Walk { store: media.assets.Store, listed: Map<str, str>, maps: Vec<Mapping>, seen: Set<str>, waiting: Vec<str> }
+
+fn is_word(b: u8) -> bool { (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57) || b == 95 || b == 36 || b == 46 }
+
+fn past_space(code: str, from: u64) -> u64 {
+    let at = from
+    while at < code.len() && (code.byte(at) == 32 || (code.byte(at) >= 9 && code.byte(at) <= 13)) { at += 1 }
+    at
+}
+
+fn literal_at(code: str, at: u64) -> Option<(str, u64)> {
+    if at >= code.len() || (code.byte(at) != 34 && code.byte(at) != 39) { return .None }
+    for end in at + 1..code.len() {
+        let b = code.byte(end)
+        if b == code.byte(at) { return .Some((code[at + 1..end].clone(), end + 1)) }
+        if b == 10 || b == 92 { return .None }
+    }
+    .None
+}
+
+fn name_after(code: str, from: u64, called: bool) -> Option<str> {
+    let at = past_space(code, from)
+    let inside = called && at < code.len() && code.byte(at) == 40
+    let .Some(found) = literal_at(code, if inside { past_space(code, at + 1) } else { at }) else { return .None }
+    if !inside { return .Some(found.0.clone()) }
+    let end = past_space(code, found.1)
+    if end < code.len() && (code.byte(end) == 41 || code.byte(end) == 44) { .Some(found.0.clone()) } else { .None }
+}
+
+fn module_names(code: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for word in ["import", "from"] {
+        let at: u64 = 0
+        while (try code.find_from(word, at)) is .Ok(start) {
+            at = start + word.len()
+            if start > 0 && is_word(code.byte(start - 1)) { continue }
+            if name_after(code, at, word == "import") is .Some(name) { out.push(name) }
+        }
+    }
+    out
+}
+
+fn Walk.add_map(mut w: Walk, text: str) {
+    let .Ok(whole) = try std.json.decode<std.json.Value>(text) else { return }
+    let .Object { keys, values } = whole else { return }
+    for i in 0..keys.len() {
+        if keys[i] != "imports" { continue }
+        let .Object { keys: names, values: targets } = values[i] else { continue }
+        for j in 0..names.len() {
+            if targets[j] is .Str { value } { w.maps.push(Mapping { from: names[j].clone(), to: value.clone() }) }
+        }
+    }
+}
+
+fn Walk.resolve(w: Walk, base: str, name: str) -> Option<str> {
+    let best: Option<Mapping> = .None
+    for m in w.maps {
+        if m.from != name && !(m.from.ends_with("/") && name.starts_with(m.from)) { continue }
+        if best is .Some(known) && known.from.len() >= m.from.len() { continue }
+        best = .Some(m.clone())
+    }
+    if best is .Some(m) { return .Some("${m.to}${name[m.from.len()..name.len()]}") }
+    let relative = name.starts_with("/") || name.starts_with("./") || name.starts_with("../")
+    if relative || media.assets.is_remote(name) { .Some(web.sources.from_sheet(base, name)) } else { .None }
+}
+
+fn Walk.add(mut w: Walk, url: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } {
+    if w.listed.len() < MOST_FILES { w.store.list(url, mut w.listed) }
+}
+
+fn Walk.add_css(mut w: Walk, css: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } {
+    for url in web.sources.urls_in(css) { w.add(url) }
+}
+
+fn Walk.add_code(mut w: Walk, code: str, base: str) {
+    for name in module_names(code) { if w.resolve(base, name) is .Some(url) { w.waiting.push(url) } }
+}
+
+fn Walk.text_of(w: Walk, url: str) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } {
+    let ready = media.assets.Rules { offline: true, ..w.store.rules.clone() }
+    let .Ok(path) = try media.assets.Store { rules: ready, ..w.store.clone() }.locate("", url) else { return .None }
+    let text: Option<str> = try std.sys.Fs.read_text(path)
+    text
+}
+
+fn Walk.follow_modules(mut w: Walk) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } {
+    while (try w.waiting.pop()) is .Ok(url) {
+        if w.seen.contains(url) || w.seen.len() >= MOST_FILES { continue }
+        w.seen.insert(url.clone())
+        w.add(url)
+        if w.text_of(url) is .Some(code) { w.add_code(code, w.store.address(url)) }
+    }
+}
+
+fn Walk.add_node(mut w: Walk, document: web.dom.Document, node: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } {
+    if document.attr(node, "style") is .Some(css) { w.add_css(css) }
+    match document.tag(node) {
+        "img" | "video" | "audio" | "source" => { if document.attr(node, "src") is .Some(url) { w.add(url) } }
+        "style" => { for child in document.nodes[node].children { w.add_css(document.text(child)) } }
+        "script" => {
+            if document.attr(node, "src") is .Some(url) { w.waiting.push(url) } else { w.add_code(document.text(node), "") }
+        }
+        "link" => {
+            let .Some(url) = document.attr(node, "href") else { return }
+            let kind = web.css.lower(document.attr(node, "rel") ?? "").trim()
+            match kind {
+                "stylesheet" => {
+                    w.add(url)
+                    if w.text_of(url) is .Some(css) { w.add_css(web.sources.rebased(css, w.store.address(url))) }
+                }
+                "modulepreload" => w.waiting.push(url)
+                "preload" | "prefetch" => w.add(url)
+                _ => {}
+            }
+        }
+        _ => {}
+    }
+}
+
+pub fn listed(store: media.assets.Store, document: web.dom.Document) -> media.assets.Store needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } {
+    if store.rules.script_network { return store.clone() }
+    let w = Walk { store: store.clone(), listed: Map.new<str, str>(), maps: [], seen: Set.new<str>(), waiting: [] }
+    for node in document.in_order() {
+        if document.tag(node) == "script" && web.css.lower(document.attr(node, "type") ?? "").trim() == "importmap" { w.add_map(document.text(node)) }
+    }
+    for m in w.maps { if !m.to.ends_with("/") { w.waiting.push(m.to.clone()) } }
+    for node in document.in_order() { w.add_node(document, node) }
+    w.follow_modules()
+    media.assets.Store { listed: .Some(w.listed.clone()), ..store.clone() }
+}

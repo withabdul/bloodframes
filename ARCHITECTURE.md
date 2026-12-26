@@ -38,11 +38,11 @@ Frames can be painted in any order, because each one has its own `Shot`.
 
 The correct picture for frame `n` is the picture after a new start of the page and frames 0 to `n` in order. Render, snapshot and lint use this rule.
 
-- `Film.sample` visits some frames in time order, then goes back to five of them. A print of the document and the canvases shows if the picture is the same again.
+- `Film.sample` visits some frames in time order, then goes back to three of them. A print of the document and the canvases shows if the picture is the same again.
 - If it is the same, the film depends only on time. A snapshot jumps to its frame, which is fast.
 - If it is not the same, the film counts frames, uses an old value, or keeps a WebGL picture. Then `Film.go_to` steps through each frame up to the wanted one. Lint does the same.
-- A runtime that `Film.sample` used does not make pictures. `Scripted.restart` starts the page again with the same assets.
-- The render compares its frames with the five prints. A difference gives the finding `kept-state`: the MP4 is correct, but a snapshot can be different.
+- A runtime that `Film.sample` used does not make pictures. `Scripted.restart` starts the page again with the same assets. It uses the same list of allowed web files, and only from the cache.
+- The render compares its frames with the three prints. A difference gives the finding `kept-state`: the MP4 is correct, but a snapshot can be different.
 
 Timers fire at their own time during a jump, and `Math.random` gets its seed from that time.
 
@@ -72,6 +72,7 @@ SVG shapes have one source: `web.compose.shape_steps`. The painter uses it, and 
 - A C function that film code can reach must read all numbers and names first, and take a pointer into a buffer last. Reading a value can run film code that frees the buffer or selects another canvas.
 - The files in `js/` take the built-ins that they use when the runtime starts, so a film cannot replace them.
 - `gl/shim/webgl.c` owns the ANGLE display, the contexts, the GPU memory count and the canvas frames. `host.c` uses it only through `webgl.h`.
+- ANGLE keeps compiled programs in memory, so a restarted page does not compile its shaders again.
 - Blood must release each canvas frame that it gets. `script.Scripted.release` does this.
 
 ## Assets and safety
@@ -79,6 +80,10 @@ SVG shapes have one source: `web.compose.shape_steps`. The painter uses it, and 
 - A film can read files in its own folder only. `--allow-outside` removes this limit. Network paths are not allowed.
 - Only `file`, `data`, `http` and `https` addresses work. A download from `https` cannot continue on `http`.
 - A download can have 256 MB and take 60 seconds. It goes to `bloodframes/assets` in the user's local data folder, with a hash that is checked before each use. `--offline` uses only this cache.
+- Before a film script starts, `web/prefetch.blood` downloads the web files that the HTML, the linked CSS and the import maps name, and the modules that these files import with a literal name. After that, scripts can use only these files. A script cannot send data out, because no new request is possible. `--allow-script-network` removes this limit.
+- A download to a loopback, private, link-local or reserved address is always refused. The program resolves the host itself, checks each address, and gives curl only these addresses. It does this again for each redirect. Relative addresses in downloaded CSS and modules use the address after the redirects.
+- A render or a snapshot writes to a `.part-NUMBER` file in the output folder. It gets the final name only after success, so a failure keeps the old file.
+- If a video file is damaged or cut off, and the film needs the missing part, the render stops with an error. A video that is only shorter than its clip keeps its last picture.
 - Scripts cannot load a new file after the first frame. This keeps each render the same.
 - Scripts have limits: 512 MB of memory with the files that they load, 512 levels of nested elements, 20 seconds for setup and 10 seconds for each frame call. WebGL has a limit of 2 GB for each runtime.
 - The program looks for the ANGLE files beside the executable. Without them, WebGL films give a finding.

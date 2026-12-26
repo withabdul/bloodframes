@@ -1,7 +1,7 @@
 namespace web.film
 
 const MOST_SAMPLES: u64 = 40
-const PROBES: u64 = 4
+const PROBES: u64 = 2
 const LARGEST_SIDE: u64 = 8192
 
 pub struct Options { fps: u64 = 30, rules: media.assets.Rules = media.assets.Rules {} }
@@ -79,13 +79,13 @@ fn shown_scale(tree: web.box.Tree, styles: [web.style.Style], node: u64, natural
     .None
 }
 
-pub fn Film.open(path: str, move options: Options) -> Film needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } fails { media.Failure } {
+pub fn Film.open(path: str, move options: Options) -> Film needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper, script.ScriptHost } fails { media.Failure } {
     media.check_tools()?
     let store = media.assets.Store.open(path, media.assets.default_cache(), options.rules.clone())?
     Film.from_text(read_film(path)?, path, store, options.fps)
 }
 
-pub fn Film.from_text(html: str, path: str, store: media.assets.Store, fps: u64) -> Film needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } {
+pub fn Film.from_text(html: str, path: str, store: media.assets.Store, fps: u64) -> Film needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper, script.ScriptHost } {
     let parsed = web.markup.parse(html, path)
     let report = web.sources.Report { file: path.clone(), findings: [] }
     report.add_all(parsed.findings)
@@ -104,7 +104,7 @@ pub fn Film.from_text(html: str, path: str, store: media.assets.Store, fps: u64)
     film
 }
 
-fn Film.with_scripts(move s: script.Scripted, fps: u64, mut report: web.sources.Report) -> Film needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } {
+fn Film.with_scripts(move s: script.Scripted, fps: u64, mut report: web.sources.Report) -> Film needs { std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } {
     let page = s.page.clone()
     let fonts = s.assets.fonts.clone()
     let found = s.assets.media.clone()
@@ -116,7 +116,7 @@ fn Film.with_scripts(move s: script.Scripted, fps: u64, mut report: web.sources.
     film
 }
 
-fn Film.finish(mut film: Film, found: [web.sources.Media], mut report: web.sources.Report) needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } {
+fn Film.finish(mut film: Film, found: [web.sources.Media], mut report: web.sources.Report) needs { std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } {
     film.measure(mut report)
     let scales = film.sample(found, mut report)
     film.place_media(found, scales, mut report)
@@ -228,7 +228,7 @@ fn Film.keep_look(film: Film, tree: web.box.Tree, styles: [web.style.Style], t: 
 
 fn Film.new_look(film: Film) -> Look { Look { report: web.sources.Report { file: film.page.file.clone(), findings: [] }, scales: Map.new<u64, f64>() } }
 
-fn Film.sample(mut film: Film, found: [web.sources.Media], mut report: web.sources.Report) -> Map<u64, f64> needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } {
+fn Film.sample(mut film: Film, found: [web.sources.Media], mut report: web.sources.Report) -> Map<u64, f64> needs { std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } {
     if !film.is_ready() { return Map.new<u64, f64>() }
     report.add_all(film.arrange(film.page.at(0.0)).findings)
     let frames = film.sample_frames(found)
@@ -272,13 +272,13 @@ fn Film.keeps_state(mut film: Film, marks: [Mark]) -> bool needs { text.Shaper, 
     false
 }
 
-fn Film.restart(mut film: Film, keep_findings: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } {
+fn Film.restart(mut film: Film, keep_findings: bool) needs { std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } {
     for s in mut film.scripted { s.restart(keep_findings) }
     film.pace.spent = false
     film.pace.next = 0
 }
 
-fn Film.go_to(mut film: Film, frame: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } {
+fn Film.go_to(mut film: Film, frame: u64) needs { std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } {
     if film.scripted.is_empty() { return }
     if film.pace.spent || (film.pace.steps && frame + 1 < film.pace.next) { film.restart(true) }
     if film.pace.steps { for i in film.pace.next..frame { for s in mut film.scripted { s.pass(i.to_f64() / film.fps.to_f64()) } } }
@@ -362,7 +362,7 @@ pub layer FilmPainter(move film: Film): Painter needs { text.Shaper, script.Scri
     }
 }
 
-pub fn Film.render(move film: Film, output: str) -> Vec<web.dom.Finding> needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, text.Shaper, script.ScriptHost } fails { std.sys.IoError, pipeline.RenderError, media.Failure } {
+pub fn Film.render(move film: Film, output: str) -> Vec<web.dom.Finding> needs { std.sys.Dns, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, text.Shaper, script.ScriptHost } fails { std.sys.IoError, pipeline.RenderError, media.Failure } {
     if film.pace.spent || film.pace.next > 0 { film.restart(true) }
     let tracks = media.sound.audible(film.tracks.clone(), film.seconds())?
     let target = pipeline.Encode { width: film.width, height: film.height, fps: film.fps, frames: film.frames, output: output.clone(), tracks: move tracks }
@@ -390,7 +390,7 @@ fn write_png(img: canvas.Image, output: str) needs { std.sys.Process, std.sys.Fs
     if !(result.status is .Code { code: 0 }) || sent.is_err() { fail media.Failure { source: output.clone(), reason: "ffmpeg could not write the PNG" } }
 }
 
-pub fn Film.draw_at(mut film: Film, t: f64) -> canvas.Image needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } fails { media.Failure } {
+pub fn Film.draw_at(mut film: Film, t: f64) -> canvas.Image needs { std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, script.ScriptHost } fails { media.Failure } {
     let frame = std.num.min(std.f64.round(t * film.fps.to_f64()).to_u64(), film.frames - 1)
     let reel = media.video.Reel.new(film.clips.clone(), film.fps)?
     defer reel.close()
@@ -406,6 +406,6 @@ pub fn Film.draw_at(mut film: Film, t: f64) -> canvas.Image needs { std.sys.Env,
     img
 }
 
-pub fn Film.snapshot(mut film: Film, t: f64, output: str) needs { std.sys.Env, std.sys.Process, std.sys.Fs, text.Shaper, script.ScriptHost } fails { std.sys.IoError, media.Failure } {
+pub fn Film.snapshot(mut film: Film, t: f64, output: str) needs { std.sys.Dns, std.sys.Env, std.sys.Process, std.sys.Fs, text.Shaper, script.ScriptHost } fails { std.sys.IoError, media.Failure } {
     write_png(film.draw_at(t)?, output)?
 }
