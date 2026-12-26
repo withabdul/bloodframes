@@ -27,6 +27,7 @@ fn save_snapshots(mut film: web.film.Film, job: Job) -> u8 needs { std.sys.Env, 
 }
 
 fn run_job(job: Job) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, std.sys.Stdio, std.tasks.Tasks, text.Shaper, script.ScriptHost } fails { std.sys.IoError, pipeline.RenderError, media.Failure } {
+    let began = std.perf.now_ns()
     let rules = media.assets.Rules { offline: job.offline, allow_outside: job.allow_outside, script_network: job.script_network }
     let film = web.film.Film.open(job.film, web.film.Options { fps: job.fps, rules })?
     let failed = film.has_errors()
@@ -46,6 +47,7 @@ fn run_job(job: Job) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std
         film.close()
         return code
     }
+    let frames = film.frames
     let draft = pipeline.Draft.start(job.output)
     defer draft.discard()
     let late = film.render(draft.part)?
@@ -57,6 +59,7 @@ fn run_job(job: Job) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std
     }
     draft.keep()?
     std.sys.Stdio.eprintln("wrote ${job.output}")
+    std.sys.Stdio.eprintln(render_summary(frames, std.perf.now_ns() - began))
     0
 }
 
@@ -64,6 +67,10 @@ pub fn run(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, 
     match read_command(args) {
         .Help => {
             std.sys.Stdio.write_out(std.bytes.of_str("$USAGE\n"))?
+            0
+        }
+        .Version => {
+            std.sys.Stdio.write_out(std.bytes.of_str("bloodframes $VERSION\n"))?
             0
         }
         .Wrong { message } => {

@@ -1,0 +1,8 @@
+namespace command
+
+test "the summary gives the frames, the time and the speed" {
+    assert render_summary(240, 4_500_000_000) == "rendered 240 frames in 4.5 s (53 fps)"
+    assert render_summary(1, 250_000_000) == "rendered 1 frame in 0.25 s (4.0 fps)"
+    assert render_summary(90, 120_000_000_000) == "rendered 90 frames in 120.0 s (0.8 fps)"
+    assert render_summary(3, 0).starts_with("rendered 3 frames in 0.00 s")
+}
