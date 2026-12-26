@@ -1,6 +1,5 @@
 Package {
     name: "bloodframes"
-    version: "0.1.0"
     entry: "bloodframes.main"
     ffi: .Some { value: Ffi {
         symbols: ["bftext_*", "bfscript_*", "bfgl_*"]
@@ -9,6 +8,7 @@ Package {
             include_dirs: ["gl/vendor/include"]
             c_flags: ["-w", "-O2"]
         }
+        windows: Link { libs: ["libvcruntime"] }
     } }
     deps: [
         Dep { name: "motion", source: .Blood, caps: [] }
