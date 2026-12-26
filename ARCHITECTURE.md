@@ -22,6 +22,7 @@ A namespace has the same name as its folder. Large folders under `web/` have the
 | `films/` | Films written in Blood. `films/art/` has drawing helpers for them only |
 | `samples/` | HTML films |
 | `bench/` | Speed measurement of the painter |
+| `release/` | Package for Windows: build script, check script, README and sample film |
 
 ## From HTML to MP4
 
@@ -121,3 +122,9 @@ blood test
 `setup-tests.sh` downloads GSAP, anime.js, Lottie, three.js, a test model and ANGLE, and checks their hashes. It also makes the sample assets with ffmpeg. These files are not in git. If a file is missing, the test "all downloaded test files are here" gives its name.
 
 To test one part, use `blood test -k TEXT`.
+
+## Release
+
+`sh release/build.sh` makes `out/release/bloodframes-VERSION-windows-x64.zip`. It also runs `release/check.sh`, which extracts the package to a new folder and uses it with a clean `PATH`. The version is in `command/version.blood` only.
+
+`libvcruntime` in `package.blood` links the Visual C++ runtime into the program, so a user does not need to install it. The check stops if the program needs a DLL that is not a part of Windows.

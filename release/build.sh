@@ -1,0 +1,29 @@
+#!/bin/sh
+set -e
+cd "$(dirname "$0")/.."
+stop() { echo "$1" >&2; exit 1; }
+quiet() {
+    log=$("$@" 2>&1) || { echo "$log" >&2; stop "This step failed: $*"; }
+}
+angle=gl/vendor/win-x64
+out=out/release
+zip_tool=$(cygpath -u "$SYSTEMROOT")/System32/tar.exe
+[ -x "$zip_tool" ] || stop "$zip_tool is missing"
+quiet sh gl/fetch-angle.sh "$angle"
+mkdir -p "$out"
+stage=$(mktemp -d "$out/stage.XXXXXX")
+trap 'rm -rf "$stage"' EXIT
+quiet blood build --release -o "$stage/bloodframes.exe"
+version=$("$stage/bloodframes.exe" --version)
+version=${version#bloodframes }
+case $version in ''|*[!0-9A-Za-z.-]*) stop "The program gave a wrong version: $version" ;; esac
+name=bloodframes-$version-windows-x64
+mkdir "$stage/$name"
+mv "$stage/bloodframes.exe" "$stage/$name/"
+cp "$angle/libEGL.dll" "$angle/libGLESv2.dll" LICENSE THIRD_PARTY_NOTICES "$stage/$name/"
+cp -r release/sample "$stage/$name/sample"
+sed "s/VERSION/$version/" release/README.txt > "$stage/$name/README.txt"
+"$zip_tool" -a -cf "$stage/$name.zip" -C "$stage" "$name"
+sh release/check.sh "$stage/$name.zip"
+mv -f "$stage/$name.zip" "$out/$name.zip"
+echo "wrote $out/$name.zip ($(wc -c < "$out/$name.zip") bytes)"
