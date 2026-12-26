@@ -390,6 +390,11 @@ fn Page.check_tags(mut page: Page) {
     }
 }
 
+fn filled(document: web.dom.Document, node: u64, name: str) -> Option<str> {
+    let value = document.attr(node, name) ?? ""
+    if value.trim().is_empty() { .None } else { .Some(value) }
+}
+
 fn hints(document: web.dom.Document, node: u64) -> Vec<web.css.Decl> {
     let out: Vec<web.css.Decl> = []
     let line = document.nodes[node].line
@@ -407,13 +412,13 @@ fn hints(document: web.dom.Document, node: u64) -> Vec<web.css.Decl> {
     }
     if document.tag(node) == "svg" || inside_svg(document, node) {
         for name in SVG_HINTS {
-            let .Some(raw) = document.attr(node, name) else { continue }
+            let .Some(raw) = filled(document, node, name) else { continue }
             let value = raw.trim()
             if name == "font-size" && web.css.number(value).is_some() { value = "${value}px" }
             if !(name.starts_with("marker") && value == "none") { out.push(web.css.Decl { name: name.clone(), value, important: false, line }) }
         }
-        if document.attr(node, "gradienttransform") is .Some(value) { out.push(web.css.Decl { name: "transform", value: svg_transform(value), important: false, line }) }
-        if document.attr(node, "transform") is .Some(value) { out.push(web.css.Decl { name: "transform", value: svg_transform(value), important: false, line }) }
+        if filled(document, node, "gradienttransform") is .Some(value) { out.push(web.css.Decl { name: "transform", value: svg_transform(value), important: false, line }) }
+        if filled(document, node, "transform") is .Some(value) { out.push(web.css.Decl { name: "transform", value: svg_transform(value), important: false, line }) }
     }
     out
 }

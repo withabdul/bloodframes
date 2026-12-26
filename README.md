@@ -1,0 +1,113 @@
+# bloodframes
+
+bloodframes turns HTML into video. You write a film as one HTML file with CSS, JavaScript, GSAP, three.js or canvas, and the program writes an MP4. It does not use a browser: layout, text, painting and WebGL are in one program, written in the [Blood](https://github.com/anomalyco/blood) language. ffmpeg reads and writes the video and the sound.
+
+The film format is the one of HyperFrames, so many of its films work here. See [Moving from HyperFrames](docs/hyperframes.md).
+
+## Status
+
+- Version 0.1.0. **Nothing is published yet.** There is no download, so you must [build it from source](#build-from-source).
+- Windows 10 or 11 only, 64-bit, on a processor with AVX2.
+- It is not a full browser. It supports a large part of HTML, CSS and SVG, but not all. If a film uses something that is not supported, `lint` tells you the file and the line. Read [Known limits](docs/limits.md).
+
+## Install
+
+1. [Build the program](#build-from-source). Keep `libEGL.dll` and `libGLESv2.dll` beside `bloodframes.exe`. WebGL films need them.
+2. Install FFmpeg: `winget install Gyan.FFmpeg`. Then open a new terminal.
+3. Check it: `bloodframes --version`.
+
+These pages write `bloodframes` for the program. Put its folder in your `PATH`, or write the full path.
+
+## A first film
+
+Save this as `film.html`:
+
+```html
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <style>
+    body, h1, p { margin: 0; }
+    #film { position: relative; width: 1280px; height: 720px; overflow: hidden; background: #0a1020; color: #f7f3ea; font-family: Inter, sans-serif; }
+    .words { position: absolute; left: 96px; bottom: 96px; }
+    h1 { font-size: 112px; line-height: 1; letter-spacing: -0.03em; animation: rise 0.8s cubic-bezier(0.16, 1, 0.3, 1) 0.2s both; }
+    p { margin-top: 24px; font-size: 36px; color: #ffc46b; animation: rise 0.8s cubic-bezier(0.16, 1, 0.3, 1) 0.5s both; }
+    @keyframes rise { from { opacity: 0; transform: translateY(48px); } to { opacity: 1; transform: translateY(0); } }
+  </style>
+</head>
+<body>
+<div id="film" data-composition-id="main" data-start="0" data-width="1280" data-height="720" data-duration="3">
+  <div class="words">
+    <h1>Hello, film</h1>
+    <p>Made from one HTML file</p>
+  </div>
+</div>
+</body>
+</html>
+```
+
+Then run the three commands:
+
+```sh
+bloodframes lint film.html
+bloodframes snapshot film.html --at 2 -o frame.png
+bloodframes render film.html -o film.mp4
+```
+
+`lint` finds problems and writes nothing. `snapshot` writes one picture. `render` writes the film. All options are in the [CLI reference](docs/cli.md).
+
+More films are in [`skills/bloodframes/examples`](skills/bloodframes/examples) and [`samples`](samples).
+
+## What it can do
+
+| Part | Support |
+| --- | --- |
+| Layout | Block, inline, flex, grid, absolute positions, container units |
+| CSS | Variables, nesting, `@keyframes`, `@media`, filters, blend modes, masks, clip paths, 3D transforms |
+| Text | Four bundled font families, web fonts, colour emoji, Arabic, Hebrew, Devanagari, Thai |
+| SVG | Shapes, gradients, masks, text. No SVG filters or patterns |
+| Scripts | GSAP, anime.js, Lottie, three.js, D3 |
+| Canvas | 2D, WebGL 1 and WebGL 2. No WebGPU |
+| Media | Pictures, video with transparency, sound with volume and fades |
+| Parts | Nested HTML files with variables |
+| Output | H.264 MP4 with AAC sound, 1 to 240 frames per second |
+
+## Documents
+
+- [Film format](docs/film-format.md): timing, media, nested files, variables
+- [HTML, CSS and SVG](docs/css.md): each property that works
+- [Scripts and players](docs/scripts.md): GSAP, anime.js, Lottie, three.js, canvas
+- [Fonts and emoji](docs/fonts.md)
+- [Files and network](docs/network.md)
+- [Command line](docs/cli.md)
+- [Findings](docs/findings.md): each code of `lint`, with its fix
+- [Moving from HyperFrames](docs/hyperframes.md)
+- [Known limits](docs/limits.md)
+- [Architecture](ARCHITECTURE.md), for people who change the program
+
+## For AI agents
+
+[`skills/bloodframes`](skills/bloodframes/SKILL.md) is a skill that teaches an agent to write films with this program. Copy the folder to the skills folder of your agent, for example `.claude/skills/bloodframes`.
+
+## Build from source
+
+You need Windows, [Blood](https://github.com/anomalyco/blood) 0.0.23 with the LLVM and Visual Studio C++ tools that it uses on Windows, FFmpeg, curl, and a POSIX shell such as Git Bash.
+
+```sh
+blood build --release -o out/bloodframes.exe
+sh gl/fetch-angle.sh out
+```
+
+The second command downloads the two WebGL files and checks their hashes. If you built them with `sh gl/angle/build.sh`, it copies your files. [Architecture](ARCHITECTURE.md#angle) tells you more. To run the tests:
+
+```sh
+sh setup-tests.sh
+blood test
+```
+
+## Licence
+
+[Apache 2.0](LICENSE). The work of other people in the program is listed in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).
+
+GSAP and three.js are not in this repository. GSAP is free to use, but its [licence](https://gsap.com/licensing/) is not an open source licence. Films load these files from a CDN or from their own folder.

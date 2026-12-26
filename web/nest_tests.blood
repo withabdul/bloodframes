@@ -100,3 +100,13 @@ test "nested files may use only the web files that a page or a part names" {
         assert names.contains("https://cdn.test/a.png") && names.contains("https://cdn.test/b.png") && !names.contains("https://cdn.test/secret")
     }
 }
+
+test "a file that is only a template is marked as a component" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bfn")?
+        defer dir.close_quiet()
+        let alone = opened(dir, [], "<body><template><div data-composition-id=\"c\">x</div></template></body>", true)?
+        assert nodes_with(alone.document, web.clock.COMPONENT, "true").len() == 1
+        assert nodes_with(opened(dir, [], page("<p>x</p>"), true)?.document, web.clock.COMPONENT, "true").is_empty()
+    }
+}

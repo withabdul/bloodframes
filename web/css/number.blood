@@ -218,9 +218,29 @@ fn single(text: str, units: Units) -> Option<Term> {
     .Some(Term { px: held(term.px, most), percent: held(term.percent, most), ..term })
 }
 
+fn bounded(text: str, units: Units) -> Option<web.style.Length> {
+    let open = std.text.find(text, "(") ?? return .None
+    if is_too_deep(text) || closing_paren(text, open) + 1 != text.len() { return .None }
+    let name = lower(text[0..open])
+    if name != "min" && name != "max" && name != "clamp" { return .None }
+    let low = -MOST_LENGTH
+    let high = MOST_LENGTH
+    let moving: Option<Term> = .None
+    let place: u64 = 0
+    for part in split_top(text[open + 1..text.len() - 1], COMMA) {
+        let .Some(term) = expression(part, units) else { return .None }
+        if term.number || term.angle || (term.percent != 0.0 && moving.is_some()) { return .None }
+        if term.percent != 0.0 { moving = .Some(term) } else if name == "max" || (name == "clamp" && place == 0) { low = std.f64.max(low, term.px) } else { high = std.f64.min(high, term.px) }
+        place += 1
+    }
+    if name == "clamp" && place != 3 { return .None }
+    let .Some(term) = moving else { return .None }
+    .Some(.Between { low, high, px: held(term.px, MOST_LENGTH), percent: held(term.percent, MOST_LENGTH) })
+}
+
 fn length(text: str, units: Units) -> Option<web.style.Length> {
     if text == "auto" { return .Some(.Auto) }
-    let .Some(term) = single(text, units) else { return .None }
+    let .Some(term) = single(text, units) else { return bounded(text, units) }
     if term.angle { return .None }
     if term.number { return if term.px == 0.0 { .Some(.Px(0.0)) } else { .None } }
     if term.percent == 0.0 { return if text.ends_with("%") { .Some(.Percent(0.0)) } else { .Some(.Px(term.px)) } }

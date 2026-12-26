@@ -1,12 +1,14 @@
 (() => {
   const bf = globalThis.__bf;
-  const { Array, Event, Math, Number, Object, Set, String, document } = globalThis;
+  const { Array, Event, Map, Math, Number, Object, Set, String, document } = globalThis;
   let compositions = [];
   let baseline = null;
   let filmTime = -1;
   let rootId = "";
   let filmEnd = 0;
   let rootNode = null;
+  let erases = false;
+  let visits = 0;
 
   bf.begin = (text) => {
     const cut = text.indexOf("\x1d");
@@ -77,7 +79,62 @@
     return [String(filmEnd), ...out].join("\x1e");
   };
 
-  bf.prime = () => {
+  const FIRST_STEP = 0.0001;
+  const TOUCH = 0.0001;
+  const SETTINGS = new Set("duration delay ease stagger repeat repeatDelay yoyo yoyoEase repeatRefresh id data paused overwrite immediateRender lazy defaults parent startAt runBackwards callbackScope inherit easeEach keyframes transformOrigin svgOrigin smoothOrigin force3D onStart onUpdate onComplete onRepeat onReverseComplete onInterrupt onStartParams onUpdateParams onCompleteParams onRepeatParams".split(" "));
+  const SAME = { translateX: "x", translateY: "y", autoAlpha: "opacity", alpha: "opacity", scaleX: "scale", scaleY: "scale", rotate: "rotation", rotationZ: "rotation" };
+  const moved = (vars) => {
+    const steps = Array.isArray(vars.keyframes) ? vars.keyframes : vars.keyframes ? [vars.keyframes] : [];
+    return new Set([vars, ...steps].flatMap((step) => Object.keys(step)).filter((name) => !SETTINGS.has(name)).map((name) => SAME[name] ?? name));
+  };
+  const windowOf = (tween, top) => {
+    let start = tween.startTime();
+    let rate = tween.timeScale() || 1;
+    for (let above = tween.parent; above && above !== top; above = above.parent) {
+      const scale = above.timeScale() || 1;
+      start = above.startTime() + start / scale;
+      rate *= scale;
+    }
+    return { start, end: start + tween.totalDuration() / rate, given: Boolean(tween.vars.startAt || tween.vars.runBackwards), erases: tween.vars.overwrite === "auto" };
+  };
+  const insiders = (spans) => {
+    spans.sort((a, b) => a.start - b.start);
+    let end = -1;
+    return spans.filter((span) => {
+      const inside = !span.given && span.start < end - TOUCH;
+      end = Math.max(end, span.end);
+      return inside;
+    });
+  };
+  const lateStarts = (timeline) => {
+    if (typeof timeline.getChildren !== "function") return [];
+    const uses = new Map();
+    for (const tween of timeline.getChildren(true, true, false)) {
+      const span = windowOf(tween, timeline);
+      if (span.end - span.start <= TOUCH) continue;
+      for (const target of tween.targets()) {
+        if (!uses.has(target)) uses.set(target, new Map());
+        const own = uses.get(target);
+        for (const name of moved(tween.vars)) own.has(name) ? own.get(name).push(span) : own.set(name, [span]);
+      }
+    }
+    return [...uses.values()].flatMap((own) => [...own.values()].flatMap(insiders));
+  };
+
+  const start = (timeline, span, fps) => {
+    if (typeof timeline.progress !== "function") return;
+    const late = lateStarts(timeline);
+    if (late.some((each) => each.erases)) {
+      erases = true;
+      timeline.progress(FIRST_STEP, true).progress(0, true);
+      return;
+    }
+    const frameAfter = (time) => span.lead + (Math.ceil((span.start + (time - span.lead) / span.rate) * fps - TOUCH) / fps - span.start) * span.rate;
+    for (const time of [...new Set(late.map((each) => frameAfter(each.start)))].sort((a, b) => a - b)) moveTo(timeline, time, true);
+    timeline.progress(1, true).progress(0, true);
+  };
+
+  bf.prime = (fps) => {
     bf.keepTexturePixels();
     const known = registry();
     for (const node of missing()) {
@@ -105,7 +162,7 @@
     for (const c of compositions) {
       try {
         c.timeline.pause();
-        if (typeof c.timeline.progress === "function") c.timeline.progress(1, true).progress(0, true);
+        start(c.timeline, c.span, Number(fps));
         for (const child of childrenOf(c.timeline)) owned.add(child);
       } catch (e) { bf.fault(e); }
     }
@@ -164,5 +221,5 @@
     const changes = bf.flush();
     return bf.isDrawing() ? `${changes}${changes ? "\x1e" : ""}w\x1f` : changes;
   };
-  bf.fingerprint = () => bf.printOf(document);
+  bf.fingerprint = () => erases ? `${bf.printOf(document)}${visits++}` : bf.printOf(document);
 })();

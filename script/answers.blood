@@ -99,7 +99,17 @@ fn Scripted.value_of(s: Scripted, name: str, node: u64, styles: [web.style.Style
     let own = styles[node].clone()
     if name == "transform" && (!draft.moved.is_empty() || !draft.turned.is_empty() || !draft.scaled.is_empty()) { own.transform = draft.style.transform.clone() }
     if s.now.tree is .Some(tree) && place_of(tree, node) is .Some(at) { return boxed_value(name, styles, own, .Some(Placed { tree, at })) }
+    if name is "transform" | "transform-origin" && s.reference_box(node, own) is .Some(r) { return if name == "transform" { transform(own.transform, r) } else { origin_text(own, r) } }
     boxed_value(name, styles, own, .None)
+}
+
+fn Scripted.reference_box(s: Scripted, node: u64, own: web.style.Style) -> Option<web.picture.Rect> {
+    if own.svg_own_box {
+        let .Ok(outline) = (try s.outline(node)) else { return .None }
+        return outline.bounds()
+    }
+    let frame = web.compose.shape_frame(s.page.source, node)
+    if frame.w > 0.0 && frame.h > 0.0 { .Some(frame) } else { .None }
 }
 
 fn moved_text(step: web.style.Transform) -> str { if step is .Translate { x, y } { "${length(x)} ${length(y)}" } else { "none" } }

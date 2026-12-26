@@ -260,6 +260,7 @@ fn Draft.set_more(mut d: Draft, name: str, value: str, units: Units) -> Option<b
                     .Px(n) => .Some(n)
                     .Percent(n) => .Some(n * units.em / 100.0)
                     .Calc { px, percent } => .Some(px + percent * units.em / 100.0)
+                    .Between { low, high, px, percent } => .Some(web.style.held_between(low, high, px + percent * units.em / 100.0))
                     .Auto | .Content(_) => .None
                 }
             }

@@ -56,12 +56,7 @@ test "fonts have one memory limit together" {
     provide { Shaper } {
         let set = FontSet.empty()
         set.held = MOST_FONT_BYTES
-        let refused = false
-        set.add(FaceSource { family: "a" }, [0u8, 1]) catch {
-            FontError.TooMuch => { refused = true }
-            _ => {}
-        }
-        assert refused
+        assert (try set.add(FaceSource { family: "a" }, [0u8, 1])) is .Err(.TooMuch)
         set.close()
     }
 }

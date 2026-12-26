@@ -237,3 +237,29 @@ test "style values have a memory limit" {
     let _ = page.at(0.0)
     assert codes(page).contains("style-memory")
 }
+
+fn sized(attributes: str, before: str, after: str) -> Page {
+    let parsed = web.markup.parse("<body>$before<div data-composition-id=main data-duration=1 $attributes></div>$after</body>", "film.html")
+    Page.new(parsed.document, "film.html", [], Map.new<u64, f64>())
+}
+
+test "a film without a size gets the size that HyperFrames gives" {
+    let bare = sized("", "", "")
+    assert codes(bare) == ["default-size", "default-size"] && bare.findings[0].severity == .Warning
+    assert web.clock.read(bare.document, "film.html", Map.new<u64, f64>()).clock.composition is .Some(c) && c.width == 1080 && c.height == 1920
+    assert codes(sized("data-width=640", "", "")) == ["default-size"]
+    assert codes(sized("data-width=640 data-height=0", "", "")) == ["missing-size"]
+    assert codes(sized("${web.clock.COMPONENT}=true", "", "")) == ["missing-size"]
+}
+
+test "the largest z-index of browsers is accepted" {
+    let page = page_of("#a { z-index: 2147483647 } #b { z-index: 99999999999 }", "<div id=a></div><div id=b></div>")
+    assert page.findings.is_empty()
+    let styles = page.at(0.0)
+    assert styles[node_of(page, "a")].z_index == styles[node_of(page, "b")].z_index && styles[node_of(page, "a")].z_index == .Some(2147483647)
+}
+
+test "empty drawing attributes are ignored" {
+    let page = page_of("", "<svg><g id=a transform='' fill='' opacity=' '></g></svg>")
+    assert page.findings.is_empty() && page.at(0.0)[node_of(page, "a")].transform.is_empty()
+}

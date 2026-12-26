@@ -108,7 +108,7 @@ fn even_size(v: u64) -> u64 { std.num.max(v + v % 2, 2) }
 fn Scripted.show_video(mut s: Scripted, node: u64, picture: u64) needs { std.sys.Process } fails { media.Failure } {
     let .Some(m) = s.media_of(node) else { fail refuse("the video has no file") }
     let start = s.page.clock.start_of(node)
-    let fps = s.fps
+    let fps = s.engine.limits.fps
     let frame = std.f64.round(std.f64.max(s.now.time, start) * fps.to_f64()).to_u64()
     if frame.to_f64() / fps.to_f64() < start { frame += 1 }
     let index: u64 = 0
@@ -148,4 +148,3 @@ pub fn Scripted.canvas_bytes(s: Scripted) -> u64 needs { ScriptHost } {
     ScriptHost.canvas_bytes(s.engine.handle) + s.boards.shown_bytes(nodes)
 }
 
-pub fn Scripted.set_fps(mut s: Scripted, fps: u64) { s.fps = fps }

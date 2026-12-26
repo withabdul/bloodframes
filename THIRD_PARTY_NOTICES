@@ -32,16 +32,13 @@ Part 1: bloodframes.exe and the source repository
 Part 2: libEGL.dll and libGLESv2.dll
   ANGLE 2a315502958c            BSD
   Chromium                      BSD
-  headless-gl 10.0.0-rc.4       BSD
-  Abseil                        Apache 2.0
-  LLVM libc++, libc++abi, libc  Apache 2.0 with LLVM Exceptions
-  zlib                          zlib
+  zlib 1.3.2.1                  zlib
   xxHash                        BSD
-  Vulkan Memory Allocator       MIT
-  volk                          MIT
-  Vulkan, OpenCL, SPIR-V headers Apache 2.0 and MIT
-  FidelityFX SPD                MIT
-  ETC decoder shader            MIT
+  EGL, OpenGL ES, KHR headers   Apache 2.0 and MIT
+  Bison parser skeleton         GPL 3 with an exception that permits this use
+  Microsoft Visual C++ runtime and standard library
+                                Microsoft terms, and Apache 2.0 with LLVM
+                                Exceptions
 
 Part 3: texts that more than one part uses
   Apache License 2.0
@@ -1023,10 +1020,11 @@ It is not open source.
 PART 2: LIBEGL.DLL AND LIBGLESV2.DLL
 ==============================================================================
 
-The two DLL files are ANGLE for 64-bit Windows, commit 2a315502958c, with the
-patches that Electron 45.8.2 applies to ANGLE. The headless-gl project built
-them for its version 10.0.0-rc.4. The list below comes from the ANGLE build
-files at that commit and from the build script of headless-gl.
+The two DLL files are ANGLE for 64-bit Windows. The bloodframes project builds
+them with gl/angle/build.sh from the official source at commit
+2a315502958c6e7ec3027e57f3d9b395ffa37f2a, without changes to that source. They
+contain only the Direct3D 11 renderer. The list below comes from the files that
+the compiler read in this build. The license texts come from the same sources.
 
 ------------------------------------------------------------------------------
 ANGLE
@@ -1072,7 +1070,10 @@ Chromium
 ------------------------------------------------------------------------------
 
 Source: https://chromium.googlesource.com/chromium/src
-ANGLE contains base::numerics, MRUCache and SHA1 from Chromium, and zlib/google.
+Commit: 21335fbf8f58f7c46ded785858e1b254dfc2e031
+ANGLE contains base::numerics, MRUCache and SHA1 from Chromium. The DLL files
+also contain compression_utils_portable from third_party/zlib/google, and the
+changes that Chromium makes to zlib.
 
 Copyright 2015 The Chromium Authors
 
@@ -1103,122 +1104,11 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ------------------------------------------------------------------------------
-headless-gl 10.0.0-rc.4
-------------------------------------------------------------------------------
-
-Source: https://github.com/stackgl/headless-gl
-The full license file of headless-gl, with its Linux parts, is in the
-repository as gl/vendor/ANGLE-LICENSES.
-
-node-webgl Copyright (c) 2011-2015, Mikael Bourges-Sevenier
-headless-gl Copyright (c) 2013-2015 Mikola Lysenko
-All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are met:
-
-  * Redistributions of source code must retain the above copyright
-    notice, this list of conditions and the following disclaimer.
-  * Redistributions in binary form must reproduce the above copyright
-    notice, this list of conditions and the following disclaimer in the
-    documentation and/or other materials provided with the distribution.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
-AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
-ARE DISCLAIMED. IN NO EVENT SHALL <COPYRIGHT HOLDER> BE LIABLE FOR ANY
-DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
-(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
-LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
-ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
-(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
-THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
-------------------------------------------------------------------------------
-Abseil
-------------------------------------------------------------------------------
-
-Source: https://github.com/abseil/abseil-cpp
-Copyright The Abseil Authors
-Apache License 2.0. The text is in part 3.
-
-------------------------------------------------------------------------------
-LLVM libc++, libc++abi and libc
-------------------------------------------------------------------------------
-
-Source: https://github.com/llvm/llvm-project
-Apache License 2.0 with LLVM Exceptions. Both texts are in part 3. Older parts
-of libc++ and libc++abi are under these two licenses:
-
-University of Illinois/NCSA
-Open Source License
-
-Copyright (c) 2009-2019 by the contributors listed in CREDITS.TXT
-
-All rights reserved.
-
-Developed by:
-
-    LLVM Team
-
-    University of Illinois at Urbana-Champaign
-
-    http://llvm.org
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of
-this software and associated documentation files (the "Software"), to deal with
-the Software without restriction, including without limitation the rights to
-use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
-of the Software, and to permit persons to whom the Software is furnished to do
-so, subject to the following conditions:
-
-    * Redistributions of source code must retain the above copyright notice,
-      this list of conditions and the following disclaimers.
-
-    * Redistributions in binary form must reproduce the above copyright notice,
-      this list of conditions and the following disclaimers in the
-      documentation and/or other materials provided with the distribution.
-
-    * Neither the names of the LLVM Team, University of Illinois at
-      Urbana-Champaign, nor the names of its contributors may be used to
-      endorse or promote products derived from this Software without specific
-      prior written permission.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
-FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL THE
-CONTRIBUTORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS WITH THE
-SOFTWARE.
-
-==============================================================================
-
-Copyright (c) 2009-2014 by the contributors listed in CREDITS.TXT
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
-
-------------------------------------------------------------------------------
 zlib
 ------------------------------------------------------------------------------
 
 Source: https://chromium.googlesource.com/chromium/src/third_party/zlib
+Version 1.3.2.1 with changes from Chromium, from the Chromium commit above.
 
 Copyright notice:
 
@@ -1248,6 +1138,7 @@ xxHash
 ------------------------------------------------------------------------------
 
 Source: https://github.com/Cyan4973/xxHash
+Files: src/common/third_party/xxhash in ANGLE
 
 xxHash Library
 Copyright (c) 2012-2021 Yann Collet
@@ -1277,147 +1168,63 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ------------------------------------------------------------------------------
-Vulkan Memory Allocator
+EGL, OpenGL ES and KHR headers
 ------------------------------------------------------------------------------
 
-Source: https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator
+Source: https://github.com/KhronosGroup, files in include in ANGLE
 
-Copyright (c) 2017-2025 Advanced Micro Devices, Inc. All rights reserved.
+EGL headers, gl2platform.h, gl3platform.h and glplatform.h:
+Copyright 2007-2020 The Khronos Group Inc.
+Apache License 2.0. The text is in part 3.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+gl2.h, gl2ext.h, gl3.h, gl31.h and gl32.h:
+Copyright 2013-2026 The Khronos Group Inc.
+MIT license. The text is in part 1, with the header gl3.h.
 
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
+gl.h, glext.h and khrplatform.h:
+Copyright (c) 2008-2018 The Khronos Group Inc.
+The text is in part 1, with the header khrplatform.h.
 
 ------------------------------------------------------------------------------
-volk
+Bison parser skeleton
 ------------------------------------------------------------------------------
 
-Source: https://github.com/zeux/volk
+The two parsers of the ANGLE shader compiler contain the parser skeleton of GNU
+Bison 3.8.2.
 
-Copyright (c) 2018-2019 Arseny Kapoulkine
+Copyright (C) 1984, 1989-1990, 2000-2015, 2018-2021 Free Software Foundation,
+Inc.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+The skeleton is under the GNU General Public License, version 3 or later, with
+this exception, which applies to ANGLE:
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+As a special exception, you may create a larger work that contains
+part or all of the Bison parser skeleton and distribute that work
+under terms of your choice, so long as that work isn't itself a
+parser generator using the skeleton or a modified version thereof
+as a parser skeleton.  Alternatively, if you modify or redistribute
+the parser skeleton itself, you may (at your option) remove this
+special exception, which will cause the skeleton and the resulting
+Bison output files to be licensed under the GNU General Public
+License without this special exception.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-------------------------------------------------------------------------------
-Vulkan, OpenCL and SPIR-V headers
-------------------------------------------------------------------------------
-
-Source: https://github.com/KhronosGroup
-
-Vulkan headers: Copyright 2015-2026 The Khronos Group Inc.
-Apache License 2.0 or MIT. OpenCL headers: Copyright The Khronos Group Inc.
-Apache License 2.0. The Apache text is in part 3.
-
-SPIR-V headers:
-
-Copyright (c) 2015-2024 The Khronos Group Inc.
-
-Permission is hereby granted, free of charge, to any person obtaining a
-copy of this software and/or associated documentation files (the
-"Materials"), to deal in the Materials without restriction, including
-without limitation the rights to use, copy, modify, merge, publish,
-distribute, sublicense, and/or sell copies of the Materials, and to
-permit persons to whom the Materials are furnished to do so, subject to
-the following conditions:
-
-The above copyright notice and this permission notice shall be included
-in all copies or substantial portions of the Materials.
-
-MODIFICATIONS TO THIS FILE MAY MEAN IT NO LONGER ACCURATELY REFLECTS
-KHRONOS STANDARDS. THE UNMODIFIED, NORMATIVE VERSIONS OF KHRONOS
-SPECIFICATIONS AND HEADER INFORMATION ARE LOCATED AT
-   https://www.khronos.org/registry/
-
-THE MATERIALS ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
-IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
-TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
-MATERIALS OR THE USE OR OTHER DEALINGS IN THE MATERIALS.
+This special exception was added by the Free Software Foundation in
+version 2.2 of Bison.
 
 ------------------------------------------------------------------------------
-FidelityFX Single Pass Downsampler
+Microsoft Visual C++ runtime and standard library
 ------------------------------------------------------------------------------
 
-Source: https://github.com/GPUOpen-Effects/FidelityFX-SPD
+The DLL files contain code from the static libraries libcmt, libvcruntime,
+libucrt and libcpmt of Microsoft Visual C++. Copyright (c) Microsoft
+Corporation. The license terms of Microsoft Visual Studio apply to this code.
+It is not open source.
 
-Copyright (c) 2020 Advanced Micro Devices, Inc. All rights reserved.
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
-
-------------------------------------------------------------------------------
-ETC decoder shader
-------------------------------------------------------------------------------
-
-Source: src/libANGLE/renderer/vulkan/shaders/src/third_party/etc_decoder in ANGLE
-
-Copyright (c) 2020-2022 Hans-Kristian Arntzen
-
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of this software and associated documentation files (the
-"Software"), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish,
-distribute, sublicense, and/or sell copies of the Software, and to
-permit persons to whom the Software is furnished to do so, subject to
-the following conditions:
-
-The above copyright notice and this permission notice shall be
-included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
-IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
-TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
-SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+They also contain code from the headers of the Microsoft C++ Standard Library.
+Source: https://github.com/microsoft/STL
+Copyright (c) Microsoft Corporation.
+SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+Both texts are in part 3.
 
 ==============================================================================
 PART 3: TEXTS THAT MORE THAN ONE PART USES

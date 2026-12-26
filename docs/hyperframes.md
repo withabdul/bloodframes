@@ -1,0 +1,40 @@
+# Moving from HyperFrames
+
+bloodframes reads the same kind of film as HyperFrames: one HTML file with `data-composition-id`, `data-start` and `data-duration`. It is a different program with a different engine, and it does not use a browser. Many films work without a change, but not all.
+
+Do this first:
+
+```sh
+bloodframes lint film.html
+```
+
+If `lint` gives no findings, look at some snapshots before the render. The pictures are close to those of a browser, but not equal in each pixel.
+
+## What works
+
+- The attributes `data-composition-id`, `data-composition-src`, `data-width`, `data-height`, `data-start`, `data-duration`, `data-end`, `data-media-start`, `data-playback-start`, `data-playback-rate`, `data-volume`, `data-fade-in`, `data-fade-out`, `data-has-audio`, `data-no-timeline`.
+- References in `data-start`, such as `intro + 0.5`.
+- Nested files with `<template>`, and variables with `data-composition-variables`, `data-variable-values`, `data-var-text` and `data-var-src`.
+- `window.__timelines` with paused GSAP timelines.
+- The event `hf-seek` with `waitUntil`, `window.__hfThreeTime`, `window.__hfAnime`, `window.__hfLottie` and `window.__hf.buildReady`.
+- `window.__hyperframes.getVariables()`, `assetUrl()` and `fitTextFontSize()`.
+
+## What is different
+
+| HyperFrames film | bloodframes |
+| --- | --- |
+| `data-track-index` | Has no effect. The order in the file and `z-index` decide what is on top |
+| `class="clip"` | Has no effect. `data-start` alone makes a clip |
+| `transition` in CSS | Does not run |
+| System fonts such as Arial | A bundled font replaces them |
+| Scripts that download any address | Only addresses that the HTML and CSS name. See [network.md](network.md) |
+| Files outside the folder of the film | Only with `--allow-outside` |
+
+## What does not work
+
+- `data-color-grading`, `data-automation` and `data-hf-audio-fx`. `lint` gives `unsupported-attribute`.
+- CSS such as `@container`, `@layer`, `position: sticky`, vertical text, and SVG `<filter>`, `<pattern>` and `<textPath>`. See [css.md](css.md).
+- Browser parts such as web workers, WebAssembly, WebGPU and `Intl.DateTimeFormat`. See [scripts.md](scripts.md#what-is-not-there).
+- Output other than MP4, and transparent video.
+- Values for variables on the command line.
+- A preview in a browser, an editor, and commands that make a new project. There are only `lint`, `snapshot` and `render`.

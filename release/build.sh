@@ -9,7 +9,9 @@ angle=gl/vendor/win-x64
 out=out/release
 zip_tool=$(cygpath -u "$SYSTEMROOT")/System32/tar.exe
 [ -x "$zip_tool" ] || stop "$zip_tool is missing"
-quiet sh gl/fetch-angle.sh "$angle"
+recipe=gl/angle
+. "$recipe/record.sh"
+is_current_build "$angle" || stop "A release needs our own ANGLE files, made from the current recipe in $recipe. Run: sh gl/angle/build.sh"
 mkdir -p "$out"
 stage=$(mktemp -d "$out/stage.XXXXXX")
 trap 'rm -rf "$stage"' EXIT

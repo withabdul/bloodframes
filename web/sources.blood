@@ -154,7 +154,7 @@ fn too_many_fonts() -> str { "the fonts of the film need more than ${text.MOST_F
 
 fn try_font(store: media.assets.Store, mut fonts: text.FontSet, face: web.css.FontFace, url: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper } fails { media.Failure } {
     let path = store.locate("", url)?
-    let size = std.sys.Fs.stat(path)?.len catch { _ => 0 }
+    let size = std.sys.Fs.stat(path)?.len catch { _ => fail media.Failure { source: url.clone(), reason: "the font file could not be read" } }
     if size > text.MOST_FONT_BYTES { fail media.Failure { source: url.clone(), reason: too_many_fonts() } }
     let bytes = std.sys.Fs.read(path) catch { _ => fail media.Failure { source: url.clone(), reason: "the font file could not be read" } }
     let source = text.FaceSource { family: face.family.clone(), weight_min: face.weight_from, weight_max: face.weight_to, italic: face.italic }

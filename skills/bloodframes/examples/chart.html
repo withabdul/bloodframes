@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Rain in a year</title>
+  <style>
+    body, h1, p { margin: 0; }
+    #film { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: #f2f5f7; color: #16323f; font-family: Inter, sans-serif; }
+    canvas { position: absolute; left: 0; top: 0; }
+    .head { position: absolute; left: 140px; top: 90px; }
+    h1 { font-size: 92px; font-weight: 700; letter-spacing: -0.03em; }
+    .head p { margin-top: 16px; font-size: 36px; color: #4d6875; }
+  </style>
+</head>
+<body>
+<div id="film" data-composition-id="main" data-start="0" data-width="1920" data-height="1080" data-duration="6">
+  <canvas id="plot" width="1920" height="1080"></canvas>
+  <div class="head">
+    <h1>Four months bring most of the rain</h1>
+    <p>Rain in millimetres. The numbers are an example</p>
+  </div>
+</div>
+<script>
+  const MONTHS = [["Jan", 299], ["Feb", 300], ["Mar", 210], ["Apr", 147], ["May", 133], ["Jun", 83], ["Jul", 51], ["Aug", 43], ["Sep", 63], ["Oct", 112], ["Nov", 153], ["Dec", 198]];
+  const LEFT = 140, FLOOR = 940, WIDE = 1640, TALL = 560, MOST = 300;
+  const pen = document.getElementById("plot").getContext("2d");
+  const step = WIDE / MONTHS.length;
+
+  const between = (time, start, length) => Math.min(1, Math.max(0, (time - start) / length));
+  const easeOut = (k) => 1 - (1 - k) ** 4;
+  const wettest = new Set([...MONTHS].sort((a, b) => b[1] - a[1]).slice(0, 4).map((month) => month[0]));
+
+  function draw(time) {
+    pen.clearRect(0, 0, 1920, 1080);
+    const focus = between(time, 2.8, 0.6);
+    pen.textAlign = "center";
+    MONTHS.forEach(([name, rain], i) => {
+      const grown = easeOut(between(time, 0.3 + i * 0.08, 1));
+      const height = (rain / MOST) * TALL * grown;
+      const x = LEFT + i * step;
+      const middle = x + step / 2;
+      const isWet = wettest.has(name);
+      pen.globalAlpha = isWet ? 1 : 1 - focus * 0.7;
+      pen.fillStyle = isWet ? "#0b7fab" : "#7fb0c4";
+      pen.beginPath();
+      pen.roundRect(x + 14, FLOOR - height, step - 28, height, [12, 12, 0, 0]);
+      pen.fill();
+      pen.fillStyle = "#16323f";
+      pen.font = "500 32px Inter";
+      pen.fillText(name, middle, FLOOR + 52);
+      pen.globalAlpha *= between(time, 1 + i * 0.08, 0.4);
+      pen.font = "700 34px Inter";
+      pen.fillText(String(Math.round(rain * grown)), middle, FLOOR - height - 20);
+    });
+    pen.globalAlpha = 1;
+    pen.fillRect(LEFT, FLOOR, WIDE * easeOut(between(time, 0, 0.8)), 4);
+  }
+
+  window.addEventListener("hf-seek", (event) => draw(event.detail.time));
+</script>
+</body>
+</html>

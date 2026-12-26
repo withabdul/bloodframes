@@ -47,13 +47,15 @@ fn has_error(findings: [Finding]) -> bool {
     false
 }
 
+fn first_line(severity: Severity, code: str, message: str, file: str) -> Finding { Finding { severity, code: code.clone(), message: message.clone(), file: file.clone(), line: 1 } }
+
 pub fn keep_finding(mut findings: Vec<Finding>, move f: Finding) {
     if findings.len() < MOST_FINDINGS || (findings.len() > MOST_FINDINGS && f.severity == .Error && !has_error(findings)) {
         findings.push(move f)
         return
     }
     if findings.len() > MOST_FINDINGS { return }
-    findings.push(Finding { severity: .Warning, code: "many-findings", message: "Only the first $MOST_FINDINGS findings are shown", file: f.file.clone(), line: 1 })
+    findings.push(first_line(.Warning, "many-findings", "Only the first $MOST_FINDINGS findings are shown", f.file))
     if f.severity == .Error { findings.push(move f) }
 }
 

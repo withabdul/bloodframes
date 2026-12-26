@@ -38,6 +38,12 @@ fn film_rooms(film: web.picture.Rect) -> Rooms {
     Rooms { border: film, padding: film, content: film, edges: web.box.Sides {}, inner: web.box.Sides {}, radii: Radii { tl: sharp, tr: sharp, br: sharp, bl: sharp }, closed: true }
 }
 
+fn Rooms.hidden_edge(rooms: Rooms) -> Vec<web.picture.Step> {
+    if !rooms.closed || rooms.radii.is_sharp() || has_open_side(rooms.edges) { return rounded(rooms.border, rooms.radii) }
+    let half = shares(rooms.edges, 0.5)
+    rounded(inset(rooms.border, half), rooms.radii.inside(half))
+}
+
 fn paint_ground(s: Scene, mut w: Work, at: u64) needs { text.Shaper } {
     let style = s.style(at)
     if !style.visible { return }
@@ -178,6 +184,7 @@ fn paint_fills(s: Scene, mut w: Work, grounds: [web.style.Ground], rooms: Rooms,
         let clip = rooms.rect(ground.tile.clip)
         if is_empty(clip) { continue }
         if ground.fill is .Color(color) {
+            if words.is_empty() && ground.tile.clip == .Border { shape = rooms.hidden_edge() }
             if color.a > 0.0 { w.marks.push(.Fill { path: shape, paint: .Color(color), even_odd: false }) }
             continue
         }
@@ -249,6 +256,24 @@ fn ring_between(r: web.picture.Rect, radii: Radii, outer: web.box.Sides, inner: 
     out
 }
 
+fn has_open_side(widths: web.box.Sides) -> bool { widths.top <= 0.0 || widths.right <= 0.0 || widths.bottom <= 0.0 || widths.left <= 0.0 }
+
+fn border_strips(r: web.picture.Rect, widths: web.box.Sides) -> Vec<web.picture.Step> {
+    let top = std.f64.min(widths.top, r.h)
+    let bottom = std.f64.min(widths.bottom, r.h - top)
+    let left = std.f64.min(widths.left, r.w)
+    let right = std.f64.min(widths.right, r.w - left)
+    let tall = r.h - top - bottom
+    let out: Vec<web.picture.Step> = []
+    for strip in [
+        web.picture.Rect { h: top, ..r }
+        web.picture.Rect { y: r.y + r.h - bottom, h: bottom, ..r }
+        web.picture.Rect { y: r.y + top, w: left, h: tall, ..r }
+        web.picture.Rect { x: r.x + r.w - right, y: r.y + top, w: right, h: tall }
+    ] { if !is_empty(strip) { for step in rect_steps(strip) { out.push(step) } } }
+    out
+}
+
 fn border_marks(mut w: Work, line: web.style.Line, tint: web.style.Rgba, widths: web.box.Sides, r: web.picture.Rect, radii: Radii, side: u64, width: f64) {
     if tint.a <= 0.0 { return }
     let paint = web.picture.Paint.Color(tint)
@@ -258,6 +283,10 @@ fn border_marks(mut w: Work, line: web.style.Line, tint: web.style.Rgba, widths:
         return
     }
     if line == .Solid || line == .Double {
+        if radii.is_sharp() && has_open_side(widths) {
+            w.marks.push(.Fill { path: border_strips(r, widths), paint, even_odd: false })
+            return
+        }
         let ring = rounded(r, radii)
         let hole = inset(r, widths)
         if !is_empty(hole) { for step in rounded(hole, radii.inside(widths)) { ring.push(step) } }

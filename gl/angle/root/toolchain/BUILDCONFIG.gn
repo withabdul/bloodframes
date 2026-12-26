@@ -1,0 +1,45 @@
+target_os = "win"
+target_cpu = "x64"
+current_os = target_os
+current_cpu = target_cpu
+
+declare_args() {
+  is_debug = false
+  is_official_build = true
+  is_component_build = false
+  llvm = ""
+  msvc = ""
+  sdk = ""
+  sdk_version = ""
+}
+
+is_win = true
+is_clang = true
+is_android = false
+is_castos = false
+is_cfi = false
+is_chromeos = false
+is_fuchsia = false
+is_ios = false
+is_linux = false
+is_mac = false
+
+set_default_toolchain("//toolchain:clang_cl")
+
+common_configs = [ "//toolchain:compiler" ]
+
+set_defaults("source_set") {
+  configs = common_configs
+}
+
+set_defaults("static_library") {
+  configs = common_configs
+}
+
+set_defaults("shared_library") {
+  configs = common_configs + [ "//toolchain:linker" ]
+}
+
+set_defaults("executable") {
+  configs = common_configs + [ "//toolchain:linker" ]
+}

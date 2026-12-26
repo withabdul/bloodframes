@@ -360,3 +360,36 @@ test "the deepest allowed trees render on the main thread and on workers" {
         fonts.close()
     }
 }
+
+fn words(inner: str) -> str { "<svg id=a viewBox=\"0 0 100 60\"><text x=0 y=40 font-size=40>$inner</text></svg>" }
+
+test "opacity of an svg text part fades that part only" {
+    provide { text.Shaper } {
+        let place = [at("a", 0.0, 0.0, 100.0, 60.0)]
+        let full = dark_count(shown(words("<tspan>HH</tspan>"), place))
+        let half = dark_count(shown(words("H<tspan style=\"opacity:0\">H</tspan>"), place))
+        let nested = dark_count(shown(words("<tspan style=\"opacity:0\"><tspan>HH</tspan></tspan>"), place))
+        assert full > 100 && half * 2 > full * 8 / 10 && half * 2 < full * 12 / 10 && nested == 0
+    }
+}
+
+fn is_blank(img: canvas.Image, low: u64) -> bool {
+    for y in 0..low { for x in 0..img.w { if pixel(img, x, y) != (255, 255, 255) { return false } } }
+    true
+}
+
+test "a border with open sides covers only its own strips" {
+    let r = web.picture.Rect { x: 20.0, y: 5.0, w: 60.0, h: 40.0 }
+    let one = rect_steps(r).len()
+    for (widths, strips) in [(web.box.Sides { bottom: 4.0 }, 1u64), (web.box.Sides { bottom: 4.0, left: 4.0 }, 2), (web.box.Sides { top: 1.0, right: 90.0, bottom: 90.0 }, 2)] {
+        assert has_open_side(widths) && border_strips(r, widths).len() == one * strips
+    }
+    assert !has_open_side(web.box.Sides { top: 1.0, right: 1.0, bottom: 1.0, left: 1.0 })
+}
+
+test "the ground does not show around a round border" {
+    provide { text.Shaper } {
+        let ball = shown("<div id=b style=\"border-radius:50%;border:4px solid #fff;background:#00f\"></div>", [Spot { border: 4.0, ..at("b", 20.0, 5.0, 40.0, 40.0) }])
+        assert is_blank(ball, 9) && is_near(pixel(ball, 40, 25), 0, 0, 255)
+    }
+}

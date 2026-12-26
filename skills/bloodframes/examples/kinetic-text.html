@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Slow software</title>
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.1/dist/gsap.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.1/dist/SplitText.min.js"></script>
+  <style>
+    body, h1, h2, p { margin: 0; }
+    #film { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: #10231c; color: #eef3e6; font-family: Inter, sans-serif; }
+    .scene { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; padding: 0 140px; }
+    h1 { font-size: 190px; font-weight: 750; line-height: 1; letter-spacing: -0.045em; }
+    .count { background: #c9f26b; color: #10231c; }
+    .number { font-size: 420px; font-weight: 800; line-height: 1; letter-spacing: -0.05em; font-variant-numeric: tabular-nums; }
+    .number small { font-size: 0.35em; letter-spacing: -0.02em; }
+    .label { margin-top: 24px; font-size: 52px; }
+    .bar { position: absolute; left: 0; bottom: 0; width: 100%; height: 28px; background: #10231c; transform-origin: left; }
+    h2 { font-size: 150px; font-weight: 750; line-height: 1.08; letter-spacing: -0.04em; }
+    h2 em { font-style: normal; color: #c9f26b; }
+  </style>
+</head>
+<body>
+<div id="film" data-composition-id="main" data-start="0" data-width="1920" data-height="1080" data-duration="8">
+  <section id="claim" class="scene" data-start="0" data-duration="2.8">
+    <h1 id="words">Software should not make you wait.</h1>
+  </section>
+  <section id="count" class="scene count" data-start="2.5" data-duration="3">
+    <p class="number"><span id="value">0</span><small> ms</small></p>
+    <p class="label">from click to answer, for every page</p>
+    <div id="bar" class="bar"></div>
+  </section>
+  <section id="end" class="scene" data-start="count" data-duration="2.5">
+    <h2 id="close">Less waiting.<br><em>More doing.</em></h2>
+  </section>
+</div>
+<script>
+  gsap.registerPlugin(SplitText);
+  const tl = gsap.timeline({ paused: true });
+  const words = SplitText.create("#words", { type: "words" }).words;
+  const lines = SplitText.create("#close", { type: "lines" }).lines;
+
+  tl.from(words, { y: 120, opacity: 0, duration: 0.7, stagger: 0.09, ease: "power4.out" }, 0.1);
+  tl.fromTo("#count", { clipPath: "inset(100% 0% 0% 0%)" }, { clipPath: "inset(0% 0% 0% 0%)", duration: 0.5, ease: "power3.inOut" }, 2.5);
+
+  const shown = { value: 0 };
+  tl.to(shown, { value: 84, duration: 1.4, ease: "power2.out", onUpdate: () => {
+    document.getElementById("value").textContent = Math.round(shown.value);
+  } }, 2.9);
+  tl.fromTo("#bar", { scaleX: 0 }, { scaleX: 1, duration: 1.4, ease: "power2.out" }, 2.9);
+
+  tl.from(lines, { x: -80, opacity: 0, duration: 0.7, stagger: 0.25, ease: "power3.out" }, 5.6);
+
+  window.__timelines = window.__timelines || {};
+  window.__timelines["main"] = tl;
+</script>
+</body>
+</html>

@@ -128,22 +128,26 @@ test "paths, saved canvas states and page text count in the memory limit" {
         let board = "const c = document.createElement('canvas'); c.width = c.height = 8; document.getElementById('root').append(c); const x = c.getContext('2d');"
         for each in [
             ("const kept = []; for (let i = 0; i < 40; i++) { const p = new Path2D(); for (let k = 0; k < 200000; k++) p.lineTo(k, 1); kept.push(p); }", "out of memory")
-            ("$board const p = new Path2D(); for (let k = 0; k < 200000; k++) p.lineTo(k % 9, 1); for (let i = 0; i < 40; i++) { x.beginPath(); for (let k = 0; k < 200000; k++) x.lineTo(k % 9, i); x.getImageData(0, 0, 1, 1); }", "")
+            ("$board const p = new Path2D(); for (let k = 0; k < 200000; k++) p.lineTo(k % 9, 1); for (let i = 0; i < 40; i++) { x.beginPath(); for (let k = 0; k < 200000; k++) x.lineTo(k % 9, i); x.getImageData(0, 0, 1, 1); }", CLEAN)
             ("$board const dash = new Array(1000).fill(2); for (let i = 0; i < 20000; i++) { x.setLineDash(dash); x.save(); } x.getImageData(0, 0, 1, 1);", "memory")
             ("const text = 'a'.repeat(1000000); for (let i = 0; i < 60; i++) { const p = document.createElement('p'); p.style.display = 'none'; p.textContent = text + i; document.getElementById('root').append(p); if (p.matches('b')) break; }", "memory")
         ] {
             let s = small_film(each.0)
             defer s.close()
-            if !(if each.1.is_empty() { list(s) == CLEAN } else { list(s).contains(each.1) }) { assert "${each.0}: ${list(s)}" == "" }
+            assert list(s).contains(each.1)
         }
     }
 }
 
 test "a script cannot make more elements than the limit" {
     provide { std.sys.Host, text.Shaper, ScriptHost } {
-        let s = open_film(plain("", "document.getElementById('root').innerHTML = '<i></i>'.repeat(${web.dom.MOST_NODES});"))
+        let s = open_film(plain("", ""))
         defer s.close()
-        assert list(s).contains("too-many-elements")
+        let from = s.page.source.nodes.len()
+        for id in from..web.dom.MOST_NODES { s.add_node(id, .Text { value: "" }, 1) }
+        assert list(s) == CLEAN && s.page.source.nodes.len() == web.dom.MOST_NODES
+        s.add_node(web.dom.MOST_NODES, .Text { value: "" }, 1)
+        assert list(s).contains("too-many-elements") && s.engine.stopped
     }
 }
 
