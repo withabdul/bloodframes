@@ -1,0 +1,113 @@
+namespace canvas
+
+fn narrow(lo: f64, hi: f64, slope: f64, start: f64, limit: f64) -> (f64, f64) {
+    if std.f64.abs(slope) < 0.000000001 {
+        return if start > -0.5 && start < limit - 0.5 { (lo, hi) } else { (0.0, 0.0) }
+    }
+    let a = (-0.5 - start) / slope
+    let b = (limit - 0.5 - start) / slope
+    (std.f64.max(lo, std.f64.min(a, b)), std.f64.min(hi, std.f64.max(a, b)))
+}
+
+const LANES: u64 = 0x00ff00ff00ff00ff
+
+@inline(always)
+@overflow(wrap)
+fn spread(p: u32) -> u64 {
+    let v = p.to_u64()
+    ((v & 0xff00ff00) << 24) | (v & 0x00ff00ff)
+}
+
+@inline(always)
+@overflow(wrap)
+fn gather(v: u64) -> u32 { (((v >> 24) & 0xff00ff00) | (v & 0x00ff00ff)).to_u32() }
+
+@inline(always)
+@overflow(wrap)
+fn scale_lanes(v: u64, k: u64) -> u64 { ((v * k + 0x0080008000800080) >> 8) & LANES }
+
+@inline(always)
+@overflow(wrap)
+pub fn blend_pixel(p00: u32, p10: u32, p01: u32, p11: u32, fx: u64, fy: u64) -> u32 {
+    if p00 == p10 && p00 == p01 && p00 == p11 { return p00 }
+    let w11 = (fx * fy) >> 8
+    let sum = spread(p00) * (256 - fx - fy + w11) + spread(p10) * (fx - w11) + spread(p01) * (fy - w11) + spread(p11) * w11
+    gather(((sum + 0x0080008000800080) >> 8) & LANES)
+}
+
+@inline(always)
+@overflow(wrap)
+pub fn over(src: u32, dst: u32, alpha: u64) -> u32 {
+    if alpha == 256 && src >= 0xff000000 { return src }
+    let s = scale_lanes(spread(src), alpha)
+    let cover = s >> 48
+    gather(s + scale_lanes(spread(dst), 256 - cover - (cover >> 7)))
+}
+
+@inline(always)
+fn near(v: i64, limit: u64) -> u64 {
+    if v < 0 { return 0 }
+    let at = v.to_u64()
+    if at < limit { at } else { limit - 1 }
+}
+
+@overflow(wrap)
+fn draw_span(mut line: [u8], img: Image, from: u64, to: u64, start: Pt, step: Pt, alpha: u64) {
+    let u = (start.x * 65536.0).to_i64()
+    let v = (start.y * 65536.0).to_i64()
+    let du = (step.x * 65536.0).to_i64()
+    let dv = (step.y * 65536.0).to_i64()
+    u += du * from.to_i64()
+    v += dv * from.to_i64()
+    let px = img.px.view_of()
+    let stride = img.w * 4
+    for col in from..to {
+        let ix = u >> 16
+        let iy = v >> 16
+        let fx = ((u >> 8) & 255).to_u64()
+        let fy = ((v >> 8) & 255).to_u64()
+        let top = near(iy, img.h) * stride
+        let bottom = near(iy + 1, img.h) * stride
+        let left = near(ix, img.w) * 4
+        let right = near(ix + 1, img.w) * 4
+        let src = blend_pixel(
+            std.bytes.load_u32_le(px, top + left), std.bytes.load_u32_le(px, top + right),
+            std.bytes.load_u32_le(px, bottom + left), std.bytes.load_u32_le(px, bottom + right), fx, fy)
+        if src != 0 {
+            let dst = std.bytes.load_u32_le(line, col * 4)
+            std.bytes.store_u32_le_slice(mut line, col * 4, over(src, dst, alpha))
+        }
+        u += du
+        v += dv
+    }
+}
+
+pub fn Canvas.solid_row(c: Canvas, img: Image, x: f64, y: f64) -> u64 {
+    let m = c.state.m.then(Affine { e: x, f: y })
+    let covers = m.b == 0.0 && m.c == 0.0 && m.e <= 0.0 && m.e + m.a * img.w.to_f64() >= c.img.w.to_f64()
+    if !covers || c.state.alpha < 1.0 { return c.img.h }
+    to_edge(std.f64.ceil(m.f + m.d * (img.solid.to_f64() + 1.0)), 0, c.img.h)
+}
+
+pub fn Canvas.draw_image(mut c: Canvas, img: Image, x: f64, y: f64) {
+    let limit = c.img.h
+    c.draw_image_above(img, x, y, limit)
+}
+
+pub fn Canvas.draw_image_above(mut c: Canvas, img: Image, x: f64, y: f64, limit: u64) {
+    let inv = c.state.m.then(Affine { e: x, f: y }).inverse()
+    let alpha = (c.state.alpha * 256.0 + 0.5).to_u64()
+    let area = c.bounds()
+    let wide = c.img.w.to_f64()
+    let stride = c.img.w * 4
+    let empty = img.top.to_f64() - 1.0
+    for row in area.y0..std.num.min(limit, area.y1) {
+        let at = inv.apply(pt(0.5, row.to_f64() + 0.5))
+        let start = pt(at.x - 0.5, at.y - 0.5)
+        let (a, b) = narrow(area.x0.to_f64(), area.x1.to_f64(), inv.a, start.x, img.w.to_f64())
+        let (lo, hi) = narrow(a, b, inv.b, start.y, img.h.to_f64())
+        if hi <= lo || std.f64.max(start.y, start.y + inv.b * wide) < empty { continue }
+        draw_span(mut c.img.px[row * stride..(row + 1) * stride], img,
+            std.f64.ceil(lo).to_u64(), std.f64.ceil(hi).to_u64(), start, pt(inv.a, inv.b), alpha)
+    }
+}

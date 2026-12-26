@@ -1,0 +1,256 @@
+namespace canvas
+
+struct Mask { area: Region, cov: Vec<u8> }
+
+@derive(Copy)
+struct State { m: Affine = Affine {}, alpha: f64 = 1.0, soft: bool = false, clip: u64 = 0, clip_count: u64 = 0 }
+
+pub struct Canvas {
+    img: Image
+    state: State
+    saved: Vec<State>
+    clips: Vec<Mask>
+    path: Path
+    acc: Vec<f32>
+}
+
+pub fn Canvas.new(w: u64, h: u64) -> Canvas {
+    Canvas { img: Image.blank(w, h), state: State {}, saved: [], clips: [], path: Path.new(), acc: [] }
+}
+
+pub fn Canvas.into_image(move c: Canvas) -> Image { move c.img }
+
+pub fn Canvas.save(mut c: Canvas) {
+    c.state.clip_count = c.clips.len()
+    c.saved.push(c.state)
+}
+
+pub fn Canvas.restore(mut c: Canvas) {
+    if (try c.saved.pop()) is .Ok(state) {
+        c.state = state
+        c.clips.truncate(state.clip_count)
+    }
+}
+
+pub fn Canvas.set_alpha(mut c: Canvas, alpha: f64) { c.state.alpha = alpha }
+
+pub fn Canvas.set_soft_light(mut c: Canvas, on: bool) { c.state.soft = on }
+
+pub fn Canvas.alpha(c: Canvas) -> f64 { c.state.alpha }
+
+pub fn Canvas.transform(mut c: Canvas, m: Affine) { c.state.m = c.state.m.then(m) }
+
+pub fn Canvas.translate(mut c: Canvas, x: f64, y: f64) { c.transform(Affine { e: x, f: y }) }
+
+pub fn Canvas.scale(mut c: Canvas, x: f64, y: f64) { c.transform(Affine { a: x, d: y }) }
+
+pub fn Canvas.rotate(mut c: Canvas, rad: f64) {
+    let cos = std.f64.cos(rad)
+    let sin = std.f64.sin(rad)
+    c.transform(Affine { a: cos, b: sin, c: -sin, d: cos })
+}
+
+pub fn Canvas.begin(mut c: Canvas) { c.path.clear() }
+
+pub fn Canvas.move_to(mut c: Canvas, x: f64, y: f64) {
+    let at = c.state.m.apply(pt(x, y))
+    c.path.start(at)
+}
+
+pub fn Canvas.line_to(mut c: Canvas, x: f64, y: f64) {
+    let at = c.state.m.apply(pt(x, y))
+    if c.path.pts.is_empty() { c.path.start(at) } else { c.path.pts.push(at) }
+}
+
+pub fn Canvas.quad_to(mut c: Canvas, cx: f64, cy: f64, x: f64, y: f64) {
+    let mid = c.state.m.apply(pt(cx, cy))
+    let to = c.state.m.apply(pt(x, y))
+    c.path.quad(mid, to)
+}
+
+pub fn Canvas.cubic_to(mut c: Canvas, ax: f64, ay: f64, bx: f64, by: f64, x: f64, y: f64) {
+    let a = c.state.m.apply(pt(ax, ay))
+    let b = c.state.m.apply(pt(bx, by))
+    let to = c.state.m.apply(pt(x, y))
+    c.path.cubic(a, b, to)
+}
+
+pub fn Canvas.close(mut c: Canvas) {
+    let subpaths = c.path.starts.len()
+    if subpaths == 0 { return }
+    let first = c.path.pts[c.path.starts[subpaths - 1]]
+    c.path.pts.push(first)
+}
+
+pub fn Canvas.ellipse(mut c: Canvas, x: f64, y: f64, rx: f64, ry: f64, turn: f64, from: f64, to: f64) {
+    let radius = std.f64.max(rx, ry) * c.state.m.size()
+    let sweep = std.f64.abs(to - from)
+    let steps = std.f64.clamp(std.f64.ceil(sweep * std.f64.sqrt(radius) * 1.2), 3.0, 200.0).to_u64()
+    let cos = std.f64.cos(turn)
+    let sin = std.f64.sin(turn)
+    for i in 0..=steps {
+        let a = from + (to - from) * i.to_f64() / steps.to_f64()
+        let px = std.f64.cos(a) * rx
+        let py = std.f64.sin(a) * ry
+        c.line_to(x + px * cos - py * sin, y + px * sin + py * cos)
+    }
+}
+
+pub fn Canvas.arc(mut c: Canvas, x: f64, y: f64, r: f64, from: f64, to: f64) {
+    c.ellipse(x, y, r, r, 0.0, from, to)
+}
+
+pub fn Canvas.rect(mut c: Canvas, x: f64, y: f64, w: f64, h: f64) {
+    c.move_to(x, y)
+    c.line_to(x + w, y)
+    c.line_to(x + w, y + h)
+    c.line_to(x, y + h)
+    c.close()
+}
+
+pub fn Canvas.fill_rect(mut c: Canvas, color: Color, x: f64, y: f64, w: f64, h: f64) {
+    c.begin()
+    c.rect(x, y, w, h)
+    c.fill(color)
+}
+
+pub fn Canvas.stroke_rect(mut c: Canvas, color: Color, width: f64, x: f64, y: f64, w: f64, h: f64) {
+    let half = width * 0.5
+    c.begin()
+    c.rect(x - half, y - half, w + width, h + width)
+    c.rect(x + w - half, y + half, width - w, h - width)
+    c.fill(color)
+}
+
+pub fn Canvas.clear_rect(mut c: Canvas, x: u64, y: u64, w: u64, h: u64) {
+    for row in y..y + h {
+        for col in x..x + w { c.img.px.put_u32_le((row * c.img.w + col) * 4, 0) }
+    }
+}
+
+pub fn Canvas.round_rect(mut c: Canvas, x: f64, y: f64, w: f64, h: f64, top: f64, bottom: f64) {
+    let q = std.f64.PI * 0.5
+    c.begin()
+    c.arc(x + top, y + top, top, q * 2.0, q * 3.0)
+    c.arc(x + w - top, y + top, top, q * 3.0, q * 4.0)
+    c.arc(x + w - bottom, y + h - bottom, bottom, 0.0, q)
+    c.arc(x + bottom, y + h - bottom, bottom, q, q * 2.0)
+    c.close()
+}
+
+fn Canvas.bounds(c: Canvas) -> Region {
+    if c.state.clip > 0 { c.clips[c.state.clip - 1].area } else { Region { x0: 0, y0: 0, x1: c.img.w, y1: c.img.h } }
+}
+
+fn paint_region(mut c: Canvas, r: Region, color: Color) {
+    let soft = c.state.soft
+    let tint = if soft { soft_table(color) } else { [] }
+    let alpha = (c.state.alpha * 65536.0).to_f32()
+    let stride = r.x1 - r.x0 + 2
+    let clip = c.state.clip
+    for y in r.y0..r.y1 {
+        let sum: f32 = 0.0
+        let base = (y - r.y0) * stride
+        for x in r.x0..r.x1 {
+            let k = base + x - r.x0
+            sum += c.acc[k]
+            c.acc[k] = 0.0
+            let cover = if sum < 0.0 { -sum } else { sum }
+            if cover < 0.002 { continue }
+            if cover > 1.0 { cover = 1.0 }
+            let a = (cover * alpha).to_u32()
+            if clip > 0 {
+                let mask = c.clips.get_view(clip - 1)
+                if mask is .Some(m) {
+                    let at = (y - m.area.y0) * (m.area.x1 - m.area.x0) + x - m.area.x0
+                    a = a * m.cov[at].to_u32() / 255
+                }
+            }
+            if a == 0 { continue }
+            let i = (y * c.img.w + x) * 4
+            let ink = if soft {
+                Color { b: tint[c.img.px[i].to_u64()], g: tint[256 + c.img.px[i + 1].to_u64()], r: tint[512 + c.img.px[i + 2].to_u64()] }
+            } else { color }
+            c.img.px[i] = mix_channel(ink.b.to_u32(), c.img.px[i], a)
+            c.img.px[i + 1] = mix_channel(ink.g.to_u32(), c.img.px[i + 1], a)
+            c.img.px[i + 2] = mix_channel(ink.r.to_u32(), c.img.px[i + 2], a)
+            c.img.px[i + 3] = mix_channel(255, c.img.px[i + 3], a)
+        }
+        c.acc[base + stride - 2] = 0.0
+        c.acc[base + stride - 1] = 0.0
+    }
+}
+
+fn paint_path(mut c: Canvas, path: Path, color: Color) {
+    let limit = c.bounds()
+    if path_region(path, limit) is .Some(r) {
+        accumulate_path(mut c.acc, r, path)
+        paint_region(mut c, r, color)
+    }
+}
+
+pub fn Canvas.fill(mut c: Canvas, color: Color) {
+    let path = std.mem.replace(mut c.path, Path.new())
+    paint_path(mut c, path, color)
+    c.path = move path
+}
+
+pub fn Canvas.clip(mut c: Canvas) {
+    let limit = c.bounds()
+    let path = std.mem.replace(mut c.path, Path.new())
+    let r = path_region(path, limit) ?? Region { x0: limit.x0, y0: limit.y0, x1: limit.x0, y1: limit.y0 }
+    let w = r.x1 - r.x0
+    let cov = Vec.filled<u8>(w * (r.y1 - r.y0), 0)
+    if w > 0 {
+        accumulate_path(mut c.acc, r, path)
+        for y in r.y0..r.y1 {
+            let sum: f32 = 0.0
+            let base = (y - r.y0) * (w + 2)
+            for x in 0..w {
+                sum += c.acc[base + x]
+                c.acc[base + x] = 0.0
+                let cover = if sum < 0.0 { -sum } else { sum }
+                let level = (std.f32.min(cover, 1.0) * 255.0 + 0.5).to_u32()
+                if c.state.clip > 0 && level > 0 {
+                    let outer = c.clips[c.state.clip - 1].area
+                    let at = (y - outer.y0) * (outer.x1 - outer.x0) + r.x0 + x - outer.x0
+                    level = level * c.clips[c.state.clip - 1].cov[at].to_u32() / 255
+                }
+                cov[(y - r.y0) * w + x] = level.to_u8()
+            }
+            c.acc[base + w] = 0.0
+            c.acc[base + w + 1] = 0.0
+        }
+    }
+    c.clips.push(Mask { area: r, cov: move cov })
+    c.state.clip = c.clips.len()
+    c.path = move path
+}
+
+pub fn Canvas.stroke(mut c: Canvas, color: Color, width: f64) {
+    let out = outline_stroke(c.path, width * c.state.m.size() * 0.5, true)
+    paint_path(mut c, out, color)
+}
+
+pub fn Canvas.stroke_flat(mut c: Canvas, color: Color, width: f64) {
+    let out = outline_stroke(c.path, width * c.state.m.size() * 0.5, false)
+    paint_path(mut c, out, color)
+}
+
+pub fn Canvas.vertical_gradient(mut c: Canvas, height: f64, stops: [(f64, Color)]) {
+    for y in 0..std.num.min(height.to_u64(), c.img.h) {
+        let p = (y.to_f64() + 0.5) / height
+        let k: u64 = 1
+        while k + 1 < stops.len() && stops[k].0 < p { k += 1 }
+        let (from, a) = stops[k - 1]
+        let (to, b) = stops[k]
+        let color = mix(a, b, std.f64.clamp((p - from) / (to - from), 0.0, 1.0))
+        for x in 0..c.img.w {
+            let i = (y * c.img.w + x) * 4
+            c.img.px[i] = color.b
+            c.img.px[i + 1] = color.g
+            c.img.px[i + 2] = color.r
+            c.img.px[i + 3] = 255
+        }
+    }
+}

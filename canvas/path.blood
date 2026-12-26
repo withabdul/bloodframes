@@ -1,0 +1,57 @@
+namespace canvas
+
+pub struct Path { pts: Vec<Pt>, starts: Vec<u64> }
+
+pub fn Path.new() -> Path { Path { pts: [], starts: [] } }
+
+fn Path.clear(mut p: Path) {
+    p.pts.clear()
+    p.starts.clear()
+}
+
+pub fn Path.start(mut p: Path, at: Pt) {
+    p.starts.push(p.pts.len())
+    p.pts.push(at)
+}
+
+fn curve_steps(deviation: f64) -> u64 {
+    std.f64.clamp(std.f64.ceil(std.f64.sqrt(deviation * 12.0)), 1.0, 96.0).to_u64()
+}
+
+fn bend(a: Pt, b: Pt, d: Pt) -> f64 {
+    let x = a.x - 2.0 * b.x + d.x
+    let y = a.y - 2.0 * b.y + d.y
+    std.f64.sqrt(x * x + y * y)
+}
+
+pub fn Path.quad(mut p: Path, mid: Pt, to: Pt) {
+    if p.pts.is_empty() { p.start(mid) }
+    let from = p.pts[p.pts.len() - 1]
+    let steps = curve_steps(bend(from, mid, to) * 0.25)
+    for i in 1..=steps {
+        let t = i.to_f64() / steps.to_f64()
+        let u = 1.0 - t
+        p.pts.push(pt(
+            u * u * from.x + 2.0 * u * t * mid.x + t * t * to.x,
+            u * u * from.y + 2.0 * u * t * mid.y + t * t * to.y,
+        ))
+    }
+}
+
+pub fn Path.cubic(mut path: Path, a: Pt, b: Pt, to: Pt) {
+    if path.pts.is_empty() { path.start(a) }
+    let p = path.pts[path.pts.len() - 1]
+    let steps = curve_steps(std.f64.max(bend(p, a, b), bend(a, b, to)) * 0.75)
+    for i in 1..=steps {
+        let t = i.to_f64() / steps.to_f64()
+        let u = 1.0 - t
+        let k0 = u * u * u
+        let k1 = 3.0 * u * u * t
+        let k2 = 3.0 * u * t * t
+        let k3 = t * t * t
+        path.pts.push(pt(
+            k0 * p.x + k1 * a.x + k2 * b.x + k3 * to.x,
+            k0 * p.y + k1 * a.y + k2 * b.y + k3 * to.y,
+        ))
+    }
+}

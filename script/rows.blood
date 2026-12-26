@@ -1,0 +1,68 @@
+namespace script
+
+fn clean(text: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    for i in 0..text.len() {
+        if text.byte(i) != FIELD && text.byte(i) != RECORD { continue }
+        out.push(text[from..i])
+        from = i + 1
+    }
+    out.push(text[from..text.len()])
+    out
+}
+
+fn push_rows(mut out: str, document: web.dom.Document, order: [u64], top: Option<u64>) {
+    for node in order {
+        let n = document.nodes[node]
+        let parent = if n.parent is .Some(p) && top != .Some(p) { "$p" } else { "" }
+        if !out.is_empty() && !out.ends_with("\u{1d}") { out.push("\u{1e}") }
+        match n.kind {
+            .Text { value } => out.push("t\u{1f}$node\u{1f}${n.line}\u{1f}$parent\u{1f}${clean(value)}")
+            .Element { tag, attrs } => {
+                out.push("e\u{1f}$node\u{1f}${n.line}\u{1f}$parent\u{1f}$tag")
+                for attr in attrs { out.push("\u{1f}${clean(attr.name)}\u{1f}${clean(attr.value)}") }
+            }
+        }
+    }
+}
+
+fn Scripted.opening(s: Scripted) -> str {
+    let width: u64 = 0
+    let height: u64 = 0
+    let id = ""
+    let end = 0.0
+    if s.page.clock.composition is .Some(c) {
+        width = c.width
+        height = c.height
+        id = c.id.clone()
+        end = c.duration ?? 0.0
+    }
+    let out = "${s.page.file}\u{1f}$width\u{1f}$height\u{1f}$id\u{1f}$end\u{1d}"
+    push_rows(mut out, s.page.source, s.page.source.in_order(), .None)
+    out
+}
+
+fn Scripted.fragment(mut s: Scripted, html: str) -> str {
+    let parsed = web.markup.parse("<html><body><div>$html</div></body></html>", s.page.file)
+    let d = parsed.document
+    let holder: Option<u64> = .None
+    let order: Vec<u64> = []
+    for node in d.in_order() {
+        if holder is .Some(top) {
+            if within(d, node, top) { order.push(node) }
+        } else if d.tag(node) == "div" { holder = .Some(node) }
+    }
+    let out = ""
+    push_rows(mut out, d, order, holder)
+    out
+}
+
+fn within(d: web.dom.Document, node: u64, top: u64) -> bool {
+    let at = d.nodes[node].parent
+    while at is .Some(above) {
+        if above == top { return true }
+        at = d.nodes[above].parent
+    }
+    false
+}

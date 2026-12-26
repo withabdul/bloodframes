@@ -1,0 +1,41 @@
+namespace canvas
+
+@derive(Copy)
+pub struct Pt { x: f64, y: f64 }
+
+@derive(Copy)
+pub struct Affine { a: f64 = 1.0, b: f64 = 0.0, c: f64 = 0.0, d: f64 = 1.0, e: f64 = 0.0, f: f64 = 0.0 }
+
+@derive(Copy)
+pub struct Region { x0: u64, y0: u64, x1: u64, y1: u64 }
+
+pub fn pt(x: f64, y: f64) -> Pt { Pt { x, y } }
+
+pub fn Affine.then(m: Affine, n: Affine) -> Affine {
+    Affine {
+        a: m.a * n.a + m.c * n.b
+        b: m.b * n.a + m.d * n.b
+        c: m.a * n.c + m.c * n.d
+        d: m.b * n.c + m.d * n.d
+        e: m.a * n.e + m.c * n.f + m.e
+        f: m.b * n.e + m.d * n.f + m.f
+    }
+}
+
+pub fn Affine.apply(m: Affine, p: Pt) -> Pt {
+    Pt { x: m.a * p.x + m.c * p.y + m.e, y: m.b * p.x + m.d * p.y + m.f }
+}
+
+pub fn Affine.inverse(m: Affine) -> Affine {
+    let det = m.a * m.d - m.b * m.c
+    Affine {
+        a: m.d / det
+        b: -m.b / det
+        c: -m.c / det
+        d: m.a / det
+        e: (m.c * m.f - m.d * m.e) / det
+        f: (m.b * m.e - m.a * m.f) / det
+    }
+}
+
+pub fn Affine.size(m: Affine) -> f64 { std.f64.sqrt(std.f64.abs(m.a * m.d - m.b * m.c)) }

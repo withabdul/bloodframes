@@ -1,0 +1,185 @@
+namespace web.css
+
+fn put_length(mut target: web.style.Length, value: str, units: Units, can_auto: bool, can_shrink: bool) -> bool {
+    let found = if value == "none" && can_auto { Option.Some(web.style.Length.Auto) } else { length(value, units) }
+    let .Some(v) = found else { return false }
+    match v {
+        .Auto => { if !can_auto { return false } }
+        .Px(n) | .Percent(n) => { if n < 0.0 && !can_shrink { return false } }
+        .Calc { .. } => {}
+    }
+    target = v
+    true
+}
+
+fn Draft.set_box(mut d: Draft, name: str, value: str, units: Units) -> Option<bool> {
+    if index_in(SIDES, name) is .Some(i) {
+        let v = web.style.Length.Auto
+        let ok = put_length(mut v, value, units, true, true)
+        if ok { put_edge(mut d.style.inset, i, v) }
+        return .Some(ok)
+    }
+    if side_of(name, "margin-", "") is .Some(i) {
+        let v = web.style.Length.Auto
+        let ok = put_length(mut v, value, units, true, true)
+        if ok { put_edge(mut d.style.margin, i, v) }
+        return .Some(ok)
+    }
+    if side_of(name, "padding-", "") is .Some(i) {
+        let v = web.style.Length.Auto
+        let ok = put_length(mut v, value, units, false, false)
+        if ok { put_edge(mut d.style.padding, i, v) }
+        return .Some(ok)
+    }
+    if corner_of(name) is .Some(i) {
+        let v = web.style.Length.Auto
+        let ok = put_length(mut v, value, units, false, false)
+        if ok { put_corner(mut d.style.radius, i, v) }
+        return .Some(ok)
+    }
+    if side_of(name, "border-", "-width") is .Some(i) {
+        let .Some(v) = border_width(lower(value), units) else { return .Some(false) }
+        if v < 0.0 { return .Some(false) }
+        put_edge(mut d.style.border, i, .Px(v))
+        return .Some(true)
+    }
+    if side_of(name, "border-", "-style") is .Some(i) {
+        let .Some(solid) = border_line(lower(value)) else { return .Some(false) }
+        d.border_solid[i] = solid
+        return .Some(true)
+    }
+    if side_of(name, "border-", "-color") is .Some(i) {
+        if lower(value) == "currentcolor" {
+            d.border_colored[i] = false
+            return .Some(true)
+        }
+        let .Some(tint) = color(value, d.style.color) else { return .Some(false) }
+        put_edge_color(mut d.style.border_colors, i, tint)
+        d.border_colored[i] = true
+        return .Some(true)
+    }
+    match name {
+        "width" => .Some(put_length(mut d.style.width, value, units, value == "auto", false))
+        "height" => .Some(put_length(mut d.style.height, value, units, value == "auto", false))
+        "min-width" => .Some(put_length(mut d.style.min_width, value, units, value == "auto", false))
+        "min-height" => .Some(put_length(mut d.style.min_height, value, units, value == "auto", false))
+        "max-width" => .Some(put_length(mut d.style.max_width, value, units, value == "none", false))
+        "max-height" => .Some(put_length(mut d.style.max_height, value, units, value == "none", false))
+        "row-gap" => .Some(put_length(mut d.style.row_gap, if value == "normal" { "0" } else { value.clone() }, units, false, false))
+        "column-gap" => .Some(put_length(mut d.style.column_gap, if value == "normal" { "0" } else { value.clone() }, units, false, false))
+        "flex-basis" => .Some(put_length(mut d.style.basis, value, units, value == "auto", false))
+        _ => .None
+    }
+}
+
+fn alignment(value: str) -> Option<web.style.Align> {
+    .Some(match value {
+        "auto" => .Auto
+        "flex-start" | "start" | "left" => .Start
+        "center" => .Center
+        "flex-end" | "end" | "right" => .End
+        "stretch" => .Stretch
+        "baseline" => .Baseline
+        "space-between" => .SpaceBetween
+        "space-around" => .SpaceAround
+        "space-evenly" => .SpaceEvenly
+        _ => return .None
+    })
+}
+
+fn put_align(mut target: web.style.Align, value: str, normal: web.style.Align) -> bool {
+    if value == "normal" {
+        target = normal
+        return true
+    }
+    let .Some(found) = alignment(value) else { return false }
+    let spaced = found == .SpaceBetween || found == .SpaceAround || found == .SpaceEvenly
+    let for_content = normal == .Start
+    if spaced && !for_content { return false }
+    if found == .Auto && normal != .Auto { return false }
+    target = found
+    true
+}
+
+fn whole(value: str) -> Option<i64> {
+    let .Some(v) = number(value) else { return .None }
+    if v != std.f64.trunc(v) || std.f64.abs(v) > 1_000_000_000.0 { return .None }
+    .Some(v.to_i64())
+}
+
+fn Draft.set_arrangement(mut d: Draft, name: str, value: str, units: Units) -> Option<bool> {
+    match name {
+        "display" => {
+            d.style.display = match value {
+                "none" => .None
+                "block" | "list-item" | "flow-root" => .Block
+                "inline" => .Inline
+                "inline-block" => .InlineBlock
+                "flex" => .Flex
+                "grid" => .Grid
+                _ => return .Some(false)
+            }
+        }
+        "position" => {
+            d.style.position = match value {
+                "static" => .Static
+                "relative" => .Relative
+                "absolute" => .Absolute
+                _ => return .Some(false)
+            }
+        }
+        "visibility" => {
+            if value != "visible" && value != "hidden" { return .Some(false) }
+            d.style.visible = value == "visible"
+        }
+        "z-index" => {
+            if value == "auto" {
+                d.style.z_index = .None
+                return .Some(true)
+            }
+            let .Some(v) = whole(value) else { return .Some(false) }
+            d.style.z_index = .Some(v)
+        }
+        "isolation" => {
+            if value != "auto" && value != "isolate" { return .Some(false) }
+            d.style.isolate = value == "isolate"
+        }
+        "box-sizing" => {
+            if value != "border-box" && value != "content-box" { return .Some(false) }
+            d.style.border_box = value == "border-box"
+        }
+        "overflow" => {
+            if value != "hidden" && value != "clip" && value != "visible" { return .Some(false) }
+            d.style.clip = value != "visible"
+        }
+        "flex-direction" => {
+            d.style.direction = match value {
+                "row" => .Row
+                "row-reverse" => .RowReverse
+                "column" => .Column
+                "column-reverse" => .ColumnReverse
+                _ => return .Some(false)
+            }
+        }
+        "flex-wrap" => {
+            if value != "wrap" && value != "nowrap" { return .Some(false) }
+            d.style.wrap = value == "wrap"
+        }
+        "justify-content" => return .Some(put_align(mut d.style.justify, value, .Start))
+        "align-content" => {
+            if value == "normal" || value == "stretch" { d.style.align_content = .Stretch } else { return .Some(put_align(mut d.style.align_content, value, .Start)) }
+        }
+        "align-items" => return .Some(put_align(mut d.style.align_items, value, .Stretch))
+        "justify-items" => return .Some(put_align(mut d.style.justify_items, value, .Stretch))
+        "align-self" => return .Some(put_align(mut d.style.align_self, value, .Auto))
+        "justify-self" => return .Some(put_align(mut d.style.justify_self, value, .Auto))
+        "flex-grow" => return .Some(put_size(mut d.style.grow, plain_number(value, units)))
+        "flex-shrink" => return .Some(put_size(mut d.style.shrink, plain_number(value, units)))
+        "order" => {
+            let .Some(v) = whole(value) else { return .Some(false) }
+            d.style.order = v
+        }
+        _ => return .None
+    }
+    .Some(true)
+}

@@ -1,0 +1,52 @@
+namespace canvas
+
+pub struct Image { w: u64, h: u64, px: Vec<u8>, top: u64 = 0, solid: u64 = 0 }
+
+pub fn Image.blank(w: u64, h: u64) -> Image { Image { w, h, px: Vec.filled<u8>(w * h * 4, 0), solid: h } }
+
+fn Image.row_is(img: Image, y: u64, opaque: bool) -> bool {
+    let row = img.px[y * img.w * 4..(y + 1) * img.w * 4]
+    for x in 0..img.w {
+        let p = std.bytes.load_u32_le(row, x * 4)
+        if opaque && p < 0xff000000 { return false }
+        if !opaque && p != 0 { return false }
+    }
+    true
+}
+
+pub fn Image.measure(mut img: Image) {
+    img.top = 0
+    while img.top < img.h && img.row_is(img.top, false) { img.top += 1 }
+    img.solid = img.h
+    while img.solid > img.top && img.row_is(img.solid - 1, true) { img.solid -= 1 }
+}
+
+fn blur_pass(src: Vec<f32>, w: u64, h: u64, radius: u64) -> Vec<f32> {
+    let out = Vec.filled<f32>(w * h, 0.0)
+    let scale = 1.0 / (radius * 2 + 1).to_f32()
+    for y in 0..h {
+        let sum: f32 = 0.0
+        for x in 0..(w + radius) {
+            if x < w { sum += src[y * w + x] }
+            if x > radius * 2 { sum -= src[y * w + x - radius * 2 - 1] }
+            if x >= radius { out[(x - radius) * h + y] = sum * scale }
+        }
+    }
+    out
+}
+
+pub fn Image.blur(img: Image, sigma: f64) -> Image {
+    let radius = std.f64.round(sigma * 0.94).to_u64()
+    if radius == 0 { return Image { w: img.w, h: img.h, px: img.px.clone(), top: img.top, solid: img.solid } }
+    let out = Image.blank(img.w, img.h)
+    for ch in 0..4u64 {
+        let plane = Vec.with_capacity<f32>(img.w * img.h)
+        for i in 0..(img.w * img.h) { plane.push(img.px[i * 4 + ch].to_f32()) }
+        for _ in 0..3u64 {
+            let turned = blur_pass(plane, img.w, img.h, radius)
+            plane = blur_pass(turned, img.h, img.w, radius)
+        }
+        for i in 0..(img.w * img.h) { out.px[i * 4 + ch] = (std.f32.clamp(plane[i], 0.0, 255.0) + 0.5).to_u8() }
+    }
+    out
+}

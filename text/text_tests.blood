@@ -17,6 +17,10 @@ fn broken(set: FontSet, value: str, width: f64, mode: web.style.WhiteSpace) -> s
     std.text.join(rows, "|")
 }
 
+fn measure(set: FontSet, value: str, style: TextStyle) -> f64 needs { Shaper } {
+    Paragraph.new(set, [Item.Text { value: value.clone(), style: style.clone() }], .Pre).max_content()
+}
+
 fn tiny(set: FontSet, value: str) -> f64 needs { Shaper } { measure(set, value, look(["Tiny"], 2048.0)) }
 
 test "advances and kerning match the font tables" {

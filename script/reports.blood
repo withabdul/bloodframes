@@ -1,0 +1,28 @@
+namespace script
+
+fn Scripted.take_reports(mut s: Scripted) needs { std.sys.Env, std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } {
+    s.read_reports(s.run(.Call, "", "takeReports"))
+}
+
+fn Scripted.read_reports(mut s: Scripted, rows: str) {
+    if rows.is_empty() { return }
+    for row in fields(rows, RECORD) {
+        let parts = fields(row, FIELD)
+        if parts.len() != 5 { continue }
+        s.note(if parts[0] == "error" { .Error } else { .Warning }, parts[1], parts[2], parts[3].clone(), id_of(parts[4]))
+    }
+}
+
+fn steady(message: str) -> str {
+    for i in 0..message.len() { if web.css.is_digit(message.byte(i)) { return message[0..i].clone() } }
+    message.clone()
+}
+
+fn Scripted.note(mut s: Scripted, severity: web.dom.Severity, code: str, message: str, file: str, line: u64) {
+    if s.seen.insert("$code|$file|$line|${steady(message)}") { s.report.add(severity, code, message, file, line) }
+}
+
+fn Scripted.take_page_findings(mut s: Scripted) {
+    let fresh = std.mem.take(mut s.page.findings)
+    for f in fresh { s.note(f.severity, f.code, f.message, f.file.clone(), f.line) }
+}

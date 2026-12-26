@@ -1,0 +1,39 @@
+namespace canvas
+
+@derive(Copy, Eq, Show)
+pub struct Color { r: u8, g: u8, b: u8 }
+
+pub fn rgb(hex: u32) -> Color {
+    Color { r: ((hex >> 16) & 255).to_u8(), g: ((hex >> 8) & 255).to_u8(), b: (hex & 255).to_u8() }
+}
+
+@overflow(wrap)
+fn mix_channel(src: u32, dst: u8, a: u32) -> u8 {
+    ((src * a + dst.to_u32() * (65536 - a) + 32768) >> 16).to_u8()
+}
+
+pub fn soft_light(under: f64, over: f64) -> f64 {
+    if over <= 0.5 { return under - (1.0 - 2.0 * over) * under * (1.0 - under) }
+    let d = if under <= 0.25 { ((16.0 * under - 12.0) * under + 4.0) * under } else { std.f64.sqrt(under) }
+    under + (2.0 * over - 1.0) * (d - under)
+}
+
+fn blend_row(mut out: Vec<u8>, over: f64, alpha: f64, soft: bool) {
+    for i in 0..256u64 {
+        let under = i.to_f64() / 255.0
+        let top = if soft { soft_light(under, over) } else { over }
+        out.push(((under + (top - under) * alpha) * 255.0 + 0.5).to_u8())
+    }
+}
+
+fn soft_table(color: Color) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(768)
+    for channel in [color.b, color.g, color.r] { blend_row(mut out, channel.to_f64() / 255.0, 1.0, true) }
+    out
+}
+
+fn mix_byte(a: u8, b: u8, k: f64) -> u8 { (a.to_f64() + (b.to_f64() - a.to_f64()) * k + 0.5).to_u8() }
+
+pub fn mix(a: Color, b: Color, k: f64) -> Color {
+    Color { r: mix_byte(a.r, b.r, k), g: mix_byte(a.g, b.g, k), b: mix_byte(a.b, b.b, k) }
+}

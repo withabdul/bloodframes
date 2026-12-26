@@ -1,0 +1,66 @@
+namespace canvas
+
+@overflow(wrap)
+fn luma_row(px: [u8], mut out: [u8]) {
+    for x in 0..out.len() {
+        let p = std.bytes.load_u32_le(px, x * 4)
+        let y = 11966 * ((p >> 16) & 255) + 40254 * ((p >> 8) & 255) + 4064 * (p & 255) + 1081344
+        out[x] = (y >> 16).to_u8()
+    }
+}
+
+@overflow(wrap)
+fn chroma_row(above: [u8], below: [u8], mut out: [u8]) {
+    for x in 0..(out.len() / 2) {
+        let i = x * 8
+        let a = std.bytes.load_u32_le(above, i)
+        let b = std.bytes.load_u32_le(above, i + 4)
+        let d = std.bytes.load_u32_le(below, i)
+        let e = std.bytes.load_u32_le(below, i + 4)
+        let rb = (a & 0xff00ff) + (b & 0xff00ff) + (d & 0xff00ff) + (e & 0xff00ff)
+        let green = (((a >> 8) & 255) + ((b >> 8) & 255) + ((d >> 8) & 255) + ((e >> 8) & 255)).to_i32()
+        let red = (rb >> 16).to_i32()
+        let blue = (rb & 0xffff).to_i32()
+        out[x * 2] = ((28784 * blue - 6596 * red - 22188 * green + 33685504) >> 18).to_u8()
+        out[x * 2 + 1] = ((28784 * red - 26145 * green - 2639 * blue + 33685504) >> 18).to_u8()
+    }
+}
+
+fn write_luma(px: [u8], w: u64, from: u64, to: u64, mut out: [u8]) {
+    for y in from..to { luma_row(px[y * w * 4..(y + 1) * w * 4], mut out[(y - from) * w..(y - from + 1) * w]) }
+}
+
+fn write_chroma(px: [u8], w: u64, from: u64, to: u64, mut out: [u8]) {
+    for y in from..to {
+        let top = y * 2 * w * 4
+        let mid = top + w * 4
+        chroma_row(px[top..mid], px[mid..mid + w * 4], mut out[(y - from) * w..(y - from + 1) * w])
+    }
+}
+
+pub fn nv12(px: [u8], w: u64, h: u64) -> Vec<u8> {
+    let out = Vec.filled<u8>(w * h * 3 / 2, 0)
+    write_luma(px, w, 0, h, mut out[0..w * h])
+    write_chroma(px, w, 0, h / 2, mut out[w * h..w * h * 3 / 2])
+    out
+}
+
+pub fn nv12_bands(px: [u8], w: u64, h: u64) -> Vec<Vec<u8>> needs { std.tasks.Tasks } {
+    let half = h / 2
+    let parts: [u64; 12] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    std.tasks.par_map(parts, { i =>
+        if i < 8 {
+            let from = h * i / 8
+            let to = h * (i + 1) / 8
+            let out = Vec.filled<u8>((to - from) * w, 0)
+            write_luma(px, w, from, to, mut out)
+            out
+        } else {
+            let from = half * (i - 8) / 4
+            let to = half * (i - 7) / 4
+            let out = Vec.filled<u8>((to - from) * w, 0)
+            write_chroma(px, w, from, to, mut out)
+            out
+        }
+    })
+}

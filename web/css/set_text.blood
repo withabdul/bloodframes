@@ -1,0 +1,116 @@
+namespace web.css
+
+fn font_size(value: str, units: Units) -> Option<f64> {
+    let named: Option<f64> = match value {
+        "xx-small" => .Some(9.0)
+        "x-small" => .Some(10.0)
+        "small" => .Some(13.0)
+        "medium" => .Some(16.0)
+        "large" => .Some(18.0)
+        "x-large" => .Some(24.0)
+        "xx-large" => .Some(32.0)
+        "smaller" => .Some(units.em / 1.2)
+        "larger" => .Some(units.em * 1.2)
+        _ => .None
+    }
+    if named.is_some() { return named }
+    let .Some(size) = length(value, units) else { return .None }
+    match size {
+        .Px(v) => .Some(v)
+        .Percent(p) => .Some(units.em * p / 100.0)
+        .Calc { px, percent } => .Some(px + units.em * percent / 100.0)
+        .Auto => .None
+    }
+}
+
+fn Draft.set_text(mut d: Draft, name: str, value: str, units: Units) -> Option<bool> {
+    let word = lower(value)
+    match name {
+        "color" | "-webkit-text-fill-color" => {
+            let .Some(tint) = color(value, d.style.color) else { return .Some(false) }
+            d.style.color = tint
+        }
+        "font-size" => return .Some(put_size(mut d.style.font_size, font_size(word, units)))
+        "font-weight" => {
+            let weight: Option<f64> = match word {
+                "normal" => .Some(400.0)
+                "bold" => .Some(700.0)
+                _ => number(word)
+            }
+            let .Some(v) = weight else { return .Some(false) }
+            if v < 1.0 || v > 1000.0 { return .Some(false) }
+            d.style.font_weight = v.to_u64()
+        }
+        "font-style" => {
+            if word != "normal" && word != "italic" && word != "oblique" { return .Some(false) }
+            d.style.italic = word != "normal"
+        }
+        "font-family" => {
+            let families = [unquote(part) for part in split_top(value, COMMA) if !part.is_empty()]
+            if families.is_empty() { return .Some(false) }
+            d.style.font_family = move families
+        }
+        "line-height" => {
+            if word == "normal" {
+                d.line_factor = .None
+                d.style.line_height = .None
+                return .Some(true)
+            }
+            if plain_number(word, units) is .Some(factor) {
+                if factor < 0.0 { return .Some(false) }
+                d.line_factor = .Some(factor)
+                return .Some(true)
+            }
+            let .Some(v) = font_size(word, units) else { return .Some(false) }
+            if v < 0.0 { return .Some(false) }
+            d.line_factor = .None
+            d.style.line_height = .Some(v)
+        }
+        "letter-spacing" => {
+            let .Some(v) = pixels(if word == "normal" { "0" } else { word }, units) else { return .Some(false) }
+            d.style.letter_spacing = v
+        }
+        "text-align" => {
+            d.style.text_align = match word {
+                "left" | "start" => .Left
+                "center" => .Center
+                "right" | "end" => .Right
+                "justify" => .Justify
+                _ => return .Some(false)
+            }
+        }
+        "white-space" => {
+            d.style.white_space = match word {
+                "normal" => .Normal
+                "nowrap" => .NoWrap
+                "pre" => .Pre
+                "pre-wrap" => .PreWrap
+                _ => return .Some(false)
+            }
+        }
+        "text-transform" => {
+            d.style.text_case = match word {
+                "none" => .AsWritten
+                "uppercase" => .Upper
+                "lowercase" => .Lower
+                "capitalize" => .Capitalize
+                _ => return .Some(false)
+            }
+        }
+        "text-decoration" | "text-decoration-line" => {
+            if word != "none" && word != "underline" { return .Some(false) }
+            d.style.underline = word == "underline"
+        }
+        "text-shadow" => {
+            let .Some(found) = shadows(value, units, d.style.color) else { return .Some(false) }
+            for shadow in found { if shadow.inset || shadow.spread != 0.0 { return .Some(false) } }
+            d.style.text_shadow = move found
+        }
+        "list-style" | "list-style-type" => {
+            if word != "none" { return .Some(false) }
+            d.list_markers = false
+        }
+        _ => return .None
+    }
+    .Some(true)
+}

@@ -1,0 +1,81 @@
+namespace canvas
+
+fn add_cap(mut out: Path, at: Pt, angle: f64, radius: f64) {
+    let steps = std.f64.clamp(std.f64.ceil(std.f64.sqrt(radius) * 3.0), 3.0, 32.0).to_u64()
+    for i in 0..=steps {
+        let a = angle + std.f64.PI * i.to_f64() / steps.to_f64()
+        let p = pt(at.x + std.f64.cos(a) * radius, at.y + std.f64.sin(a) * radius)
+        if i == 0 { out.start(p) } else { out.pts.push(p) }
+    }
+}
+
+fn add_segment(mut out: Path, a: Pt, b: Pt, angle: f64, radius: f64) {
+    let nx = -std.f64.sin(angle) * radius
+    let ny = std.f64.cos(angle) * radius
+    out.start(pt(a.x - nx, a.y - ny))
+    out.pts.push(pt(b.x - nx, b.y - ny))
+    out.pts.push(pt(b.x + nx, b.y + ny))
+    out.pts.push(pt(a.x + nx, a.y + ny))
+}
+
+fn add_join(mut out: Path, at: Pt, before: f64, after: f64, radius: f64) {
+    let turn = std.f64.sin(after - before)
+    if turn == 0.0 { return }
+    let side = if turn > 0.0 { radius } else { -radius }
+    let first = if turn > 0.0 { before } else { after }
+    let second = if turn > 0.0 { after } else { before }
+    out.start(at)
+    out.pts.push(pt(at.x + std.f64.sin(first) * side, at.y - std.f64.cos(first) * side))
+    out.pts.push(pt(at.x + std.f64.sin(second) * side, at.y - std.f64.cos(second) * side))
+}
+
+fn is_loop(path: Path, from: u64, to: u64) -> bool {
+    let a = path.pts[from]
+    let b = path.pts[to - 1]
+    to - from > 2 && std.f64.abs(a.x - b.x) + std.f64.abs(a.y - b.y) < 0.0001
+}
+
+pub fn outline_stroke(path: Path, radius: f64, round: bool) -> Path {
+    outline(path, radius, round, false)
+}
+
+pub fn outline_shape(path: Path, radius: f64, round: bool) -> Path {
+    outline(path, radius, round, true)
+}
+
+fn outline(path: Path, radius: f64, round: bool, join_loops: bool) -> Path {
+    let out = Path.new()
+    let quarter = std.f64.PI * 0.5
+    for s in 0..path.starts.len() {
+        let from = path.starts[s]
+        let to = if s + 1 < path.starts.len() { path.starts[s + 1] } else { path.pts.len() }
+        let started = false
+        let previous: f64 = 0.0
+        let tip = path.pts[from]
+        for i in (from + 1)..to {
+            let b = path.pts[i]
+            let dx = b.x - tip.x
+            let dy = b.y - tip.y
+            if dx * dx + dy * dy < 0.0001 { continue }
+            let angle = std.f64.atan2(dy, dx)
+            if !started {
+                if round { add_cap(mut out, tip, angle + quarter, radius) }
+            } else if std.f64.cos(angle - previous) < 0.95 {
+                add_cap(mut out, tip, angle + quarter, radius)
+                add_cap(mut out, tip, angle - quarter, radius)
+            } else {
+                add_join(mut out, tip, previous, angle, radius)
+            }
+            add_segment(mut out, tip, b, angle, radius)
+            started = true
+            previous = angle
+            tip = b
+        }
+        if started && round { add_cap(mut out, tip, previous - quarter, radius) }
+        if started && !round && join_loops && is_loop(path, from, to) {
+            add_cap(mut out, tip, previous + quarter, radius)
+            add_cap(mut out, tip, previous - quarter, radius)
+        }
+    }
+    out
+}

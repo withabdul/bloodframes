@@ -102,17 +102,23 @@ test "children inherit animated values and important wins" {
     assert styles[node_of(page, "a")].width is .Px(v) && v == 10.0
 }
 
+fn set_inline(mut page: Page, node: u64, css: str) {
+    page.source.set_attr(node, "style", css)
+    page.document.set_attr(node, "style", css)
+    page.restyle([node])
+}
+
 test "inline styles can change after the page is built" {
     let page = page_of("#a { opacity: 0.2 }", "<div id=a><b id=b>x</b></div>")
     let a = node_of(page, "a")
-    page.set_inline(a, "opacity: 1; color: rgba(255, 136, 0, 0.5); translate: none; rotate: none; scale: none; transform: translate3d(0px, 20px, 0px)")
+    set_inline(mut page, a, "opacity: 1; color: rgba(255, 136, 0, 0.5); translate: none; rotate: none; scale: none; transform: translate3d(0px, 20px, 0px)")
     let styles = page.at(0.0)
     assert styles[a].opacity == 1.0 && near(styles[node_of(page, "b")].color.a, 0.5)
     assert styles[a].transform.len() == 1
-    page.set_attr(a, "class", "gone")
-    page.set_inline(a, "")
+    page.source.set_attr(a, "class", "gone")
+    set_inline(mut page, a, "")
     assert page.at(0.0)[a].opacity == 0.2
-    page.set_inline(a, "zoom: 2")
+    set_inline(mut page, a, "zoom: 2")
     assert codes(page) == ["unsupported-property"]
 }
 

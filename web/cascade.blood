@@ -126,20 +126,6 @@ fn Page.add_finding(mut page: Page, f: web.dom.Finding) {
 
 fn Page.add_findings(mut page: Page, more: [web.dom.Finding]) { for f in more { page.add_finding(f) } }
 
-pub fn Page.set_attr(mut page: Page, node: u64, name: str, value: str) { page.source.set_attr(node, name, value) }
-
-pub fn Page.set_inline(mut page: Page, node: u64, css: str) {
-    page.source.set_attr(node, "style", css)
-    page.document.set_attr(node, "style", css)
-    let start = page.order.index_of(node) catch { std.NotFound => return }
-    let inside: Vec<u64> = [node]
-    for i in start + 1..page.order.len() {
-        let next = page.order[i]
-        if page.document.nodes[next].parent is .Some(parent) && inside.contains(parent) { inside.push(next) } else { break }
-    }
-    page.style_nodes(inside)
-}
-
 pub fn Page.restyle(mut page: Page, changed: [u64]) {
     let touched = Vec.filled<bool>(page.document.nodes.len(), false)
     for node in changed { touched[node] = true }

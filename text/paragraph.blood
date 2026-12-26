@@ -386,7 +386,3 @@ pub fn Paragraph.lines(p: Paragraph, set: FontSet, width: f64) -> Vec<Line> need
     for cut in p.wrap(width) { lines.push(p.line(set, cut)) }
     lines
 }
-
-pub fn measure(set: FontSet, value: str, style: TextStyle) -> f64 needs { Shaper } {
-    Paragraph.new(set, [Item.Text { value: value.clone(), style: style.clone() }], .Pre).max_content()
-}

@@ -1,0 +1,49 @@
+namespace canvas
+
+@derive(Copy)
+pub struct Glow { x: f64, y: f64, from: f64, to: f64, inner: Color, inner_alpha: f64, outer: Color, outer_alpha: f64 }
+
+const GLOW_LEVELS: u64 = 256
+
+fn glow_table(g: Glow, soft: bool) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(GLOW_LEVELS * 768)
+    for level in 0..GLOW_LEVELS {
+        let k = level.to_f64() / 255.0
+        let color = mix(g.inner, g.outer, k)
+        let alpha = g.inner_alpha + (g.outer_alpha - g.inner_alpha) * k
+        for channel in [color.b, color.g, color.r] { blend_row(mut out, channel.to_f64() / 255.0, alpha, soft) }
+    }
+    out
+}
+
+@overflow(wrap)
+fn glow_row(mut line: [u8], table: [u8], dx: f32, dy2: f32, near_edge: f32, rate: f32) {
+    let x = dx
+    for i in 0..(line.len() / 4) {
+        let k = (std.f32.sqrt(x * x + dy2) - near_edge) * rate
+        let base = std.f32.clamp(k, 0.0, 255.0).to_u64() * 768
+        let p = std.bytes.load_u32_le(line, i * 4)
+        let b = table[base + (p & 255).to_u64()].to_u32()
+        let green = table[base + 256 + ((p >> 8) & 255).to_u64()].to_u32()
+        let r = table[base + 512 + ((p >> 16) & 255).to_u64()].to_u32()
+        std.bytes.store_u32_le_slice(mut line, i * 4, (p & 0xff000000) | (r << 16) | (green << 8) | b)
+        x += 1.0
+    }
+}
+
+pub fn Canvas.glow(mut c: Canvas, g: Glow, x: f64, y: f64, w: f64, h: f64) {
+    let table = glow_table(g, c.state.soft)
+    let a = c.state.m.apply(pt(x, y))
+    let b = c.state.m.apply(pt(x + w, y + h))
+    let center = c.state.m.apply(pt(g.x, g.y))
+    let size = c.state.m.size()
+    let x0 = to_edge(std.f64.round(a.x), 0, c.img.w)
+    let x1 = to_edge(std.f64.round(b.x), 0, c.img.w)
+    let rate = 255.0 / ((g.to - g.from) * size)
+    for row in to_edge(std.f64.round(a.y), 0, c.img.h)..to_edge(std.f64.round(b.y), 0, c.img.h) {
+        let dy = row.to_f64() + 0.5 - center.y
+        let base = row * c.img.w * 4
+        glow_row(mut c.img.px[base + x0 * 4..base + x1 * 4], table,
+            (x0.to_f64() + 0.5 - center.x).to_f32(), (dy * dy).to_f32(), (g.from * size).to_f32(), rate.to_f32())
+    }
+}
