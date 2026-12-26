@@ -25,6 +25,7 @@ fn length(v: web.style.Length) -> str {
         .Px(n) => px(n)
         .Percent(n) => "${short(n)}%"
         .Calc { px: n, percent } => "calc(${short(percent)}% + ${px(n)})"
+        .Between { low, high, px: n, percent } => "clamp(${px(low)}, ${short(percent)}% + ${px(n)}, ${px(high)})"
     }
 }
 
@@ -360,6 +361,8 @@ fn Placed.inset(p: Placed, styles: [web.style.Style], name: str) -> str {
     }
 }
 
+fn origin_text(s: web.style.Style, r: web.picture.Rect) -> str { "${px(web.compose.resolve(s.origin_x, r.w))} ${px(web.compose.resolve(s.origin_y, r.h))}" }
+
 fn boxed_value(name: str, styles: [web.style.Style], s: web.style.Style, placed: Option<Placed>) -> str {
     let .Some(p) = placed else {
         return match name {
@@ -378,7 +381,7 @@ fn boxed_value(name: str, styles: [web.style.Style], s: web.style.Style, placed:
         "width" => px(p.inner(s, true))
         "height" => px(p.inner(s, false))
         "transform" => transform(s.transform, r)
-        "transform-origin" => "${px(web.compose.resolve(s.origin_x, r.w))} ${px(web.compose.resolve(s.origin_y, r.h))}"
+        "transform-origin" => origin_text(s, r)
         _ => p.inset(styles, name)
     }
 }

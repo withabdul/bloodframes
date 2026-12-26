@@ -10,7 +10,7 @@ fn stop_place(word: str, units: Units, turns: bool) -> Option<Term> {
         return .None
     }
     match length(word, units) ?? return .None {
-        .Auto | .Content(_) => .None
+        .Auto | .Content(_) | .Between { .. } => .None
         .Px(v) => .Some(Term { px: v })
         .Percent(v) => .Some(Term { percent: v })
         .Calc { px, percent } => .Some(Term { px, percent })
@@ -95,12 +95,12 @@ fn place_word(word: str, units: Units) -> Option<web.style.Length> {
     }
 }
 
-fn from_far_side(v: web.style.Length) -> web.style.Length {
+fn from_far_side(v: web.style.Length) -> Option<web.style.Length> {
     match v {
-        .Px(n) => .Calc { px: -n, percent: 100.0 }
-        .Percent(n) => .Percent(100.0 - n)
-        .Calc { px, percent } => .Calc { px: -px, percent: 100.0 - percent }
-        .Auto | .Content(_) => .Auto
+        .Px(n) => .Some(.Calc { px: -n, percent: 100.0 })
+        .Percent(n) => .Some(.Percent(100.0 - n))
+        .Calc { px, percent } => .Some(.Calc { px: -px, percent: 100.0 - percent })
+        .Auto | .Content(_) | .Between { .. } => .None
     }
 }
 
@@ -114,7 +114,7 @@ fn long_place(words: [str], units: Units) -> Option<(web.style.Length, web.style
         if !(side is "left" | "right" | "top" | "bottom" | "center") { return .None }
         i += 1
         if side != "center" && i < words.len() && length(words[i], units) is .Some(own) {
-            v = if side == "right" || side == "bottom" { from_far_side(own) } else { own }
+            v = if side == "right" || side == "bottom" { from_far_side(own) ?? return .None } else { own }
             i += 1
         }
         if side == "left" || side == "right" || (side == "center" && x.is_none() && !(i < words.len() && (words[i] is "left" | "right"))) {

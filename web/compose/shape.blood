@@ -12,6 +12,7 @@ pub fn resolve(length: web.style.Length, whole: f64) -> f64 {
         .Px(v) => v
         .Percent(p) => whole * p / 100.0
         .Calc { px, percent } => px + whole * percent / 100.0
+        .Between { low, high, px, percent } => web.style.held_between(low, high, px + whole * percent / 100.0)
     }
 }
 

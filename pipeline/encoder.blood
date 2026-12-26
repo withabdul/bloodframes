@@ -9,7 +9,8 @@ fn encoder_command(o: Encode, codec: str) -> std.sys.Command {
     let seconds = o.seconds()
     let args: Vec<str> = [
         "-y", "-loglevel", "error",
-        "-f", "rawvideo", "-pix_fmt", "nv12", "-color_range", "tv", "-colorspace", "bt709",
+        "-f", "rawvideo", "-pix_fmt", "nv12", "-color_range", "tv",
+        "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
         "-s", "${o.width}x${o.height}", "-r", "${o.fps}", "-i", "-",
     ]
     if !o.tracks.is_empty() {
@@ -20,9 +21,7 @@ fn encoder_command(o: Encode, codec: str) -> std.sys.Command {
     args.push(codec.clone())
     for a in codec_args(codec) { args.push(a.clone()) }
     for a in [
-        "-t", "$seconds",
-        "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
-        "-movflags", "+faststart", o.output.clone(),
+        "-t", "$seconds", "-movflags", "+faststart", o.output.clone(),
     ] { args.push(a.clone()) }
     for a in args { std.sys.arg(mut cmd, a) }
     cmd

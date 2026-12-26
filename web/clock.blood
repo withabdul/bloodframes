@@ -17,7 +17,10 @@ struct Frame { zero: f64, rate: f64 }
 
 const FILM: Frame = Frame { zero: 0.0, rate: 1.0 }
 
+const UNSET_WIDTH: f64 = 1080.0
+const UNSET_HEIGHT: f64 = 1920.0
 const STILL_SECONDS: f64 = 3.0
+pub const COMPONENT: str = "data-hf-component"
 const COMPOSITION: str = "data-composition-id"
 
 struct Reader {
@@ -54,13 +57,20 @@ fn find_root(document: web.dom.Document) -> Option<u64> {
     first
 }
 
+fn Reader.side(mut r: Reader, node: u64, name: str, unset: f64) -> f64 {
+    if r.document.has_attr(node, name) { return r.number(node, name) ?? 0.0 }
+    if r.document.has_attr(node, COMPONENT) { return 0.0 }
+    r.note(.Warning, "default-size", "The composition root has no `$name`, so it is ${unset.to_u64()} pixels, like in HyperFrames", node)
+    unset
+}
+
 fn Reader.composition(mut r: Reader) -> Option<Composition> {
     let .Some(node) = r.root else {
         r.note(.Error, "missing-composition", "No element has `data-composition-id`", r.document.root)
         return .None
     }
-    let width = r.number(node, "data-width") ?? 0.0
-    let height = r.number(node, "data-height") ?? 0.0
+    let width = r.side(node, "data-width", UNSET_WIDTH)
+    let height = r.side(node, "data-height", UNSET_HEIGHT)
     if width < 1.0 || height < 1.0 { r.note(.Error, "missing-size", "The composition root needs `data-width` and `data-height` in pixels", node) }
     let duration = r.number(node, "data-duration")
     .Some(Composition { node, id: r.document.attr(node, COMPOSITION) ?? "", width: width.to_u64(), height: height.to_u64(), duration })
