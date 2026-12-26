@@ -2,6 +2,7 @@ namespace media.sound
 
 const MAX_VOLUME: f64 = 3.98
 const SAMPLE_RATE: f64 = 48000.0
+const LIMITER: str = "alimiter=level_in=1:limit=0.84:attack=5:release=50:level=disabled:latency=1"
 
 pub struct Track {
     path: str
@@ -75,6 +76,6 @@ pub fn mix_filter(tracks: [Track], first_input: u64) -> str {
         out.push("[${first_input + i}:a:0]asetpts=PTS-STARTPTS,${if t.loop_seconds > 0.0 { "" } else { tempo(t.rate) }}aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo${loops(t)}${if t.loop_seconds > 0.0 && t.rate != 1.0 { ",${tempo(t.rate)}anull" } else { "" }},volume=$volume${fades(t)},adelay=${wait}S:all=1[a$i];")
         names.push("[a$i]")
     }
-    out.push("${names}amix=inputs=${tracks.len()}:duration=longest:normalize=0:dropout_transition=0,apad[mix]")
+    out.push("${names}amix=inputs=${tracks.len()}:duration=longest:normalize=0:dropout_transition=0,$LIMITER,apad[mix]")
     out
 }

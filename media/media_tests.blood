@@ -250,6 +250,28 @@ test "a film mixes sounds and shows video" {
     }
 }
 
+test "sounds that are too loud together stay below the clipping level" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bfloud")?
+        defer dir.close_quiet()
+        let tone = dir.join("tone.wav")?
+        make(["-f", "lavfi", "-i", "sine=f=440:d=1", "-af", "volume=6", tone.clone()])?
+        let track = media.sound.Track { path: tone.clone(), start: 0.0, duration: 1.0 }
+        let levels: Vec<f64> = []
+        for count in [1u64, 3] {
+            let tracks = [track.clone() for _ in 0..count]
+            let output = dir.join("mix.wav")?
+            let args: Vec<str> = []
+            for _ in tracks { for a in ["-i", tone.clone()] { args.push(a.clone()) } }
+            for a in ["-filter_complex", media.sound.mix_filter(tracks, 0), "-map", "[mix]", "-t", "1", "-c:a", "pcm_f32le", output.clone()] { args.push(a.clone()) }
+            make(args)?
+            levels.push(loudness(output, "0.2", "0.6")?)
+        }
+        assert std.f64.abs(levels[0] + 8.5) < 0.5
+        assert levels[1] > -5.0 && levels[1] < -1.4
+    }
+}
+
 test "a missing tool gives an install hint" {
     provide { std.sys.SystemFs, std.sys.Env.Test } {
         let found = try check_tools()
