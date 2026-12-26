@@ -197,6 +197,11 @@ static JSValue host_set_now(JSContext *ctx, JSValueConst self, int argc, JSValue
 }
 
 BfGlHost *bfgl_host_of(JSContext *ctx) { return ((BfScript *)JS_GetContextOpaque(ctx))->gl; }
+void bfgpu_give_time(JSContext *ctx, uint64_t began) {
+    BfScript *s = JS_GetContextOpaque(ctx);
+    if (s->deadline) s->deadline += js__hrtime_ns() - began;
+}
+uint64_t bfgpu_time_now(void) { return js__hrtime_ns(); }
 BfGpuHost *bfgpu_host_of(JSContext *ctx) { return ((BfScript *)JS_GetContextOpaque(ctx))->gpu; }
 
 static uint32_t ask(BfScript *s, const char *payload, size_t len) {

@@ -7,6 +7,8 @@
 typedef struct BfGpuHost BfGpuHost;
 
 BfGpuHost *bfgpu_host_of(JSContext *ctx);
+uint64_t bfgpu_time_now(void);
+void bfgpu_give_time(JSContext *ctx, uint64_t began);
 
 BfGpuHost *bfgpu_open(JSContext *ctx, JSValueConst bf);
 void bfgpu_stop(BfGpuHost *h);

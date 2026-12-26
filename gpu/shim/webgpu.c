@@ -24,6 +24,13 @@ struct BfGpuHost {
 
 typedef struct { Cell *cells; size_t count, room; uint64_t bytes; int failed; } Cells;
 
+static int wait_for(BfGpuHost *h, uint64_t serial) {
+    uint64_t began = bfgpu_time_now();
+    int ok = lane_wait(h->lane, serial);
+    if (!ok) bfgpu_give_time(h->ctx, began);
+    return ok;
+}
+
 static int push_id(uint32_t **list, size_t *count, size_t *room, uint32_t id) {
     if (*count == *room) {
         size_t more = *room ? *room * 2 : 256;
@@ -180,7 +187,7 @@ static JSValue run(JSContext *ctx, JSValueConst self, int argc, JSValueConst *ar
     }
     int failed = c.failed;
     uint64_t serial = post_cells(h, &c);
-    if (waits && serial) lane_wait(h->lane, serial);
+    if (waits && serial) wait_for(h, serial);
     if (failed) return JS_ThrowOutOfMemory(ctx);
     return waits || lane_is_dead(h->lane) ? events_of(h) : JS_NULL;
 }
@@ -192,7 +199,7 @@ static JSValue start(JSContext *ctx, JSValueConst self, int argc, JSValueConst *
     if (!h->lane) h->lane = lane_open(message, sizeof message);
     if (!h->lane) return JS_ThrowPlainError(ctx, "%s", message);
     uint64_t serial = lane_post(h->lane, (Work){.kind = RUN_OPEN, .slow = slow});
-    if (serial) lane_wait(h->lane, serial);
+    if (serial) wait_for(h, serial);
     return events_of(h);
 }
 
@@ -205,7 +212,7 @@ static JSValue read_bytes(JSContext *ctx, JSValueConst self, int argc, JSValueCo
     uint8_t *out = calloc(1, (size_t)size);
     if (!out) return JS_ThrowOutOfMemory(ctx);
     uint64_t serial = lane_post(h->lane, (Work){.kind = RUN_READ, .thing = id, .from = (uint64_t)from, .size = (uint64_t)size, .out = out});
-    if (!serial || !lane_wait(h->lane, serial)) return JS_NULL;
+    if (!serial || !wait_for(h, serial)) return JS_NULL;
     JSValue made = JS_NewArrayBufferCopy(ctx, out, (size_t)size);
     free(out);
     return made;
@@ -440,7 +447,7 @@ uint32_t bfgpu_settle(BfGpuHost *h) {
     if (!h || !h->lane) return 1;
     if (h->pending) {
         uint64_t serial = lane_post(h->lane, (Work){.kind = RUN_SETTLE});
-        if (serial) lane_wait(h->lane, serial);
+        if (serial) wait_for(h, serial);
         h->pending = 0;
     }
     return !lane_is_dead(h->lane);

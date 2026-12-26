@@ -16,7 +16,7 @@
   const INTERFACES = ["", "GPUDevice", "GPUBuffer", "GPUTexture", "GPUTextureView", "GPUSampler", "GPUShaderModule", "GPUBindGroupLayout", "GPUPipelineLayout", "GPUBindGroup", "GPUComputePipeline", "GPURenderPipeline", "GPUQuerySet", "GPUCommandBuffer", "GPURenderBundle"];
   const FILTER = { validation: 1, "out-of-memory": 2, internal: 3 };
   const VALIDATION = 2, OUT_OF_MEMORY = 3;
-  const LARGE_BATCH = 33554432, MOST_ROWS = 4096, MOST_DEVICES = 16, U32 = 4294967295, SAFE = 9007199254740991;
+  const LARGE_BATCH = 33554432, MOST_ROWS = 4096, MOST_DEVICES = 16, MOST_MARKS = 4000, FRESH_ENOUGH = 536870912, U32 = 4294967295, SAFE = 9007199254740991;
 
   const listed = (text, first = 1) => new Map(text.split(" ").map((name, i) => [name, i + first]));
   const FORMAT = listed("r8unorm r8snorm r8uint r8sint r16unorm r16snorm r16uint r16sint r16float rg8unorm rg8snorm rg8uint rg8sint r32float r32uint r32sint rg16unorm rg16snorm rg16uint rg16sint rg16float rgba8unorm rgba8unorm-srgb rgba8snorm rgba8uint rgba8sint bgra8unorm bgra8unorm-srgb rgb10a2uint rgb10a2unorm rg11b10ufloat rgb9e5ufloat rg32float rg32uint rg32sint rgba16unorm rgba16snorm rgba16uint rgba16sint rgba16float rgba32float rgba32uint rgba32sint stencil8 depth16unorm depth24plus depth24plus-stencil8 depth32float depth32float-stencil8 bc1-rgba-unorm bc1-rgba-unorm-srgb bc2-rgba-unorm bc2-rgba-unorm-srgb bc3-rgba-unorm bc3-rgba-unorm-srgb bc4-r-unorm bc4-r-snorm bc5-rg-unorm bc5-rg-snorm bc6h-rgb-ufloat bc6h-rgb-float bc7-rgba-unorm bc7-rgba-unorm-srgb etc2-rgb8unorm etc2-rgb8unorm-srgb etc2-rgb8a1unorm etc2-rgb8a1unorm-srgb etc2-rgba8unorm etc2-rgba8unorm-srgb eac-r11unorm eac-r11snorm eac-rg11unorm eac-rg11snorm astc-4x4-unorm astc-4x4-unorm-srgb astc-5x4-unorm astc-5x4-unorm-srgb astc-5x5-unorm astc-5x5-unorm-srgb astc-6x5-unorm astc-6x5-unorm-srgb astc-6x6-unorm astc-6x6-unorm-srgb astc-8x5-unorm astc-8x5-unorm-srgb astc-8x6-unorm astc-8x6-unorm-srgb astc-8x8-unorm astc-8x8-unorm-srgb astc-10x5-unorm astc-10x5-unorm-srgb astc-10x6-unorm astc-10x6-unorm-srgb astc-10x8-unorm astc-10x8-unorm-srgb astc-10x10-unorm astc-10x10-unorm-srgb astc-12x10-unorm astc-12x10-unorm-srgb astc-12x12-unorm astc-12x12-unorm-srgb");
@@ -109,7 +109,7 @@
 
   let stream = [], bytes = 0, current = null, stacks = [], started = false, crashed = false, slowShown = false;
   const devices = new Map(), popping = new Map(), shaders = new Map(), uncaptured = [];
-  let nextToken = 1, answer = null;
+  let nextToken = 1, answer = null, marked = 0, fresh = 0, isMarkEmpty = false;
 
   const loseAll = (text) => {
     if (crashed) return;
@@ -155,13 +155,28 @@
     stream.push(row);
     if (stream.length >= MOST_ROWS || bytes >= LARGE_BATCH) flush();
   };
-  const mark = (d) => {
+  const mark = (d, always = false) => {
     if (d.gone || crashed) return;
+    if (marked >= MOST_MARKS && !always) {
+      if (isMarkEmpty) return;
+      isMarkEmpty = true;
+      stream.push([OP.mark, -1]);
+      return;
+    }
+    marked++;
+    isMarkEmpty = false;
     stacks.push(new Error().stack);
     stream.push([OP.mark, stacks.length - 1]);
   };
+  const reserve = (size) => {
+    fresh += size;
+    if (fresh < FRESH_ENOUGH) return;
+    fresh = 0;
+    bf.collect();
+    flush();
+  };
   const refuse = (d, text, type = VALIDATION) => {
-    mark(d);
+    mark(d, true);
     emit(d, [OP.fail, type, text]);
   };
 
@@ -208,13 +223,9 @@
   const GPUCommandBuffer = shape(class GPUCommandBuffer extends Made {});
   const GPURenderBundle = shape(class GPURenderBundle extends Made {});
 
-  const firstLine = (text) => {
-    const rows = text.split("\n").map((row) => row.trim()).filter((row) => row && !/^(In wgpu|note: label)/.test(row));
-    return (rows.find((row) => !/^(Caused by:|Validation Error|Shader .* parsing error|┌|│|=)/.test(row)) ?? rows[0] ?? text).replace(/^error: /, "");
-  };
   const reasonOf = (text) => {
-    const rows = text.split("\n").map((row) => row.trim()).filter((row) => row && !/^(Validation Error|Caused by:|In wgpu)/.test(row));
-    return rows.join(". ").slice(0, 500) || text;
+    const rows = text.split("\n").map((row) => row.trim()).filter((row) => row && !/^(Validation Error|Caused by:|In wgpu\w*|[│┌]|\d+ │)/.test(row)).map((row) => row.replace(/^= /, "").replace(/^Shader '.*?' parsing error: /, ""));
+    return [...new Set(rows)].join(". ").slice(0, 500) || text;
   };
   const GPUShaderModule = shape(class GPUShaderModule extends Made {
     async getCompilationInfo() {
@@ -224,11 +235,11 @@
     }
   });
   const readShaderLog = (s, code) => (text, stack) => {
-    const place = /wgsl:(\d+):(\d+)/.exec(text);
+    const place = /┌─ [^:\n]*:(\d+):(\d+)/.exec(text);
     const line = place ? code.split("\n")[Number(place[1]) - 1]?.trim() ?? "" : "";
-    const detail = /\n\s*(?:│|\|)\s*\^+\s*(.+)/.exec(text)?.[1]?.trim();
-    s.log = { message: firstLine(text), line: place ? Number(place[1]) : 0, column: place ? Number(place[2]) : 0 };
-    bf.report("error", "webgpu-shader", `The WGSL shader does not compile: ${s.log.message}${detail && detail !== s.log.message ? ` (${detail})` : ""}${line ? `. The shader line is \`${line}\`` : ""}`, bf.shaderPlace(line) ?? stack);
+    s.log = { message: reasonOf(text), line: place ? Number(place[1]) : 0, column: place ? Number(place[2]) : 0 };
+    const shown = line.length > 160 ? `${line.slice(0, 160)}...` : line;
+    bf.report("error", "webgpu-shader", `The WGSL shader does not compile: ${s.log.message}${line ? `. The shader line is \`${shown}\`` : ""}`, bf.shaderPlace(line) ?? stack);
   };
 
   const GPUBuffer = shape(class GPUBuffer extends Made {
@@ -751,7 +762,7 @@
     const { row, fault } = rowOf(d, o, keep);
     const pipeline = born(Type, kind, d, labelOf(o), {});
     if (fault ?? keep.recorder.fault) return spoil(pipeline, fault ?? keep.recorder.fault);
-    mark(d);
+    mark(d, true);
     emit(d, [op, pipeline[S].id, pipeline.label, ...row]);
     return pipeline;
   };
@@ -809,6 +820,7 @@
       const size = whole(o.size, "the size", SAFE), usage = whole(o.usage, "the usage"), mapped = Boolean(o.mappedAtCreation);
       if (mapped && size % 4 !== 0) throw new RangeError("createBuffer(): a buffer with mappedAtCreation needs a size that is a multiple of 4");
       if (mapped && size > d.limits.maxBufferSize) throw new RangeError("createBuffer(): the buffer is too large");
+      reserve(size);
       const buffer = born(GPUBuffer, KIND.buffer, d, labelOf(o), { state: mapped ? "mapped" : "unmapped", mapped: mapped ? { from: 0, count: size, data: null, writes: true, ranges: [] } : null, turn: null, shadow: null, destroyed: false });
       buffer.size = size;
       buffer.usage = usage;
@@ -826,6 +838,7 @@
       const format = formatOf(d, o.format);
       const formats = o.viewFormats === undefined ? [] : listOf(o.viewFormats, "viewFormats").map((each) => formatOf(d, each));
       const mips = wholeOr(o.mipLevelCount, "mipLevelCount", 1), samples = wholeOr(o.sampleCount, "sampleCount", 1), usage = whole(o.usage, "the usage");
+      reserve(width * height * depthOrArrayLayers * samples * 4);
       const texture = born(GPUTexture, KIND.texture, d, labelOf(o), { destroyed: false });
       Object.assign(texture, { width, height, depthOrArrayLayers, mipLevelCount: mips, sampleCount: samples, dimension: String(o.dimension ?? "2d"), format: String(o.format), usage });
       if (usage === 0 || usage > 63) return spoil(texture, "createTexture(): the usage is not valid");
@@ -849,7 +862,7 @@
       const { d } = this[S];
       const code = String(dictionary(descriptor, "createShaderModule()").code);
       const module = born(GPUShaderModule, KIND.shader, d, labelOf(descriptor), { log: null });
-      mark(d);
+      mark(d, true);
       shaders.set(module[S].id, readShaderLog(module[S], code));
       emit(d, [OP.shader, module[S].id, module.label, code]);
       return module;
@@ -1113,7 +1126,7 @@
     for (const { type, d, text, stack } of uncaptured.splice(0)) {
       const event = new GPUUncapturedErrorEvent("uncapturederror", { error: errorOf(type, text) });
       if (d && !d.device.dispatchEvent(event)) continue;
-      if (/parsing error/.test(text)) continue;
+      if (/In wgpuDeviceCreateShaderModule/.test(text)) continue;
       bf.report(type === VALIDATION ? "warning" : "error", "webgpu-error", `WebGPU: ${reasonOf(text)}`, stack ?? "");
     }
   };

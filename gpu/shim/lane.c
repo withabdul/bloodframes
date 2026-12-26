@@ -3,6 +3,7 @@
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <emmintrin.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,9 +12,9 @@
 #include <webgpu/wgpu.h>
 
 enum { LANE_STACK = 64 * 1024 * 1024, STACK_RESERVE = 256 * 1024, MOST_DEAD_LANES = 3, MOST_JOBS = 256, RING = 4 };
-enum { STUCK_MS = 30000, PATIENCE_MS = 120000, MOST_EVENTS = 256, MOST_TEXT = 4000, MOST_SCOPES = 256, SUBMITS_AHEAD = 32, MOST_LIST = 65536 };
+enum { STUCK_MS = 20000, PATIENCE_MS = 120000, MOST_EVENTS = 256, MOST_TEXT = 4000, MOST_SCOPES = 256, SUBMITS_AHEAD = 32, MOST_LIST = 65536 };
 enum { MOST_THINGS = 1 << 20, OBJECT_BYTES = 4096, SHADER_BYTES = 1 << 22 };
-static const uint64_t MOST_QUEUED = 134217728ull, MOST_GPU_BYTES = 2147483648ull;
+static const uint64_t MOST_QUEUED = 134217728ull, MOST_GPU_BYTES = 2147483648ull, RELEASED_ENOUGH = 67108864ull;
 enum { RUST_PANIC = (int)0xE06D7363 };
 
 #define PROCS(X) \
@@ -114,7 +115,7 @@ struct Lane {
     Thing **things;
     size_t thing_room;
     Dev *dev;
-    uint64_t bytes, stamp;
+    uint64_t bytes, stamp, released;
     Reading ring[RING];
     unsigned ring_at;
     void **arena;
@@ -341,6 +342,12 @@ static void on_lost(WGPUDevice const *device, WGPUDeviceLostReason reason, WGPUS
     if (!dev->gone && dev->device) mark_dead(dev->lane, "the GPU stopped");
 }
 
+static void give_back(Thing *t) {
+    t->dev->lane->bytes -= t->bytes;
+    t->dev->lane->released += t->bytes;
+    t->bytes = 0;
+}
+
 static void drop_thing(Thing *t) {
     if (!t || --t->refs > 0) return;
     if (t->handle) switch (t->kind) {
@@ -358,7 +365,7 @@ static void drop_thing(Thing *t) {
         case COMMANDS: p_CommandBufferRelease(t->handle); break;
         default: break;
     }
-    if (t->dev) t->dev->lane->bytes -= t->bytes;
+    if (t->dev) give_back(t);
     for (size_t i = 0; i < t->use_count; i++) drop_thing(t->uses[i]);
     free(t->uses);
     lane_free_cells(t->cells, t->cell_count);
@@ -570,8 +577,7 @@ static void destroy_thing(Thing *t) {
     t->destroyed = 1;
     if (t->handle && !t->bad && t->kind == BUFFER) p_BufferDestroy(t->handle);
     if (t->handle && !t->bad && t->kind == TEXTURE) p_TextureDestroy(t->handle);
-    t->dev->lane->bytes -= t->bytes;
-    t->bytes = 0;
+    give_back(t);
 }
 
 static void end_device(Lane *lane, Dev *dev) {
@@ -1306,7 +1312,7 @@ static uint8_t byte_of_half(uint16_t h) {
     return (uint8_t)(v * 255.0f + 0.5f);
 }
 
-static void store_row(uint8_t *restrict out, const uint8_t *restrict in, int width, uint32_t format, int opaque) {
+static void store_row(uint8_t *out, const uint8_t *in, int width, uint32_t format, int opaque) {
     static uint8_t halves[65536];
     static volatile LONG has_halves;
     if (format == WGPUTextureFormat_RGBA16Float) {
@@ -1321,15 +1327,26 @@ static void store_row(uint8_t *restrict out, const uint8_t *restrict in, int wid
             out[i * 4 + 2] = halves[from[i * 4]];
             out[i * 4 + 3] = halves[from[i * 4 + 3]];
         }
-    } else if (format == WGPUTextureFormat_BGRA8Unorm || format == WGPUTextureFormat_BGRA8UnormSrgb) memcpy(out, in, (size_t)width * 4);
-    else for (int i = 0; i < width; i++) {
-        out[i * 4] = in[i * 4 + 2];
-        out[i * 4 + 1] = in[i * 4 + 1];
-        out[i * 4 + 2] = in[i * 4];
-        out[i * 4 + 3] = in[i * 4 + 3];
+        in = out;
+        format = WGPUTextureFormat_BGRA8Unorm;
     }
-    if (opaque) for (int i = 0; i < width; i++) out[i * 4 + 3] = 255;
-    else for (int i = 0; i < width * 4; i++) out[i] = out[i] < out[i | 3] ? out[i] : out[i | 3];
+    int swaps = format == WGPUTextureFormat_RGBA8Unorm || format == WGPUTextureFormat_RGBA8UnormSrgb, i = 0;
+    const __m128i full = _mm_set1_epi32((int)0xFF000000), green = _mm_set1_epi32((int)0xFF00FF00), low = _mm_set1_epi32(255);
+    for (; i + 4 <= width; i += 4) {
+        __m128i v = _mm_loadu_si128((const __m128i *)(in + i * 4));
+        if (swaps) v = _mm_or_si128(_mm_and_si128(v, green), _mm_or_si128(_mm_slli_epi32(_mm_and_si128(v, low), 16), _mm_and_si128(_mm_srli_epi32(v, 16), low)));
+        if (opaque) v = _mm_or_si128(v, full);
+        else {
+            __m128i a = _mm_srli_epi32(v, 24);
+            a = _mm_or_si128(a, _mm_slli_epi32(a, 8));
+            v = _mm_min_epu8(v, _mm_or_si128(a, _mm_slli_epi32(a, 16)));
+        }
+        _mm_storeu_si128((__m128i *)(out + i * 4), v);
+    }
+    for (; i < width; i++) {
+        uint8_t c[4] = {in[i * 4 + (swaps ? 2 : 0)], in[i * 4 + 1], in[i * 4 + (swaps ? 0 : 2)], opaque ? 255 : in[i * 4 + 3]};
+        for (int k = 0; k < 4; k++) out[i * 4 + k] = c[k] < c[3] ? c[k] : c[3];
+    }
 }
 
 static void finish_frame(GpuFrame *f) { InterlockedExchange(&f->busy, 0); }
@@ -1435,6 +1452,9 @@ static void run_work(Lane *lane, Work *w) {
                 run_op(&r);
                 empty_arena(lane);
             }
+            if (lane->released < RELEASED_ENOUGH || lane->dead || !lane->dev || lane->dev->gone) break;
+            lane->released = 0;
+            p_DevicePoll(lane->dev->device, 0, NULL);
             break;
         }
         case RUN_SHOOT: shoot(lane, w); break;
