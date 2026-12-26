@@ -89,6 +89,8 @@
     return undefined;
   };
 
+  bf.shaderPlace = placeOf;
+
   const NAMES = { webgl: "WebGLRenderingContext", webgl2: "WebGL2RenderingContext" };
   const shapes = {};
   const shapeOf = (kind) => {
@@ -116,6 +118,7 @@
   };
   bf.context = (canvas, kind, options) => {
     if (kind === "2d") return bf.context2d(canvas, options);
+    if (kind === "webgpu") return bf.contextGpu(canvas);
     if (!Object.hasOwn(NAMES, kind)) throw refused(kind);
     shapeOf(kind);
     let gl;
@@ -130,7 +133,7 @@
   };
   bf.presentCanvases = () => { for (const gl of contexts) gl.bfPresent(); };
   bf.keepTexturePixels = () => {
-    const images = contexts.length > 0 ? new Set([...bf.loadedImages, ...document.getElementsByTagName("img")]) : [];
+    const images = contexts.length > 0 || bf.hasGpuCanvas() ? new Set([...bf.loadedImages, ...document.getElementsByTagName("img")]) : [];
     for (const image of images) if (image._size()) { try { image._pixels(); } catch (error) { bf.fault(error); } }
     bf.loadedImages.clear();
   };

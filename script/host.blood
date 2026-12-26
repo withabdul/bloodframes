@@ -19,6 +19,7 @@ pub shareable extern service ScriptHost {
     fn hold_memory(handle: u64, bytes: u64) = "bfscript_hold_memory"
     fn copy_drawing(handle: u64, part: u32, mut out: [u8]) = "bfscript_copy_drawing"
     fn prefer_gl(folder: [u8], warp: u32) = "bfgl_prefer"
+    fn prefer_gpu(folder: [u8], warp: u32) = "bfgpu_prefer"
 }
 
 const FAILED: u32 = 1
