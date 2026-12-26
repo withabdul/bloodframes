@@ -282,3 +282,46 @@ test "films with WebGPU can run on several threads" {
         for film in move films { film.close() }
     }
 }
+
+test "a video goes to a WebGPU texture at the time of the film" {
+    provide { std.sys.Host, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfgpuv")?
+        defer dir.close_quiet()
+        let _ = media.run_tool("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=lime:s=64x64:r=30:d=1", "-f", "lavfi", "-i", "color=c=red:s=64x64:r=30:d=1", "-filter_complex", "[0][1]concat=n=2:v=1", "-c:v", "libx264", "-pix_fmt", "yuv420p", dir.join("two.mp4")?], 30, "test media")?
+        let path = dir.join("film.html")?
+        std.sys.write_text(path, "<div data-composition-id=\"r\" data-no-timeline data-start=\"0\" data-width=\"160\" data-height=\"80\" data-duration=\"2\"><video id=\"v\" src=\"two.mp4\" muted data-start=\"0\" width=\"64\" height=\"64\" style=\"position:absolute;left:0;top:0\"></video><canvas id=\"a\" width=\"64\" height=\"64\" style=\"position:absolute;left:80px;top:0\"></canvas></div><script type=\"module\">$START const context = make('a', { usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT }), v = document.getElementById('v'); addEventListener('hf-seek', () => device.queue.copyExternalImageToTexture({ source: v }, { texture: context.getCurrentTexture() }, [64, 64]));</script>")?
+        script.ScriptHost.prefer_gpu(std.bytes.of_str(std.path.resolve("gpu/vendor/win-x64")?).view_of(), 0)
+        let film = web.film.Film.open(path, web.film.Options {})?
+        defer film.close()
+        assert listing(film) == "0 errors, 0 warnings"
+        let early = film.draw_at(0.5)?
+        let late = film.draw_at(1.5)?
+        let at: u64 = (30 * 160 + 110) * 4
+        assert early.px[at + 1] > 240 && early.px[at + 2] < 20 && late.px[at + 2] > 240 && late.px[at + 1] < 20
+    }
+}
+
+const STEPS: str = "
+const context = make('a'), state = device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE }), module = device.createShaderModule({ code: `
+@group(0) @binding(0) var<storage, read_write> now: array<f32, 4>; @group(0) @binding(0) var<storage, read> seen: array<f32, 4>;
+@compute @workgroup_size(1) fn step() { now[0] = fract(now[0] * 1.7 + 0.13); now[1] += 1; }
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i & 1) * 4 - 1, f32(i >> 1) * 4 - 1, 0, 1); }
+@fragment fn fs() -> @location(0) vec4f { return vec4f(seen[0], seen[1] / 100, 0, 1); }` });
+const compute = device.createComputePipeline({ layout: 'auto', compute: { module } }), render = device.createRenderPipeline({ layout: 'auto', vertex: { module }, fragment: { module, targets: [{ format }] } });
+const bind = (pipeline) => device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: state }] }), a = bind(compute), b = bind(render);
+const frame = () => { requestAnimationFrame(frame); const e = device.createCommandEncoder(), p = e.beginComputePass(); p.setPipeline(compute); p.setBindGroup(0, a); p.dispatchWorkgroups(1); p.end(); const r = e.beginRenderPass({ colorAttachments: [{ view: context.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store' }] }); r.setPipeline(render); r.setBindGroup(0, b); r.draw(3); r.end(); device.queue.submit([e.finish()]); }; requestAnimationFrame(frame);
+"
+
+test "a compute simulation gives the same picture for a single frame and for frames in order" {
+    provide { std.sys.Host, text.Shaper, script.ScriptHost } {
+        let single = drawn(BOX, STEPS)
+        let straight = drawn(BOX, STEPS)
+        assert !single.has_errors()
+        let wanted = single.draw_at(0.5)?
+        for i in 0..15u64 { let _ = straight.draw_at(i.to_f64() / 30.0)? }
+        assert straight.draw_at(0.5)?.px == wanted.px && wanted.px[1] > 20
+        assert straight.draw_at(0.2)?.px != wanted.px && straight.draw_at(0.5)?.px == wanted.px
+        single.close()
+        straight.close()
+    }
+}

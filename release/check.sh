@@ -45,6 +45,24 @@ clean "$system:$ffmpeg" "render sample/film.html -o film.mp4"
 frames=$(ffprobe -v error -count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of csv=p=0 film.mp4 | tr -d '\r')
 [ "$frames" = 90 ] || stop "The film has $frames frames, not 90"
 
+cat > sample/gpu.html <<'FILM'
+<div data-composition-id="m" data-no-timeline data-start="0" data-width="64" data-height="64" data-duration="1"><canvas id="c" width="64" height="64"></canvas></div>
+<script type="module">
+const adapter = await navigator.gpu.requestAdapter(), device = await adapter.requestDevice(), context = document.getElementById("c").getContext("webgpu");
+context.configure({ device, format: "bgra8unorm" });
+const encoder = device.createCommandEncoder();
+encoder.beginRenderPass({ colorAttachments: [{ view: context.getCurrentTexture().createView(), loadOp: "clear", storeOp: "store", clearValue: [1, 0, 0, 1] }] }).end();
+device.queue.submit([encoder.finish()]);
+</script>
+FILM
+clean "$system:$ffmpeg" "snapshot sample/gpu.html --at 0.5 -o gpu.png"
+color=$(ffmpeg -v error -i gpu.png -vf crop=1:1:32:32 -f rawvideo -pix_fmt rgb24 - | od -An -tx1 | tr -d ' ')
+[ "$color" = ff0000 ] || stop "The WebGPU film has the color $color, not ff0000"
+mv wgpu_native.dll kept.dll
+if answer=$(clean "$system:$ffmpeg" "lint sample/gpu.html" 2>&1); then stop "The WebGPU film passed without wgpu_native.dll"; fi
+case $answer in *webgpu-missing*) ;; *) stop "The WebGPU film without wgpu_native.dll said: $answer" ;; esac
+mv kept.dll wgpu_native.dll
+
 for job in "lint sample/film.html" "snapshot sample/film.html --at 2 -o no.png" "render sample/film.html -o no.mp4"; do
     if answer=$(clean "$system" "$job" 2>&1); then stop "\`$job\` passed without ffmpeg"; fi
     case $answer in *"Install FFmpeg"*) ;; *) stop "\`$job\` without ffmpeg said: $answer" ;; esac
