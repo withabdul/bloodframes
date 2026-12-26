@@ -80,6 +80,7 @@ fn filters(all: [web.style.Filter]) -> str {
             .Invert(v) => "invert(${short(v)})"
             .Opacity(v) => "opacity(${short(v)})"
             .Shadow(v) => "drop-shadow(${shadows([v], false)})"
+            .Link(name) => "url(\"#$name\")"
         })
     }
     std.text.join(parts, " ")
@@ -596,6 +597,9 @@ fn plain_value(name: str, s: web.style.Style) -> str {
         "stroke-miterlimit" => short(s.svg_miter)
         "stop-color" => color(s.stop_color)
         "stop-opacity" => short(s.stop_alpha)
+        "flood-color" => color(s.flood_color)
+        "flood-opacity" => short(s.flood_alpha)
+        "color-interpolation-filters" => if s.filters_in_srgb { "srgb" } else { "linearrgb" }
         "cx" | "cy" | "r" | "rx" | "ry" | "x" | "y" => length(web.css.shape_size(s, name))
         "list-style-type" | "list-style" => "none"
         _ => UNKNOWN.clone()

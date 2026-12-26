@@ -61,9 +61,11 @@ test "a film loads its media, reports problems and paints any frame alone" {
         assert !clean.has_errors()
         let reel = media.video.Reel.new(clean.clips.clone(), 30)?
         defer reel.close()
+        let store = web.paint.new_store()
+        defer web.paint.close_store(move store)
         for frame in [20u64, 3, 20] {
             let batch = reel.load(frame, 1)?
-            let img = clean.paint(batch, frame)
+            let img = clean.paint(batch, frame, store)
             let left = 60 * frame / 30
             assert level(img, left + 20, 20).0 > 240 && level(img, left + 20, 20).2 < 20
             let video = level(img, 120, 20)

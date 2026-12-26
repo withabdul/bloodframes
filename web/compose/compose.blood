@@ -108,7 +108,7 @@ fn Work.open(mut w: Work, move layer: web.picture.Layer) { w.marks.push(.Open(mo
 
 fn Work.close(mut w: Work) {
     let last = w.marks.len() - 1
-    let is_blank = if w.marks[last] is .Open(layer) { layer.effects.is_empty() } else { false }
+    let is_blank = if w.marks[last] is .Open(layer) { layer.effects.is_empty() && layer.graphs.is_empty() } else { false }
     if is_blank { w.marks.truncate(last) } else { w.marks.push(.Close) }
 }
 

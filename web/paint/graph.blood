@@ -1,0 +1,281 @@
+namespace web.paint
+
+const MOST_GRAPH_AREA: f64 = 24000000.0
+
+struct Lab { source: Sheet, light: Option<Sheet>, sheets: Vec<Option<Sheet>>, m: canvas.Affine, corner: canvas.Pt, room: canvas.Region }
+
+fn feed_reaches(graph: web.picture.Graph, m: canvas.Affine) -> f64 {
+    let reaches: Vec<f64> = []
+    let size = m.size()
+    for step in graph.steps {
+        let own = match step.work {
+            .Blur { x, y } => std.f64.ceil(std.f64.min(std.f64.max(x, y) * size, MOST_SIGMA) * 3.0) + 1.0
+            .Shadow { dx, dy, x, y, .. } => std.f64.ceil(std.f64.min(std.f64.max(x, y) * size, MOST_SIGMA) * 3.0) + length(dx, dy) * size + 2.0
+            .Offset { x, y } => length(x, y) * size + 1.0
+            .Displace { x, y, .. } => length(x, y) * 0.5 * size + 1.0
+            .Grow { x, y, .. } => std.f64.max(x, y) * size + 1.0
+            _ => 0.0
+        }
+        let before: f64 = 0.0
+        for feed in step.feeds { if feed is .Wire(from) { before = std.f64.max(before, reaches[from]) } }
+        reaches.push(std.f64.min(before + own, MOST_SHIFT))
+    }
+    if reaches.is_empty() { 0.0 } else { reaches[reaches.len() - 1] }
+}
+
+fn chain_box(layer: web.picture.Layer, m: canvas.Affine, content: Box) -> Box {
+    let b = content
+    let index: u64 = 0
+    for f in layer.filter {
+        if f is .Link(_) {
+            b = rect_box(layer.graphs[index].room, m)
+            index += 1
+        } else { b = b.grown(filter_reach([f.clone()], m.size())) }
+    }
+    b
+}
+
+fn chain_reach(layer: web.picture.Layer, m: canvas.Affine) -> f64 {
+    let out = filter_reach(layer.filter, m.size())
+    for graph in layer.graphs { out += feed_reaches(graph, m) }
+    std.f64.min(out, MOST_SHIFT)
+}
+
+fn chain_area(layer: web.picture.Layer, m: canvas.Affine, raw: Box, visible: Box) -> Box {
+    let reach = chain_reach(layer, m)
+    let index: u64 = 0
+    let all = raw
+    let b = raw
+    for f in layer.filter {
+        if f is .Link(_) {
+            b = rect_box(layer.graphs[index].room, m)
+            index += 1
+        } else { b = b.grown(filter_reach([f.clone()], m.size())) }
+        all = all.join(b)
+    }
+    loop {
+        let out = all.meet(visible.grown(reach))
+        if out.is_empty() || reach < 1.0 || (out.x1 - out.x0) * (out.y1 - out.y0) <= MOST_GRAPH_AREA { return out }
+        reach *= 0.5
+    }
+}
+
+fn apply_chain(mut top: canvas.Image, layer: web.picture.Layer, m: canvas.Affine, store: std.sync.Mutex<Store>, mut s: Scratch) {
+    let index: u64 = 0
+    for f in layer.filter {
+        if f is .Link(_) {
+            run_graph(mut top, layer.graphs[index], m, store, mut s)
+            index += 1
+        } else { apply_filter(mut top, f, m) }
+    }
+}
+
+fn part_of(img: canvas.Image, r: canvas.Region) -> canvas.Image {
+    let out = canvas.Image.blank(r.x1 - r.x0, r.y1 - r.y0)
+    for y in 0..out.h { put_bytes(mut out.px[y * out.w * 4..(y + 1) * out.w * 4], img.px[((y + r.y0) * img.w + r.x0) * 4..((y + r.y0) * img.w + r.x1) * 4]) }
+    out
+}
+
+fn is_straight(m: canvas.Affine) -> bool { (std.f64.abs(m.b) < 0.000001 && std.f64.abs(m.c) < 0.000001) || (std.f64.abs(m.a) < 0.000001 && std.f64.abs(m.d) < 0.000001) }
+
+fn cut_image(mut img: canvas.Image, cov: [u8]) {
+    for i in 0..cov.len() {
+        if cov[i] == 255 { continue }
+        let p = std.bytes.load_u32_le(img.px, i * 4)
+        if p != 0 { img.px.put_u32_le(i * 4, fade_pixel(p, cov[i].to_u32())) }
+    }
+}
+
+fn frame_steps(r: web.picture.Rect) -> Vec<web.picture.Step> { [.Move { x: r.x, y: r.y }, .Line { x: r.x + r.w, y: r.y }, .Line { x: r.x + r.w, y: r.y + r.h }, .Line { x: r.x, y: r.y + r.h }, .Close] }
+
+fn run_graph(mut top: canvas.Image, graph: web.picture.Graph, m: canvas.Affine, store: std.sync.Mutex<Store>, mut s: Scratch) {
+    let r = region_in(rect_box(graph.room, m).tidy(), whole(top))
+    if graph.steps.is_empty() || no_area(r) || !can_invert(m) {
+        top = canvas.Image.blank(top.w, top.h)
+        return
+    }
+    let place = canvas.Affine { e: -r.x0.to_f64(), f: -r.y0.to_f64() }.then(m)
+    let source = part_of(top, r)
+    let cov: Vec<u8> = if is_straight(m) { [] } else { coverage(frame_steps(graph.room), place, whole(source), mut s) }
+    cut_image(mut source, cov)
+    if s.tone is .None { s.tone = .Some(Tone.new()) }
+    let tone = std.mem.take(mut s.tone) ?? Tone.new()
+    let lab = Lab { room: whole(source), source: Sheet { img: move source, linear: false }, light: .None, sheets: [], m: place, corner: graph.corner }
+    let done = lab.run(graph, tone, store)
+    done.settle(tone, false)
+    s.tone = .Some(move tone)
+    cut_image(mut done.img, cov)
+    top = canvas.Image.blank(top.w, top.h)
+    for y in 0..done.img.h {
+        let at = ((y + r.y0) * top.w + r.x0) * 4
+        put_bytes(mut top.px[at..at + done.img.w * 4], done.img.px[y * done.img.w * 4..(y + 1) * done.img.w * 4])
+    }
+}
+
+fn Box.tidy(b: Box) -> Box { Box { x0: std.f64.floor(b.x0 + 0.002), y0: std.f64.floor(b.y0 + 0.002), x1: std.f64.ceil(b.x1 - 0.002), y1: std.f64.ceil(b.y1 - 0.002) } }
+
+fn is_own(graph: web.picture.Graph) -> Vec<bool> {
+    let out: Vec<bool> = []
+    for step in graph.steps {
+        let own = true
+        for feed in step.feeds { own = own && match feed {
+            .Wire(from) => out[from]
+            .Blank => true
+            _ => false
+        } }
+        out.push(own)
+    }
+    out
+}
+
+fn is_heavy(graph: web.picture.Graph) -> Vec<bool> {
+    let out: Vec<bool> = []
+    for step in graph.steps {
+        let heavy = step.work is .Noise(_)
+        for feed in step.feeds { if feed is .Wire(from) { heavy = heavy || out[from] } }
+        out.push(heavy)
+    }
+    out
+}
+
+fn Lab.run(mut lab: Lab, graph: web.picture.Graph, t: Tone, store: std.sync.Mutex<Store>) -> Sheet {
+    let count = graph.steps.len()
+    for _ in 0..count { lab.sheets.push(.None) }
+    let used = lab.wanted(graph, count - 1)
+    let own = is_own(graph)
+    let heavy = is_heavy(graph)
+    for i in 0..count {
+        if !used[i] || !own[i] || !heavy[i] { continue }
+        let leaves = i == count - 1
+        for later in i + 1..count { if used[later] && !own[later] && graph.steps[later].feeds.contains(.Wire(i)) { leaves = true } }
+        if !leaves { continue }
+        let key = lab.key(graph, i)
+        if recall(store, key) is .Some(img) { lab.sheets[i] = .Some(Sheet { img, linear: graph.steps[i].linear }) } else {
+            lab.work_out(graph, i, t)
+            if std.mem.take(mut lab.sheets[i]) is .Some(found) {
+                let sheet = move found
+                sheet.settle(t, graph.steps[i].linear)
+                keep(store, key, sheet.img)
+                lab.sheets[i] = .Some(move sheet)
+            }
+        }
+    }
+    lab.work_out(graph, count - 1, t)
+    std.mem.take(mut lab.sheets[count - 1]) ?? Sheet { img: canvas.Image.blank(lab.room.x1, lab.room.y1), linear: false }
+}
+
+fn Lab.wanted(lab: Lab, graph: web.picture.Graph, target: u64) -> Vec<bool> {
+    let out = Vec.filled<bool>(graph.steps.len(), false)
+    out[target] = true
+    for back in 0..target + 1 {
+        let i = target - back
+        if !out[i] || lab.sheets[i].is_some() { continue }
+        for feed in graph.steps[i].feeds { if feed is .Wire(from) { out[from] = true } }
+    }
+    out
+}
+
+fn Lab.work_out(mut lab: Lab, graph: web.picture.Graph, target: u64, t: Tone) {
+    let wanted = lab.wanted(graph, target)
+    let last = Vec.filled<u64>(target + 1, target)
+    let is_end = target == graph.steps.len() - 1
+    let kept = [sheet.is_some() for sheet in lab.sheets]
+    for i in 0..target + 1 {
+        if !wanted[i] || kept[i] { continue }
+        for feed in graph.steps[i].feeds { if feed is .Wire(from) { last[from] = i } }
+    }
+    for i in 0..target + 1 {
+        if !wanted[i] || kept[i] { continue }
+        let made = lab.step(graph.steps[i], t)
+        lab.sheets[i] = .Some(move made)
+        for feed in graph.steps[i].feeds { if feed is .Wire(from) && last[from] == i && (is_end || !kept[from]) { lab.sheets[from] = .None } }
+    }
+}
+
+fn Lab.feed(mut lab: Lab, feed: web.filter.Feed, linear: Option<bool>, t: Tone) -> Sheet {
+    let out = match feed {
+        .Source => {
+            if linear == .Some(true) {
+                if lab.light.is_none() {
+                    let made = lab.source.twin()
+                    made.settle(t, true)
+                    lab.light = .Some(move made)
+                }
+                if lab.light is .Some(light) { light.twin() } else { lab.source.twin() }
+            } else { lab.source.twin() }
+        }
+        .SourceAlpha => {
+            let only = canvas.Image.blank(lab.source.img.w, lab.source.img.h)
+            for i in 0..only.w * only.h { only.px[i * 4 + 3] = lab.source.img.px[i * 4 + 3] }
+            Sheet { img: move only, linear: linear ?? false }
+        }
+        .Blank => Sheet { img: canvas.Image.blank(lab.source.img.w, lab.source.img.h), linear: linear ?? false }
+        .Wire(from) => if lab.sheets[from] is .Some(sheet) { sheet.twin() } else { Sheet { img: canvas.Image.blank(lab.source.img.w, lab.source.img.h), linear: linear ?? false } }
+    }
+    if linear is .Some(way) { out.settle(t, way) }
+    out
+}
+
+fn axis_reach(m: canvas.Affine, x: f64, y: f64) -> (f64, f64) { (length(m.a * x, m.c * y), length(m.b * x, m.d * y)) }
+
+fn Lab.step(mut lab: Lab, step: web.picture.Primitive, t: Tone) -> Sheet {
+    let linear = step.linear
+    let area = if step.area.w > 0.0 && step.area.h > 0.0 { region_in(rect_box(step.area, lab.m).tidy(), lab.room) } else { canvas.Region { x0: 0, y0: 0, x1: 0, y1: 0 } }
+    let m = lab.m
+    let w = lab.source.img.w
+    let h = lab.source.img.h
+    let out = if step.feeds.is_empty() || no_area(area) { Sheet { img: canvas.Image.blank(w, h), linear } } else {
+        let bare = step.work is .Displace { .. } | .Offset { .. } | .Grow { .. } | .Pass
+        lab.feed(step.feeds[if step.work is .Merge { 0 } else { step.feeds.len() - 1 }], if bare && step.feeds.len() == 1 { .None } else { .Some(linear) }, t)
+    }
+    if no_area(area) { return out }
+    match step.work {
+        .Pass => {}
+        .Blur { x, y } => {
+            let (across, down) = axis_reach(m, x, y)
+            out.soften(across, down, t)
+        }
+        .Matrix(v) => matrix_image(mut out.img, v, linear, t)
+        .Offset { x, y } => { out.img = shifted_image(out.img, m.a * x + m.c * y, m.b * x + m.d * y) }
+        .Merge => {
+            for i in 1..step.feeds.len() { lay_over(mut out.img, lab.feed(step.feeds[i], .Some(linear), t).img, linear, t) }
+        }
+        .Blend(mode) => {
+            let over = lab.feed(step.feeds[0], .Some(linear), t)
+            if mode == .Normal { lay_over(mut out.img, over.img, linear, t) } else { blend_images(mut out.img, over.img, mode, linear, t) }
+        }
+        .Composite(op) => {
+            let over = lab.feed(step.feeds[0], .Some(linear), t)
+            if op == .Over { lay_over(mut out.img, over.img, linear, t) } else { composite_images(mut out.img, over.img, op, linear, t) }
+        }
+        .Arithmetic(k) => {
+            let over = lab.feed(step.feeds[0], .Some(linear), t)
+            arithmetic_images(mut out.img, over.img, k, linear, t)
+        }
+        .Flood(color) => flood_image(mut out.img, t.flat(color, linear))
+        .Shadow { dx, dy, x, y, color } => {
+            let (across, down) = axis_reach(m, x, y)
+            let cast = Sheet { img: tinted_image(shifted_image(out.img, m.a * dx + m.c * dy, m.b * dx + m.d * dy), color, linear, t), linear }
+            cast.soften(across, down, t)
+            lay_over(mut cast.img, out.img, linear, t)
+            out = move cast
+        }
+        .Noise(n) => {
+            let back = canvas.Affine { e: -lab.corner.x, f: -lab.corner.y }.then(m.inverse())
+            let tile = web.picture.Rect { x: step.area.x - lab.corner.x, y: step.area.y - lab.corner.y, w: step.area.w, h: step.area.h }
+            out.img = weave_image(n, tile, back, w, h, area, linear, t)
+        }
+        .Displace { x, y, across, down } => {
+            let moved = lab.feed(step.feeds[0], .None, t)
+            let shown = displaced_image(moved.img, out.img, (x, y, across, down), m, area, linear, t)
+            out = Sheet { img: move shown, linear: moved.linear }
+        }
+        .Transfer(curves) => transfer_image(mut out.img, curves, linear, t)
+        .Grow { x, y, erodes } => {
+            let (across, down) = axis_reach(m, x, y)
+            spread_image(mut out.img, across, down, erodes)
+        }
+    }
+    trim_image(mut out.img, area)
+    out
+}

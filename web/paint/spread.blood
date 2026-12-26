@@ -1,0 +1,61 @@
+namespace web.paint
+
+const BAND: u64 = 64
+
+fn put_bytes(mut to: [u8], from: [u8]) { let _ = to.copy_from(from) }
+
+fn reach_ahead(mut line: [u8], ahead: u64, erodes: bool) {
+    if ahead >= line.len() { return }
+    let count = line.len() - ahead
+    let i: u64 = 0
+    while i + 32 <= count {
+        let own = std.simd.u8x32.load_slice(line, i)
+        let next = std.simd.u8x32.load_slice(line, i + ahead)
+        std.simd.u8x32.store_slice(if erodes { std.simd.u8x32.min(own, next) } else { std.simd.u8x32.max(own, next) }, mut line, i)
+        i += 32
+    }
+    while i < count {
+        line[i] = if erodes { std.num.min(line[i], line[i + ahead]) } else { std.num.max(line[i], line[i + ahead]) }
+        i += 1
+    }
+}
+
+fn extreme(mut line: [u8], window: u64, lane: u64, erodes: bool) {
+    let size: u64 = 1
+    while size * 2 <= window {
+        reach_ahead(mut line, size * lane, erodes)
+        size *= 2
+    }
+    if size < window { reach_ahead(mut line, (window - size) * lane, erodes) }
+}
+
+fn spread_rows(mut img: canvas.Image, radius: u64, erodes: bool) {
+    let stride = img.w * 4
+    let line = Vec.filled<u8>(stride + radius * 8, 0)
+    for y in 0..img.h {
+        for v in mut line { v = 0 }
+        put_bytes(mut line[radius * 4..radius * 4 + stride], img.px[y * stride..(y + 1) * stride])
+        extreme(mut line, radius * 2 + 1, 4, erodes)
+        put_bytes(mut img.px[y * stride..(y + 1) * stride], line[0..stride])
+    }
+}
+
+fn spread_columns(mut img: canvas.Image, radius: u64, erodes: bool) {
+    let stride = img.w * 4
+    let x: u64 = 0
+    while x < stride {
+        let lane = std.num.min(BAND * 4, stride - x)
+        let band = Vec.filled<u8>((img.h + radius * 2) * lane, 0)
+        for y in 0..img.h { put_bytes(mut band[(y + radius) * lane..(y + radius + 1) * lane], img.px[y * stride + x..y * stride + x + lane]) }
+        extreme(mut band, radius * 2 + 1, lane, erodes)
+        for y in 0..img.h { put_bytes(mut img.px[y * stride + x..y * stride + x + lane], band[y * lane..(y + 1) * lane]) }
+        x += lane
+    }
+}
+
+fn spread_image(mut img: canvas.Image, x: f64, y: f64, erodes: bool) {
+    let across = std.num.min(std.f64.round(std.f64.clamp(x, 0.0, 100000.0)).to_u64(), img.w)
+    let down = std.num.min(std.f64.round(std.f64.clamp(y, 0.0, 100000.0)).to_u64(), img.h)
+    if across > 0 { spread_rows(mut img, across, erodes) }
+    if down > 0 { spread_columns(mut img, down, erodes) }
+}

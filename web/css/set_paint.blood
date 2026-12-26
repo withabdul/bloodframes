@@ -194,14 +194,25 @@ fn Draft.set_svg(mut d: Draft, name: str, value: str, units: Units) -> Option<bo
             if v < 1.0 { return .Some(false) }
             d.style.svg_miter = v
         }
-        "fill-opacity" | "stroke-opacity" | "stop-opacity" => {
+        "fill-opacity" | "stroke-opacity" | "stop-opacity" | "flood-opacity" => {
             let .Some(v) = fraction(value) else { return .Some(false) }
             let held = std.f64.clamp(v, 0.0, 1.0)
-            if name == "fill-opacity" { d.style.svg_fill_alpha = held } else if name == "stroke-opacity" { d.style.svg_stroke_alpha = held } else { d.style.stop_alpha = held }
+            if name == "fill-opacity" { d.style.svg_fill_alpha = held } else if name == "stroke-opacity" { d.style.svg_stroke_alpha = held } else if name == "flood-opacity" { d.style.flood_alpha = held } else { d.style.stop_alpha = held }
         }
         "stop-color" => {
             let .Some(tint) = color(value, d.style.color) else { return .Some(false) }
             d.style.stop_color = tint
+        }
+        "flood-color" => {
+            let .Some(tint) = color(value, d.style.color) else { return .Some(false) }
+            d.style.flood_color = tint
+        }
+        "color-interpolation-filters" => {
+            d.style.filters_in_srgb = match lower(value) {
+                "srgb" => true
+                "linearrgb" | "auto" => false
+                _ => return .Some(false)
+            }
         }
         "clip-rule" => {
             let .Some(rule) = fill_rule(value) else { return .Some(false) }
