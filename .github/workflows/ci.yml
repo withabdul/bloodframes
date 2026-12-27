@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  BLOOD_VERSION: 0.0.23
+  BLOOD_SHA256: 5db3eb5c56217271f373b0000e5e6f8943a2eb22bf043af9d9da8aa95a2869dc
+
+jobs:
+  test:
+    name: Check, test and build
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Restore the Blood cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/AppData/Local/blood/cache
+          key: blood-${{ env.BLOOD_VERSION }}-${{ hashFiles('package.lock') }}-${{ github.sha }}
+          restore-keys: blood-${{ env.BLOOD_VERSION }}-${{ hashFiles('package.lock') }}-
+
+      - name: Install Blood
+        run: |
+          archive="$RUNNER_TEMP/blood.zip"
+          folder="$RUNNER_TEMP/blood"
+          curl -fsSL "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-windows-x86_64.zip" -o "$archive"
+          echo "$BLOOD_SHA256 *$(cygpath -u "$archive")" | sha256sum -c -
+          mkdir -p "$folder"
+          unzip -q "$archive" -d "$folder"
+          program=$(find "$(cygpath -u "$folder")" -name blood.exe -print -quit)
+          test -n "$program"
+          cygpath -w "$(dirname "$program")" >> "$GITHUB_PATH"
+          echo 'C:\Program Files\LLVM\bin' >> "$GITHUB_PATH"
+
+      - name: Install FFmpeg
+        run: choco install ffmpeg --no-progress --yes
+
+      - name: Show versions
+        run: |
+          blood --version
+          clang --version
+          ffmpeg -version | head -n 1
+
+      - name: Get the test files
+        run: sh setup-tests.sh
+
+      - name: Check
+        run: blood check
+
+      - name: Test
+        run: blood test
+
+      - name: Build
+        run: |
+          blood build --release -o out/bloodframes.exe
+          sh gl/fetch-angle.sh out
+          sh gpu/fetch-wgpu.sh out
+
+      - name: Render the sample film
+        run: |
+          out/bloodframes.exe lint release/sample/film.html
+          out/bloodframes.exe render release/sample/film.html -o out/sample.mp4
+
+      - name: Keep the sample film
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sample-film
+          path: out/sample.mp4
+          retention-days: 7

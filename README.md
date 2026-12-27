@@ -1,14 +1,35 @@
 # bloodframes
 
+[![CI](https://github.com/withabdul/bloodframes/actions/workflows/ci.yml/badge.svg)](https://github.com/withabdul/bloodframes/actions/workflows/ci.yml)
+
 bloodframes turns HTML into video. You write a film as one HTML file with CSS, JavaScript, GSAP, three.js or canvas, and the program writes an MP4, WebM, MOV or GIF. It does not use a browser: layout, text, painting, WebGL and WebGPU are in one program, written in the [Blood](https://github.com/anomalyco/blood) language. ffmpeg reads and writes the video and the sound.
 
 The film format is the one of HyperFrames, so many of its films work here. See [Moving from HyperFrames](docs/hyperframes.md).
 
+| | | |
+| --- | --- | --- |
+| [![Chart with wind turbines](docs/images/angin.jpg)](samples/angin) | [![3D model of Borobudur](docs/images/candi.jpg)](samples/candi) | [![Cards above the sea at night](docs/images/mercusuar.jpg)](samples/mercusuar) |
+| [`angin`](samples/angin): SVG and GSAP | [`candi`](samples/candi): three.js and GSAP | [`mercusuar`](samples/mercusuar): video and sound |
+
 ## Status
 
-- Version 0.1.0. **Nothing is published yet.** There is no download, so you must [build it from source](#build-from-source).
+- Version 0.1.0. **There is no release yet.** There is no download, so you must [build it from source](#build-from-source).
 - Windows 10 or 11 only, 64-bit, on a processor with AVX2.
 - It is not a full browser. It supports a large part of HTML, CSS and SVG, but not all. If a film uses something that is not supported, `lint` tells you the file and the line. Read [Known limits](docs/limits.md).
+
+## What it can do
+
+| Part | Support |
+| --- | --- |
+| Layout | Block, inline, flex, grid, absolute positions, container units |
+| CSS | Variables, nesting, `@keyframes`, `@media`, filters, blend modes, masks, clip paths, 3D transforms |
+| Text | Four bundled font families, web fonts, colour emoji, Arabic, Hebrew, Devanagari, Thai |
+| SVG | Shapes, gradients, masks, text, filters such as `feTurbulence` and `feDisplacementMap`. No patterns |
+| Scripts | GSAP, anime.js, Lottie, three.js, D3 |
+| Canvas | 2D, WebGL 1, WebGL 2 and WebGPU with compute shaders |
+| Media | Pictures, video with transparency, sound with volume and fades, speed ramps |
+| Parts | Nested HTML files with variables |
+| Output | MP4 (H.264), WebM (VP9), MOV (ProRes) and GIF, 1 to 240 frames per second. WebM and MOV can be transparent |
 
 ## Install
 
@@ -59,31 +80,14 @@ bloodframes render film.html -o film.mp4
 
 More films are in [`skills/bloodframes/examples`](skills/bloodframes/examples) and [`samples`](samples).
 
-## What it can do
-
-| Part | Support |
-| --- | --- |
-| Layout | Block, inline, flex, grid, absolute positions, container units |
-| CSS | Variables, nesting, `@keyframes`, `@media`, filters, blend modes, masks, clip paths, 3D transforms |
-| Text | Four bundled font families, web fonts, colour emoji, Arabic, Hebrew, Devanagari, Thai |
-| SVG | Shapes, gradients, masks, text, filters such as `feTurbulence` and `feDisplacementMap`. No patterns |
-| Scripts | GSAP, anime.js, Lottie, three.js, D3 |
-| Canvas | 2D, WebGL 1, WebGL 2 and WebGPU with compute shaders |
-| Media | Pictures, video with transparency, sound with volume and fades, speed ramps |
-| Parts | Nested HTML files with variables |
-| Output | MP4 (H.264), WebM (VP9), MOV (ProRes) and GIF, 1 to 240 frames per second. WebM and MOV can be transparent |
-
 ## Documents
+
+**[All documents](docs/README.md)**, in groups. The most used pages:
 
 - [Film format](docs/film-format.md): timing, media, nested files, variables
 - [HTML, CSS and SVG](docs/css.md): each property that works
-- [Scripts and players](docs/scripts.md): GSAP, anime.js, Lottie, three.js, canvas
-- [Fonts and emoji](docs/fonts.md)
-- [Files and network](docs/network.md)
-- [Command line](docs/cli.md)
+- [Command line](docs/cli.md): commands, options, video formats
 - [Findings](docs/findings.md): each code of `lint`, with its fix
-- [Moving from HyperFrames](docs/hyperframes.md)
-- [Known limits](docs/limits.md)
 - [Architecture](ARCHITECTURE.md), for people who change the program
 
 ## For AI agents
@@ -106,6 +110,10 @@ The second command downloads the two WebGL files, and the third downloads the We
 sh setup-tests.sh
 blood test
 ```
+
+## Contributing
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md). Report a security problem [in private](SECURITY.md).
 
 ## Licence
 

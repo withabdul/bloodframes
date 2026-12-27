@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security problem
+    url: https://github.com/withabdul/bloodframes/security/advisories/new
+    about: Report it in private. Do not open a public issue.
+  - name: Known limits
+    url: https://github.com/withabdul/bloodframes/blob/main/docs/limits.md
+    about: Read this list first. Your problem can be a known limit.

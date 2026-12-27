@@ -1,0 +1,21 @@
+name: Feature
+description: Something that a film needs and the program does not support
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you want to make?
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Example
+      description: The HTML, CSS or JavaScript that must work
+      render: html
+  - type: textarea
+    id: finding
+    attributes:
+      label: What does `lint` say now?
+      render: text

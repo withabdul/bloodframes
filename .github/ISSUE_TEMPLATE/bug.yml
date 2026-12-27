@@ -1,0 +1,41 @@
+name: Bug
+description: The program stops, or the video is wrong
+labels: [bug]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is wrong?
+      description: Tell us what you see, and what you expected. A picture helps.
+    validations:
+      required: true
+  - type: textarea
+    id: film
+    attributes:
+      label: A small film that shows the problem
+      description: Remove all that is not necessary. Do not include private files.
+      render: html
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Command and output
+      description: The full command, and what `lint` prints for the film.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The output of `bloodframes --version`, or the commit
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Windows version and GPU
+      placeholder: Windows 11, Intel Iris Xe
+    validations:
+      required: true
