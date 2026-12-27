@@ -18,7 +18,7 @@ struct Rise { up: f64, down: f64 }
 fn Rise.with(a: Rise, b: Rise) -> Rise { Rise { up: more(a.up, b.up), down: more(a.down, b.down) } }
 
 fn text_style(s: web.style.Style) -> text.TextStyle {
-    text.TextStyle { families: s.font_family.clone(), size: s.font_size, weight: s.font_weight, italic: s.italic, letter_spacing: s.letter_spacing, white_space: .Some(s.white_space), wrapping: s.wrapping, tab: s.tab, even_digits: s.even_digits, split_letters: s.split_letters }
+    text.TextStyle { families: s.font_family.clone(), size: s.font_size, weight: s.font_weight, italic: s.italic, letter_spacing: s.letter_spacing, word_spacing: s.word_spacing, white_space: .Some(s.white_space), wrapping: s.wrapping, tab: s.tab, even_digits: s.even_digits, split_letters: s.split_letters }
 }
 
 fn cased(value: str, mode: web.style.TextCase) -> str {

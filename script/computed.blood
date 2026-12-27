@@ -554,6 +554,7 @@ fn plain_value(name: str, s: web.style.Style) -> str {
         "font-style" => if s.italic { "italic" } else { "normal" }
         "line-height" => if s.line_height is .Some(v) { px(v) } else { "normal" }
         "letter-spacing" => if s.letter_spacing == 0.0 { "normal" } else { px(s.letter_spacing) }
+        "word-spacing" => px(s.word_spacing)
         "text-align" => match s.text_align {
             .Start => "start"
             .End => "end"

@@ -15,7 +15,7 @@ Flex, grid, absolute positions, nesting, variables, `calc()`, gradients, filters
 | `background-attachment: fixed`, `background-blend-mode` | A second layer with `mix-blend-mode` |
 | `border-image` | A gradient background with a mask, or an outer box |
 | `font-weight: bolder`, `font-variation-settings` | A number: `font-weight: 650` |
-| `word-spacing`, `text-indent`, `white-space: pre-line`, `word-break: break-all`, `hyphens: auto` | Margins, `<br>`, `overflow-wrap: anywhere` |
+| `text-indent`, `white-space: pre-line`, `word-break: break-all`, `hyphens: auto` | Margins, `<br>`, `overflow-wrap: anywhere` |
 | `writing-mode: vertical-rl` | One letter in each line, or `rotate` |
 | `object-fit: scale-down` | `contain` |
 | `offset-path` | GSAP MotionPathPlugin |

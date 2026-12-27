@@ -58,6 +58,7 @@ pub fn Draft.child(parent: Draft) -> Draft {
     d.style.italic = from.italic
     d.style.line_height = from.line_height
     d.style.letter_spacing = from.letter_spacing
+    d.style.word_spacing = from.word_spacing
     d.style.text_align = from.text_align
     d.style.backward = from.backward
     d.style.white_space = from.white_space
@@ -95,7 +96,7 @@ pub fn Draft.child(parent: Draft) -> Draft {
 pub fn inherits(name: str) -> bool {
     match name {
         "visibility" | "color" | "font-family" | "font-size" | "font-weight" | "font-style" | "line-height" => true
-        "letter-spacing" | "text-align" | "white-space" | "text-transform" | "text-shadow" | "list-style" => true
+        "letter-spacing" | "word-spacing" | "text-align" | "white-space" | "text-transform" | "text-shadow" | "list-style" => true
         "list-style-type" | "fill" | "stroke" | "stroke-width" | "stroke-dasharray" | "stroke-dashoffset" | "fill-rule" | "stroke-linecap" => true
         "stroke-linejoin" | "stroke-miterlimit" | "fill-opacity" | "stroke-opacity" | "paint-order" | "text-anchor" | "clip-rule" | "color-interpolation-filters" => true
         "overflow-wrap" | "word-wrap" | "word-break" | "tab-size" | "font-variant-numeric" | "font-variant-ligatures" | "font-feature-settings" | "-webkit-text-stroke-width" | "-webkit-text-stroke-color" => true

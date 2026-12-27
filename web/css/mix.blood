@@ -392,6 +392,7 @@ fn Draft.mix_number(mut d: Draft, a: Draft, b: Draft, name: str, k: f64) -> bool
         "font-size" => { d.style.font_size = std.f64.max(blend(x.font_size, y.font_size, k), 0.0) }
         "font-weight" => { d.style.font_weight = std.f64.round(std.f64.clamp(blend(x.font_weight.to_f64(), y.font_weight.to_f64(), k), 1.0, 1000.0)).to_u64() }
         "letter-spacing" => { d.style.letter_spacing = blend(x.letter_spacing, y.letter_spacing, k) }
+        "word-spacing" => { d.style.word_spacing = blend(x.word_spacing, y.word_spacing, k) }
         "line-height" => d.mix_leading(a, b, k)
         "flex-grow" => { d.style.grow = std.f64.max(blend(x.grow, y.grow, k), 0.0) }
         "flex-shrink" => { d.style.shrink = std.f64.max(blend(x.shrink, y.shrink, k), 0.0) }

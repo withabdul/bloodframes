@@ -30,7 +30,7 @@ pub struct Line { width: f64, forced: bool, parts: Vec<Part> }
 @derive(Copy)
 struct Shaped { id: u32, at: u64, advance: f64, dx: f64, dy: f64, joined: bool }
 
-struct Run { chain: u64, look: Look, level: u8, size: f64, spacing: f64, glyphs: Vec<Shaped> }
+struct Run { chain: u64, look: Look, level: u8, size: f64, spacing: Spacing, glyphs: Vec<Shaped> }
 
 struct Chain { text: str, items: Vec<u64>, starts: Vec<u64> }
 
@@ -120,7 +120,14 @@ fn split_spans(set: FontSet, text: str, from: u64, to: u64, looks: [Look], level
     spans
 }
 
-fn shape(set: FontSet, look: Look, text: [u8], base: u64, size: f64, spacing: f64) -> Vec<Shaped> needs { Shaper } {
+@derive(Copy)
+struct Spacing { letter: f64, word: f64 }
+
+fn TextStyle.spacing(style: TextStyle) -> Spacing { Spacing { letter: style.letter_spacing, word: style.word_spacing } }
+
+fn is_word_gap(text: [u8], at: u64) -> bool { text[at] == 32 || (text[at] == 194 && at + 1 < text.len() && text[at + 1] == 160) }
+
+fn shape(set: FontSet, look: Look, text: [u8], base: u64, size: f64, spacing: Spacing) -> Vec<Shaped> needs { Shaper } {
     let face = set.face(look)
     let rows = Vec.filled<i32>((text.len() + 8) * STRIDE, 0)
     let count = Shaper.shape(face.handle, look.weight, look.optical, look.flags, text, mut rows)
@@ -136,7 +143,7 @@ fn shape(set: FontSet, look: Look, text: [u8], base: u64, size: f64, spacing: f6
         glyphs.push(Shaped {
             id: rows[r].to_u32()
             at: base + rows[r + 1].to_u64()
-            advance: rows[r + 2].to_f64() * k + (if ends_cluster { spacing } else { 0.0 })
+            advance: rows[r + 2].to_f64() * k + (if ends_cluster { spacing.letter } else { 0.0 }) + (if ends_cluster && spacing.word != 0.0 && is_word_gap(text, rows[r + 1].to_u64()) { spacing.word } else { 0.0 })
             dx: rows[r + 3].to_f64() * k
             dy: -rows[r + 4].to_f64() * k
             joined: rows[r + 5] != 0
@@ -223,10 +230,10 @@ fn Paragraph.shape_span(mut p: Paragraph, set: FontSet, chain: Chain, span: Span
     let bytes = std.bytes.of_str(chain.text[span.start..span.end])
     let spelled = Look { flags: span.look.flags | PLAIN, ..span.look }
     for look in [span.look, spelled] {
-        let glyphs = shape(set, look, bytes.view_of(), span.start, style.size, style.letter_spacing)
+        let glyphs = shape(set, look, bytes.view_of(), span.start, style.size, style.spacing())
         if !chain.splits(glyphs, span.start, span.end) { continue }
         for g in glyphs { if g.id == 0 && lost_mark(set, look, chain.text, g.at) is .Some(c) { note(mut notices, .MissingGlyph { codepoint: c }) } }
-        p.add_run(chain, Run { chain: p.chains.len(), look, level: span.level, size: style.size, spacing: style.letter_spacing, glyphs }, span.end, mut clusters)
+        p.add_run(chain, Run { chain: p.chains.len(), look, level: span.level, size: style.size, spacing: style.spacing(), glyphs }, span.end, mut clusters)
         return
     }
     for piece in chain.pieces(span.start, span.end) {
@@ -253,7 +260,7 @@ fn Paragraph.shape_chain(mut p: Paragraph, set: FontSet, chain: Chain, style: Te
             continue
         }
         if bytes[at] == 9 {
-            let space = shape(set, choice.looks[0], b" ", 0, style.size, style.letter_spacing)
+            let space = shape(set, choice.looks[0], b" ", 0, style.size, style.spacing())
             clusters.push(chain.mark(.Tab, at, space[0].advance * style.tab, levels))
             at += 1
             continue
@@ -267,7 +274,7 @@ fn Paragraph.shape_chain(mut p: Paragraph, set: FontSet, chain: Chain, style: Te
 }
 
 fn TextStyle.shapes_like(a: TextStyle, b: TextStyle) -> bool {
-    a.size == b.size && a.weight == b.weight && a.italic == b.italic && a.letter_spacing == b.letter_spacing && a.even_digits == b.even_digits
+    a.size == b.size && a.weight == b.weight && a.italic == b.italic && a.letter_spacing == b.letter_spacing && a.word_spacing == b.word_spacing && a.even_digits == b.even_digits
         && a.split_letters == b.split_letters && a.tab == b.tab && a.families == b.families
 }
 
@@ -616,7 +623,7 @@ fn Paragraph.shortened(p: Paragraph, set: FontSet, cut: Cut, room: f64, style: T
     if choice.looks.is_empty() { return p.line(set, cut) }
     let dots = "\u{2026}"
     let look = find_look(set, choice.looks, 0x2026, .Plain) ?? choice.looks[0]
-    let glyphs = shape(set, look, std.bytes.of_str(dots), 0, style.size, 0.0)
+    let glyphs = shape(set, look, std.bytes.of_str(dots), 0, style.size, Spacing { letter: 0.0, word: 0.0 })
     let wide = 0.0
     for g in glyphs { wide += g.advance }
     let end = cut.from
