@@ -96,7 +96,7 @@ More films are in [`skills/bloodframes/examples`](skills/bloodframes/examples) a
 
 ## Build from source
 
-You need Windows, [Blood](https://github.com/anomalyco/blood) 0.0.23 with the LLVM and Visual Studio C++ tools that it uses on Windows, FFmpeg, curl, and a POSIX shell such as Git Bash.
+You need Windows, [Blood](https://github.com/anomalyco/blood) 0.0.25 with the LLVM and Visual Studio C++ tools that it uses on Windows, FFmpeg, curl, and a POSIX shell such as Git Bash.
 
 ```sh
 blood pkg fetch

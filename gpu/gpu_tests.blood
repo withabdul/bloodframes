@@ -1,4 +1,4 @@
-namespace gpu
+namespace webgpu
 
 fn open(body: str, scripts: str) -> web.film.Film needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper, script.ScriptHost } {
     script.ScriptHost.prefer_gpu(std.bytes.of_str(std.path.resolve("gpu/vendor/win-x64") ?? "").view_of(), 0)

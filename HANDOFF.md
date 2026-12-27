@@ -19,11 +19,10 @@ Terakhir diperbarui: 27 Desember 2026. Status umum ada di [PROGRESS.md](PROGRESS
 
 ## Berikutnya, urutan saran
 
-1. Naikkan Blood ke 0.0.25.
-2. Video teaser yang dirender dengan bloodframes, mulai dari storyboard.
-3. Ulangi survei 929 file HyperFrames. Cari `data-fx-chain`, bukan `data-hf-audio-fx`.
-4. Percepat blend mode layar penuh (`lay_blended` di `web/paint/ink.blood`).
-5. Preview.
+1. Video teaser yang dirender dengan bloodframes, mulai dari storyboard.
+2. Ulangi survei 929 file HyperFrames. Cari `data-fx-chain`, bukan `data-hf-audio-fx`.
+3. Percepat blend mode layar penuh (`lay_blended` di `web/paint/ink.blood`).
+4. Preview.
 
 ## Menunggu keputusan pemilik
 
