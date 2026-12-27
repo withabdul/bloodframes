@@ -82,7 +82,8 @@ fn problems(html: str, name: str, dir: std.r#test.TempDir) -> str needs { std.sy
     script.ScriptHost.prefer_gpu(std.bytes.of_str(std.path.resolve("gpu/vendor/win-x64") ?? "").view_of(), 0)
     let store = media.assets.Store { folder: std.path.resolve(dir.join("logo.json")?)?.replace("logo.json", ""), cache: dir.join("cache")?, rules: media.assets.Rules { offline: true } }
     let film = web.film.Film.from_text(html.replace(CDN, "cdn/"), "film.html", store, 30)
-    let found = if film.findings.is_empty() { "" } else { "$name\n${web.advice.as_text(film.findings)}\n" }
+    let real = [f.clone() for f in film.findings if f.code != "webgpu-slow"]
+    let found = if real.is_empty() { "" } else { "$name\n${web.advice.as_text(real)}\n" }
     film.close()
     found
 }

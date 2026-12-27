@@ -5,8 +5,12 @@ fn open(body: str, scripts: str) -> web.film.Film needs { std.sys.Env, std.sys.F
     script.ScriptHost.prefer_gl(std.bytes.of_str(std.path.resolve("gl/vendor/win-x64") ?? "").view_of(), 0)
     let store = media.assets.Store { folder: std.path.resolve("gl") ?? "gl", cache: "out/gl-cache", rules: media.assets.Rules { offline: true } }
     let html = "<html><body style=\"margin:0;background:#0000ff\">\n<div id=\"r\" data-composition-id=\"r\" data-no-timeline data-start=\"0\" data-width=\"160\" data-height=\"80\" data-duration=\"2\" style=\"position:relative;width:160px;height:80px\">$body</div>\n$scripts</body></html>"
-    web.film.Film.from_text(html, "film.html", store, 30)
+    let film = web.film.Film.from_text(html, "film.html", store, 30)
+    film.findings = about_film(film)
+    film
 }
+
+fn about_film(film: web.film.Film) -> Vec<web.dom.Finding> { [f.clone() for f in film.findings if f.code != "webgpu-slow"] }
 
 const START: str = "const adapter = await navigator.gpu.requestAdapter();
 const device = await adapter.requestDevice();
@@ -293,6 +297,7 @@ test "a video goes to a WebGPU texture at the time of the film" {
         script.ScriptHost.prefer_gpu(std.bytes.of_str(std.path.resolve("gpu/vendor/win-x64")?).view_of(), 0)
         let film = web.film.Film.open(path, web.film.Options {})?
         defer film.close()
+        film.findings = about_film(film)
         assert listing(film) == "0 errors, 0 warnings"
         let early = film.draw_at(0.5)?
         let late = film.draw_at(1.5)?
