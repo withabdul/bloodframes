@@ -78,6 +78,11 @@ test "3D turns, perspective and depth order" {
         assert is_red(one("transform:rotateY(180deg)"), 20, 20)
         let stacked = shown("<div id=p style=\"position:absolute;transform-style:preserve-3d\"><div id=a style=\"$BOX;transform:translateZ(10px)\"></div><div id=b style=\"position:absolute;background:#00f;transform:translateZ(-10px)\"></div></div>", [at("p", 0.0, 0.0, 40.0, 40.0), at("a", 0.0, 0.0, 40.0, 40.0), at("b", 0.0, 0.0, 40.0, 40.0)])
         assert is_red(stacked, 20, 20)
+        let turned_room = "position:absolute;transform-style:preserve-3d;transform:rotateY(30deg)"
+        let same_plane = shown("<div id=p style=\"$turned_room\"><div id=b style=\"position:absolute;background:#00f\"></div><div id=a style=\"$BOX\"></div></div>", [at("p", 0.0, 0.0, 80.0, 40.0), at("b", 0.0, 0.0, 80.0, 40.0), at("a", 40.0, 0.0, 40.0, 40.0)])
+        assert is_red(same_plane, 60, 20) && is_near(pixel(same_plane, 20, 20), 0, 0, 255)
+        let other_side = shown("<div id=p style=\"${turned_room.replace("30deg", "-30deg")}\"><div id=b style=\"position:absolute;background:#00f\"></div><div id=a style=\"$BOX\"></div></div>", [at("p", 0.0, 0.0, 80.0, 40.0), at("b", 0.0, 0.0, 80.0, 40.0), at("a", 40.0, 0.0, 40.0, 40.0)])
+        assert is_red(other_side, 60, 20) && is_near(pixel(other_side, 20, 20), 0, 0, 255)
         let flat = shown("<div id=p style=\"position:absolute\"><div id=a style=\"$BOX;transform:translateZ(10px)\"></div><div id=b style=\"position:absolute;background:#00f;transform:translateZ(-10px)\"></div></div>", [at("p", 0.0, 0.0, 40.0, 40.0), at("a", 0.0, 0.0, 40.0, 40.0), at("b", 0.0, 0.0, 40.0, 40.0)])
         assert is_near(pixel(flat, 20, 20), 0, 0, 255)
     }

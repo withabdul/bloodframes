@@ -57,6 +57,13 @@
     return values;
   };
 
+  const LENGTHS = /^(?:(?:box|text)-shadow|(?:min-|max-)?(?:width|height)|top|right|bottom|left|inset|(?:margin|padding)(?:-(?:top|right|bottom|left))?|font-size|(?:letter|word)-spacing|text-indent|(?:row-|column-)?gap|border(?:-(?:top|right|bottom|left))?-width|border(?:-(?:top|bottom)-(?:left|right))?-radius)$/;
+  const hasBareNumber = (value) => {
+    let flat = value, last;
+    do { last = flat; flat = flat.replace(/[\w-]*\([^()]*\)/g, "x"); } while (flat !== last);
+    return flat.split(/[\s,/]+/).some((word) => /^[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?$/i.test(word) && Number(word) !== 0);
+  };
+
   class CSSStyleDeclaration {
     constructor(node) { Object.defineProperty(this, "_node", { value: node }); Object.defineProperty(this, "_values", { value: new Map(), writable: true }); }
     setProperty(name, value, priority = "") {
@@ -66,6 +73,7 @@
       const bang = /\s*!important$/i.exec(value);
       if (bang) { value = value.slice(0, bang.index); priority = "important"; }
       if (name === "transform") value = flattened(value);
+      if (LENGTHS.test(name) && hasBareNumber(value)) return void bf.report("warning", "missing-unit", `\`${name}: ${value}\` has a number without a unit, so the old value stays, as in a browser`);
       if (priority) value += " !important";
       const known = this._values.get(name);
       if (known === value) return;

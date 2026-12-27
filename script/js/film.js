@@ -175,6 +175,7 @@
     bf.setNow(0);
     bf.startTimers();
     bf.rewindPlayers();
+    for (const node of document.querySelectorAll("[data-start]")) if (node.style.visibility === "hidden" && !node.style.getPropertyPriority("visibility")) node.style.visibility = "visible";
     baseline = { nodes: bf.saveDocument(), clock: bf.saveClock(), extras: bf.saveExtras() };
     bf.primed = true;
     filmTime = -1;
