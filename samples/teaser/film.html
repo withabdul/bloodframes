@@ -1,0 +1,497 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>bloodframes teaser</title>
+  <style>
+    @font-face {
+      font-family: "Big Shoulders";
+      src: url("https://cdn.jsdelivr.net/npm/@fontsource-variable/big-shoulders@6.0.1/files/big-shoulders-latin-wght-normal.woff2");
+      font-weight: 100 900;
+    }
+
+    :root {
+      --bone: #e9e2d3;
+      --ink: #14110f;
+      --blood: #c4101c;
+      --display: "Big Shoulders", sans-serif;
+      --code: "JetBrains Mono", monospace;
+    }
+
+    body, h1, h2, p, pre { margin: 0; }
+    h1, h2 { font-family: var(--display); font-weight: 900; line-height: 0.9; letter-spacing: -0.01em; }
+
+    #film { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: var(--bone); color: var(--ink); font-family: Inter, sans-serif; }
+    canvas { position: absolute; left: 0; top: 0; }
+
+    .filters { position: absolute; width: 0; height: 0; }
+    .scene { position: absolute; inset: 0; overflow: hidden; }
+    .bone { background: var(--bone); }
+    .blood { background: var(--blood); color: var(--bone); }
+    #type { z-index: 1; }
+    .ink { background: var(--ink); color: var(--bone); }
+    .caret { display: block; background: var(--blood); }
+
+    .typed { position: absolute; left: 120px; top: 440px; display: flex; align-items: center; height: 200px; font-family: var(--code); font-weight: 600; font-size: 140px; letter-spacing: -0.03em; white-space: pre; }
+    .typed .caret { width: 84px; height: 176px; margin-left: 10px; }
+    .spoken { position: absolute; left: 110px; top: 250px; display: flex; align-items: center; transform-origin: 0 50%; white-space: nowrap; background: var(--bone); }
+    .spoken h1 { font-size: 520px; }
+    .spoken .caret { width: 150px; height: 430px; margin: 30px 0 0 34px; }
+
+    .wall { position: absolute; inset: 0; transform-origin: 234px 432px; }
+    .wall pre { position: absolute; top: 0; width: 610px; overflow: hidden; font-family: var(--code); font-weight: 500; font-size: 17px; line-height: 24px; white-space: pre; }
+    .wall pre:nth-child(1) { left: 40px; }
+    .wall pre:nth-child(2) { left: 670px; }
+    .wall pre:nth-child(3) { left: 1300px; }
+    .home { position: absolute; left: 40px; top: 0; width: 610px; height: 24px; overflow: hidden; background: var(--blood); color: var(--bone); font-family: var(--code); font-size: 17px; line-height: 24px; white-space: pre; }
+    .plate { position: absolute; left: 0; bottom: 0; width: 1290px; padding: 50px 0 52px 110px; box-sizing: border-box; background: var(--blood); color: var(--bone); }
+    .plate h2 { font-size: 165px; white-space: nowrap; }
+    .plate p { margin-top: 30px; font-family: var(--code); font-weight: 600; font-size: 44px; }
+
+    .page { position: absolute; left: 260px; top: 250px; width: 1400px; height: 700px; background: var(--blood); }
+    .chrome { z-index: 1; position: absolute; left: 260px; top: 110px; width: 1400px; height: 140px; box-sizing: border-box; border: 6px solid var(--ink); background: var(--bone); font-family: var(--code); font-size: 28px; transform-origin: 0 100%; }
+    .tab { position: absolute; left: 34px; top: 12px; width: 280px; padding: 6px 20px; border: 4px solid var(--ink); border-bottom: 0; font-weight: 600; }
+    .keys { position: absolute; right: 30px; top: 20px; display: flex; gap: 14px; }
+    .keys i { width: 22px; height: 22px; border: 4px solid var(--ink); }
+    .address { position: absolute; left: 34px; right: 28px; top: 62px; padding: 8px 20px; border: 4px solid var(--ink); }
+    .verdict { position: absolute; left: 330px; top: 330px; color: var(--bone); transform-origin: 0 0; }
+    .slot { position: relative; overflow: hidden; }
+    .usual { position: absolute; left: 0; top: 0; }
+    .verdict h2 { font-size: 275px; padding-bottom: 20px; white-space: nowrap; }
+    .verdict p { margin-top: 20px; font-size: 44px; font-weight: 600; line-height: 1.3; }
+
+    .weights { position: absolute; left: 90px; top: 24px; width: 1740px; filter: url(#melt); transform-origin: 50% 50%; }
+    .weights h2 { display: flex; justify-content: space-between; font-size: 480px; line-height: 0.95; }
+
+    .depth-title { position: absolute; left: 110px; top: 60px; height: 230px; overflow: hidden; }
+    .depth-title h2 { font-size: 200px; line-height: 1; }
+    .reader { position: absolute; left: -30px; top: 0; width: 60px; height: 1080px; background: var(--blood); }
+
+    .credit { z-index: 2; position: absolute; left: 0; bottom: 0; width: 1920px; height: 84px; display: flex; align-items: center; background: var(--ink); color: var(--bone); font-family: var(--code); font-size: 30px; white-space: nowrap; }
+    .credit b { align-self: stretch; display: flex; align-items: center; justify-content: center; width: 110px; background: var(--bone); color: var(--ink); font-weight: 700; }
+    .credit code { width: 1380px; margin-left: 32px; overflow: hidden; text-overflow: ellipsis; font-family: var(--code); }
+    .credit span { margin-left: auto; padding-right: 48px; font-weight: 700; }
+    .credit.on-ink { background: var(--bone); color: var(--ink); }
+    .credit.on-ink b { background: var(--blood); color: var(--bone); }
+
+    .command { position: absolute; left: 110px; top: 150px; height: 100px; display: flex; align-items: center; font-family: var(--code); font-weight: 600; font-size: 57px; letter-spacing: -0.02em; white-space: pre; }
+    .command .caret { width: 34px; height: 74px; margin-left: 6px; }
+    .bar { position: absolute; left: 0; top: 340px; height: 420px; z-index: 1; overflow: hidden; background: var(--blood); color: var(--bone); }
+    .bar .count { top: 50px; }
+    .count { position: absolute; left: 110px; top: 390px; white-space: nowrap; font-family: var(--display); font-weight: 900; font-size: 320px; line-height: 1; font-variant-numeric: tabular-nums; }
+    .facts { position: absolute; left: 110px; top: 830px; font-size: 50px; font-weight: 500; line-height: 1.35; }
+
+    #ending { z-index: 2; background: var(--blood); color: var(--bone); }
+    .sign { position: absolute; left: 100px; top: 210px; display: flex; align-items: center; overflow: hidden; height: 460px; }
+    .sign h2 { font-size: 330px; line-height: 1.2; }
+    .sign .caret { width: 100px; height: 262px; margin: 24px 0 0 26px; background: var(--ink); }
+    .promise { position: absolute; left: 110px; top: 700px; font-size: 64px; font-weight: 650; letter-spacing: -0.02em; }
+    .where { position: absolute; left: 110px; right: 110px; bottom: 90px; display: flex; justify-content: space-between; font-family: var(--code); font-weight: 600; font-size: 34px; }
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.1/dist/gsap.min.js"></script>
+  <script type="importmap">{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js",
+    "three/webgpu": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.webgpu.js",
+    "three/tsl": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.tsl.js"
+  } }</script>
+</head>
+<body>
+<div id="film" data-composition-id="main" data-start="0" data-width="1920" data-height="1080" data-duration="28">
+  <svg class="filters">
+    <filter id="melt" x="-10%" y="-20%" width="120%" height="150%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.012 0.0015" numOctaves="2" seed="7" result="noise"/>
+      <feDisplacementMap id="pull" in="SourceGraphic" in2="noise" scale="0" xChannelSelector="G" yChannelSelector="R"/>
+    </filter>
+  </svg>
+
+  <section id="source" class="scene bone" data-start="2.9" data-duration="3.6">
+    <div id="wall" class="wall"><pre></pre><pre></pre><pre></pre><b id="home" class="home"></b></div>
+    <div id="plate" class="plate">
+      <h2>You are watching<br>this file.</h2>
+      <p>film.html, <span id="lines"></span> lines</p>
+    </div>
+  </section>
+
+  <section id="opening" class="scene" data-start="0" data-duration="3.6">
+    <div id="paper" class="scene bone"></div>
+    <p id="typed" class="typed"><span id="typed-text"></span><i class="caret"></i></p>
+    <div id="spoken" class="spoken">
+      <h1 id="one">One file.</h1>
+      <i class="caret"></i>
+    </div>
+  </section>
+
+  <section id="browser" class="scene bone" data-start="source" data-duration="3.2">
+    <div id="page" class="page"></div>
+    <div id="chrome" class="chrome">
+      <b class="tab">film.html</b>
+      <span class="keys"><i></i><i></i><i></i></span>
+      <span class="address">file:///film.html</span>
+    </div>
+    <div id="answer" class="verdict">
+      <div class="slot"><h2 id="usual" class="usual">One file.</h2><h2 id="verdict">No browser.</h2></div>
+      <p id="reason">Layout, text, painting, WebGL and WebGPU<br>are in one program.</p>
+    </div>
+  </section>
+
+  <section id="type" class="scene blood" data-start="9.5" data-duration="3">
+    <div id="weights" class="weights"><h2></h2><h2></h2></div>
+  </section>
+
+  <section id="depth" class="scene bone" data-start="12" data-duration="4">
+    <canvas id="stage" width="1920" height="1080" data-color-grading='{"adjust": {"contrast": 0.08, "saturation": 0.05}}'></canvas>
+    <div class="depth-title"><h2 id="depth-title">Frames have depth.</h2></div>
+  </section>
+
+  <section id="grains" class="scene ink" data-start="16" data-duration="4">
+    <canvas id="field" width="1920" height="1080"></canvas>
+    <i id="reader" class="reader"></i>
+  </section>
+
+  <div id="credit" class="credit" data-start="9.5" data-duration="10.5">
+    <b id="credit-line"></b><code id="credit-code"></code><span id="credit-tool"></span>
+  </div>
+
+  <section id="render" class="scene bone" data-start="20" data-duration="4.4">
+    <p class="command"><span id="command"></span><i id="command-caret" class="caret"></i></p>
+    <p class="count"><span id="count-now">0</span> frames</p>
+    <div id="bar" class="bar"><p class="count"><span id="count-lit">0</span> frames</p></div>
+    <p id="facts" class="facts">28 seconds, 1920 × 1080, 60 fps, rendered in <strong>45 s</strong><br>on a laptop with an Intel Core 5 120U</p>
+  </section>
+
+  <section id="ending" class="scene" data-start="24" data-duration="4">
+    <div class="sign">
+      <h2 id="name">bloodframes</h2><i id="last-caret" class="caret"></i>
+    </div>
+    <p id="promise" class="promise">One HTML file in. One video out. No browser.</p>
+    <p id="where" class="where"><span>github.com/withabdul/bloodframes</span><span>Open source, for Windows. Build it from source.</span></p>
+  </section>
+
+  <audio id="bed" src="assets/bed.m4a" data-start="0" data-duration="28" data-fade-out="1.2"
+         data-fx-chain='{"version": 1, "nodes": [{"type": "lowpass", "id": "door", "params": {"frequency": 900}}]}'
+         data-automation='{"version": 1, "lanes": [{"target": "fx.door.frequency", "points": [{"t": 6.5, "v": 900}, {"t": 9.4, "v": 2400}, {"t": 9.5, "v": 14000}]}]}'></audio>
+  <audio id="hits" src="assets/hits.m4a" data-start="0" data-duration="28"
+         data-fx-chain='{"version": 1, "nodes": [{"type": "reverb", "id": "room", "params": {"size": 0.45, "wet": 0.14, "dry": 0.9}}]}'></audio>
+</div>
+
+<script type="module">
+  const lines = (await (await fetch("film.html")).text()).trimEnd().split(/\r?\n/);
+  const columns = [...document.querySelectorAll("#wall pre")];
+  const share = Math.ceil(lines.length / columns.length);
+  const rowHeight = 24;
+  columns.forEach((column, index) => {
+    column.textContent = lines.slice(index * share, (index + 1) * share).join("\n");
+  });
+  document.getElementById("lines").textContent = lines.length;
+
+  const credits = [
+    { from: 9.5, starts: "span.style.fontWeight", tool: "HTML and CSS" },
+    { from: 12.25, starts: "slab.castShadow", tool: "three.js" },
+    { from: 16, starts: "grain.positionNode", tool: "WebGPU" },
+  ].map((credit) => {
+    const row = lines.findIndex((line) => line.trim().startsWith(credit.starts));
+    return { ...credit, row: row + 1, code: lines[row].trim() };
+  });
+
+  const command = "bloodframes render film.html -o film.mp4 --fps 60";
+  const opening = "<h1>One file.</h1>";
+  const typedAt = (text, time, start, length) => text.slice(0, Math.round(text.length * Math.min(1, Math.max(0, (time - start) / length))));
+  const show = (id, text) => { document.getElementById(id).textContent = text; };
+
+  const words = ["Type has", "weight."];
+  const letters = [...document.querySelectorAll("#weights h2")].flatMap((row, rowIndex) => [...words[rowIndex]].map((letter, place) => {
+    const span = document.createElement("span");
+    span.textContent = letter === " " ? "\u00a0" : letter;
+    row.append(span);
+    return { span, phase: place * 0.62 + rowIndex * 1.4 };
+  }));
+
+  const spoken = document.getElementById("spoken");
+  const wall = document.getElementById("wall");
+  const ink = { x: 234, y: 432 };
+  const title = { x: spoken.offsetLeft, y: spoken.offsetTop + spoken.offsetHeight / 2 };
+  const closest = 17.5;
+  const between = (value, from, to) => Math.min(1, Math.max(0, (value - from) / (to - from)));
+  const pullBack = (time) => {
+    const progress = between(time, 3, 3.9);
+    const eased = progress * progress * progress * (progress * (progress * 6 - 15) + 10);
+    const scale = closest ** (1 - eased);
+    const x = title.x + (ink.x - title.x) * eased;
+    const y = title.y + (ink.y - title.y) * eased;
+    spoken.style.transform = `translate(${x - title.x}px, ${y - title.y}px) scale(${scale / closest})`;
+    spoken.style.opacity = time < 2 ? 0 : between(scale, 1.01, 1.12);
+    wall.style.transform = `translate(${x - ink.x}px, ${y - ink.y}px) scale(${scale})`;
+    wall.style.opacity = 1 - between(scale, 2.2, 9);
+  };
+
+  window.addEventListener("hf-seek", (event) => {
+    const time = event.detail.time;
+    if (time < 6.6) pullBack(time);
+    if (time < 3) show("typed-text", typedAt(opening, time, 0.5, 1.1));
+    if (time >= 9.4 && time < 12.6) {
+      for (const { span, phase } of letters) {
+        const wave = Math.cos((time - 9.5) * Math.PI - phase);
+        span.style.fontWeight = Math.round(500 - 400 * wave);
+      }
+    }
+    if (time >= 9.5 && time < 20) {
+      const credit = credits.findLast((entry) => time >= entry.from);
+      show("credit-line", credit.row);
+      show("credit-code", credit.code);
+      show("credit-tool", credit.tool);
+      document.getElementById("credit").classList.toggle("on-ink", credit.from === 16);
+    }
+    if (time >= 20 && time < 24.5) show("command", typedAt(command, time, 20.2, 1));
+  });
+
+  const tl = gsap.timeline({ paused: true });
+  const blink = (target, start, end) => {
+    for (let time = start; time < end; time += 0.5) {
+      tl.set(target, { opacity: 0 }, time + 0.3).set(target, { opacity: 1 }, time + 0.5);
+    }
+  };
+
+  const homeRow = lines.findIndex((line) => line.trim().startsWith('<h1 id="one"'));
+  const homeTop = 420;
+  show("home", lines[homeRow]);
+  tl.set("#typed", { opacity: 0 }, 2)
+    .set("#paper", { opacity: 0 }, 3)
+    .fromTo("#home", { clipPath: "inset(0% 100% 0% 0%)" }, { clipPath: "inset(0% 0% 0% 0%)", duration: 0.45, ease: "expo.out" }, 3.56)
+    .fromTo("#home", { y: homeTop }, { y: homeTop - 260, duration: 2.6, ease: "power1.in" }, 3.9)
+    .fromTo(columns[0], { y: homeTop - homeRow * rowHeight }, { y: homeTop - homeRow * rowHeight - 260, duration: 2.6, ease: "power1.in" }, 3.9)
+    .fromTo(columns[1], { y: -share * rowHeight + 1500 }, { y: -160, duration: 3, ease: "power1.in" }, 3.5)
+    .fromTo(columns[2], { y: -80 }, { y: -share * rowHeight + 1000, duration: 3, ease: "power1.in" }, 3.5)
+    .fromTo("#plate", { clipPath: "inset(0% 100% 0% 0%)" }, { clipPath: "inset(0% 0% 0% 0%)", duration: 0.45, ease: "expo.out" }, 4);
+
+  tl.fromTo(["#page", "#chrome", "#usual"], { y: 1000 }, { y: 0, duration: 0.5, ease: "expo.out" }, 6.5)
+    .to("#usual", { yPercent: -115, duration: 0.3, ease: "power3.in" }, 7.2)
+    .fromTo("#verdict", { yPercent: 115 }, { yPercent: 0, duration: 0.45, ease: "expo.out" }, 7.5)
+    .to("#chrome", { y: 1300, x: 90, rotation: 24, duration: 0.9, ease: "power2.in" }, 7.5)
+    .to("#page", { left: 0, top: 0, width: 1920, height: 1080, duration: 0.6, ease: "expo.inOut" }, 7.9)
+    .fromTo("#answer", { scale: 1 }, { x: -220, y: -90, scale: 1.36, duration: 0.6, ease: "expo.inOut" }, 7.9)
+    .fromTo("#reason", { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.4, ease: "power3.out" }, 8.2);
+
+  tl.fromTo("#weights", { scaleY: 0.2 }, { scaleY: 1, duration: 0.4, ease: "expo.out" }, 9.5)
+    .to("#pull", { attr: { scale: 420 }, duration: 0.65, ease: "power2.in" }, 11.5)
+    .to("#weights", { y: 1150, duration: 0.55, ease: "power2.in" }, 11.6)
+    .to("#type", { opacity: 0, duration: 0.12, ease: "none" }, 12.13)
+    .fromTo("#credit", { y: 90 }, { y: 0, duration: 0.4, ease: "expo.out" }, 9.7)
+    .fromTo("#depth-title", { yPercent: 115 }, { yPercent: 0, duration: 0.5, ease: "expo.out" }, 13);
+
+  tl.fromTo("#reader", { x: -60 }, { x: 1980, duration: 1.5, ease: "power1.inOut" }, 17.2)
+    .to("#credit", { y: 90, duration: 0.3, ease: "power2.in" }, 19.6);
+
+  const counter = { frame: 0 };
+  tl.fromTo("#bar", { width: 0 }, { width: 1920, duration: 1.6, ease: "power1.inOut" }, 21.4)
+    .to(counter, { frame: 1680, duration: 1.6, ease: "power1.inOut", onUpdate: () => {
+      show("count-now", Math.round(counter.frame));
+      show("count-lit", Math.round(counter.frame));
+    } }, 21.4)
+    .fromTo("#facts", { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.35, ease: "power3.out" }, 22.7)
+    .to("#bar .count", { opacity: 0, duration: 0.15, ease: "none" }, 23.75)
+    .to("#bar", { top: 0, height: 1080, duration: 0.45, ease: "expo.in" }, 23.55);
+
+  tl.fromTo("#name", { yPercent: 115 }, { yPercent: 0, duration: 0.5, ease: "expo.out" }, 24)
+    .fromTo("#promise", { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.45, ease: "power3.out" }, 24.5)
+    .fromTo("#where", { opacity: 0 }, { opacity: 1, duration: 0.4, ease: "none" }, 25);
+
+  blink("#typed .caret", 0, 0.5);
+  blink("#last-caret", 24.5, 28);
+
+  window.__timelines = window.__timelines || {};
+  window.__timelines["main"] = tl;
+</script>
+
+<script type="module">
+  import * as THREE from "three";
+
+  const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById("stage"), antialias: true });
+  renderer.setSize(1920, 1080, false);
+  renderer.shadowMap.enabled = true;
+
+  const bone = new THREE.Color("#e9e2d3");
+  const scene = new THREE.Scene();
+  scene.background = bone;
+  scene.fog = new THREE.Fog(bone, 9, 26);
+  const camera = new THREE.PerspectiveCamera(34, 1920 / 1080, 0.1, 80);
+
+  const sun = new THREE.DirectionalLight("#fff3df", 3.4);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(4096, 4096);
+  Object.assign(sun.shadow.camera, { left: -17, right: 17, top: 17, bottom: -17, near: 0.1, far: 60 });
+  sun.shadow.normalBias = 0.02;
+  scene.add(sun, sun.target, new THREE.HemisphereLight("#ffffff", "#c9b99f", 1.5));
+
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshLambertMaterial({ color: "#e3dac8" }));
+  ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
+  scene.add(ground);
+
+  const slabs = 46;
+  const spacing = 0.55;
+  const size = { width: 1.92, height: 1.08, depth: 0.07 };
+  const headingAt = (index) => 0.75 * Math.sin(index * 0.13 + 0.4);
+  const spots = [];
+  const cursor = new THREE.Vector3();
+  for (let index = 0; index < slabs; index++) {
+    spots.push(cursor.clone());
+    cursor.x += Math.sin(headingAt(index)) * spacing;
+    cursor.z -= Math.cos(headingAt(index)) * spacing;
+  }
+
+  await document.fonts.load('900 200px "Big Shoulders"');
+  const face = (index) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 480;
+    canvas.height = 270;
+    const pen = canvas.getContext("2d");
+    pen.fillStyle = "#c4101c";
+    pen.fillRect(0, 0, 480, 270);
+    pen.fillStyle = "#f2ecdf";
+    pen.font = '900 230px "Big Shoulders"';
+    pen.textAlign = "center";
+    pen.fillText(String(index + 1).padStart(2, "0"), 240, 215);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = 8;
+    return new THREE.MeshLambertMaterial({ map: texture });
+  };
+  const edge = new THREE.MeshLambertMaterial({ color: "#191512" });
+  const box = new THREE.BoxGeometry(size.width, size.height, size.depth);
+  box.translate(0, size.height / 2, size.depth / 2);
+  const hinges = spots.map((spot, index) => {
+    const print = face(index);
+    const slab = new THREE.Mesh(box, [edge, edge, edge, edge, print, edge]);
+    slab.castShadow = slab.receiveShadow = true;
+    const turn = new THREE.Group();
+    const hinge = new THREE.Group();
+    turn.position.copy(spot);
+    turn.rotation.y = -headingAt(index);
+    hinge.add(slab);
+    turn.add(hinge);
+    scene.add(turn);
+    return hinge;
+  });
+
+  const ramp = [[13, 13.6, 1.2, 1.2], [13.6, 13.85, 1.2, 0.2], [13.85, 14.4, 0.2, 0.2], [14.4, 14.65, 0.2, 1.6], [14.65, 99, 1.6, 1.6]];
+  const rampedTime = (time) => ramp.reduce((sum, [from, to, startRate, endRate]) => {
+    const inside = Math.min(to, Math.max(from, time)) - from;
+    return sum + inside * (startRate + (endRate - startRate) * inside / (to - from) / 2);
+  }, 0);
+
+  const step = 0.052;
+  const fall = 0.42;
+  const rest = -Math.acos(size.depth / spacing) + 0.06;
+  const pointAt = (place) => {
+    const low = Math.min(slabs - 2, Math.max(0, Math.floor(place)));
+    return spots[low].clone().lerp(spots[low + 1], place - low);
+  };
+
+  const smooth = (time, from, to) => {
+    const progress = Math.min(1, Math.max(0, (time - from) / (to - from)));
+    return progress * progress * progress * (progress * (progress * 6 - 15) + 10);
+  };
+  const facing = new THREE.Vector3(-Math.sin(headingAt(0)), 0, Math.cos(headingAt(0)));
+  const firstFace = new THREE.Vector3(0, size.height / 2, 0).addScaledVector(facing, size.depth);
+  const closeEye = firstFace.clone().addScaledVector(facing, 1.68);
+  const middle = new THREE.Box3().setFromPoints(spots).getCenter(new THREE.Vector3());
+  const wideEye = middle.clone().add(new THREE.Vector3(17.6, 12.4, 4));
+  const wideAim = middle.clone().add(new THREE.Vector3(0, 1.3, 0.9));
+
+  window.addEventListener("hf-seek", (event) => {
+    const time = event.detail.time;
+    if (time < 11.9 || time > 16.1) return;
+    const moved = rampedTime(time);
+    hinges.forEach((hinge, index) => {
+      const progress = Math.min(1, Math.max(0, (moved - index * step) / fall));
+      hinge.rotation.x = progress ** 2.2 * rest;
+    });
+    const focus = pointAt(Math.min(slabs - 1, moved / step * 0.86 + 1));
+    const swing = (time - 12.4) * 0.16;
+    const leave = smooth(time, 12.25, 13.05);
+    const rise = smooth(time, 14.35, 15.55);
+    const eye = new THREE.Vector3(focus.x + 4.1 - swing, 2.5 - swing * 0.9, focus.z + 5.2 - swing * 1.6);
+    const aim = new THREE.Vector3(focus.x - 0.75, 1.05 + 1.1 * Math.sin(Math.PI * rise), focus.z - 1.2);
+    camera.position.lerpVectors(closeEye, eye, leave).lerp(wideEye, rise);
+    camera.lookAt(new THREE.Vector3().lerpVectors(firstFace, aim, leave).lerp(wideAim, rise));
+    scene.fog.near = 9 + 21 * rise;
+    scene.fog.far = 26 + 60 * rise;
+    sun.target.position.copy(focus).lerp(middle, rise);
+    sun.position.copy(sun.target.position).add(new THREE.Vector3(-9, 6.5, 3.5));
+    renderer.render(scene, camera);
+  });
+</script>
+
+<script type="module">
+  import * as THREE from "three/webgpu";
+  import { color, cos, float, instancedBufferAttribute, mix, sin, smoothstep, uniform, vec3 } from "three/tsl";
+
+  await document.fonts.load('900 200px "Big Shoulders"');
+  const pitch = 3;
+  const cellsOf = (word) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 1920;
+    canvas.height = 1080;
+    const pen = canvas.getContext("2d");
+    pen.font = '900 900px "Big Shoulders"';
+    pen.textAlign = "center";
+    pen.fillText(word, 960, 830);
+    const { data } = pen.getImageData(0, 0, 1920, 1080);
+    const cells = [];
+    for (let x = 0; x < 1920; x += pitch) {
+      for (let y = 0; y < 1080; y += pitch) {
+        if (data[(y * 1920 + x) * 4 + 3] > 128) cells.push([x - 960, 540 - y]);
+      }
+    }
+    return cells;
+  };
+
+  const before = cellsOf("HTML");
+  const after = cellsOf("MP4");
+  const count = Math.max(before.length, after.length);
+  const route = new Float32Array(count * 4);
+  const luck = new Float32Array(count * 2);
+  for (let index = 0; index < count; index++) {
+    const from = before[Math.floor(index * before.length / count)];
+    const to = after[Math.floor(index * after.length / count)];
+    route.set([...from, ...to], index * 4);
+    luck.set([Math.random(), Math.random()], index * 2);
+  }
+
+  const renderer = new THREE.WebGPURenderer({ canvas: document.getElementById("field"), antialias: false });
+  renderer.setSize(1920, 1080, false);
+  await renderer.init();
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color("#14110f");
+  const camera = new THREE.OrthographicCamera(-960, 960, 540, -540, 0.1, 10);
+  camera.position.z = 5;
+
+  const reader = uniform(-1000);
+  const way = instancedBufferAttribute(new THREE.InstancedBufferAttribute(route, 4));
+  const chance = instancedBufferAttribute(new THREE.InstancedBufferAttribute(luck, 2));
+  const passed = reader.sub(way.x).div(620).sub(chance.x.mul(0.35)).clamp(0, 1);
+  const eased = smoothstep(0, 1, passed);
+  const lift = sin(passed.mul(Math.PI));
+  const angle = chance.y.mul(Math.PI * 2);
+  const drift = vec3(cos(angle), sin(angle), 0).xy.mul(lift).mul(chance.x.mul(190).add(20));
+
+  const grain = new THREE.SpriteNodeMaterial();
+  grain.positionNode = vec3(mix(way.xy, way.zw, eased).add(drift), 0);
+  grain.scaleNode = float(pitch).sub(lift);
+  grain.colorNode = mix(color("#efe8da"), color("#e01624"), smoothstep(0, 0.25, lift));
+  const grains = new THREE.Sprite(grain);
+  grains.count = count;
+  grains.frustumCulled = false;
+  scene.add(grains);
+
+  const easeInOut = (k) => k < 0.5 ? 2 * k * k : 1 - (2 - 2 * k) ** 2 / 2;
+  window.addEventListener("hf-seek", (event) => {
+    const time = event.detail.time;
+    if (time < 15.9 || time > 20.1) return;
+    const swept = Math.max(0, time - 17.2) / 1.5;
+    reader.value = swept < 1 ? -1020 + 2040 * easeInOut(swept) : 1020 + (time - 18.7) * 1700;
+    renderer.render(scene, camera);
+  });
+</script>
+</body>
+</html>
