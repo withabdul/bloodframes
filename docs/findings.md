@@ -135,5 +135,5 @@ A test compares this table with the codes in the source.
 | `webgpu-missing` | error | The wgpu-native file is not beside the program: `wgpu_native.dll` on Windows, `libwgpu_native.so` on Linux, `libwgpu_native.dylib` on macOS | Put it there. The release package for Windows has it. If you build from source, `README.md` tells you how to get it |
 | `webgpu-slow` | warning | No GPU is available. The processor draws, which is slower | Update the graphics driver, or ignore the message |
 | `webgpu-shader` | error | A WGSL shader does not compile. The message gives the shader line | Correct the WGSL |
-| `webgpu-error` | error or warning | A WebGPU call is wrong and does nothing, or the film uses too much GPU memory | Correct the call. Call `destroy()` on textures and buffers that you do not use |
+| `webgpu-error` | error or warning | A WebGPU call is wrong and does nothing, the film uses too much GPU memory, or the film runs on macOS, where [WebGPU is off](limits.md) | Correct the call. Call `destroy()` on textures and buffers that you do not use |
 | `webgpu-lost` | error | The GPU stopped, or one shader ran for more than 20 seconds | Look for a loop without an end, make the scene lighter, then render again |

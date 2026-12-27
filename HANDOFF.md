@@ -17,6 +17,8 @@ Terakhir diperbarui: 27 Desember 2026. Status umum ada di [PROGRESS.md](PROGRESS
 - Color grading dicek dengan kode CPU HyperFrames, belum dengan browser. Gambar SVG belum dibandingkan dengan browser.
 - WebGPU hanya diuji di GPU Intel laptop ini dan mode software.
 - WebGL dan WebGPU di Linux hanya diuji dengan driver software (SwiftShader, dan lavapipe untuk WebGPU), dan di macOS hanya dengan GPU virtual di CI. Belum pernah diuji di GPU asli.
+- WebGPU di macOS dimatikan di `is_allowed` (`gpu/shim/lane.c`). Di CI, 2 sampai 3 dari 14 tes `gpu` gagal secara acak: byte gambar berbeda, atau frame pertama hilang, tanpa pesan error. Film yang sama lulus jika jalan sendiri. Penyebabnya belum diketahui. Dugaan: wgpu-hal Metal menganggap command buffer yang gagal sebagai selesai (`wait` dan `get_latest` tidak memeriksa status `Error`). Langkah berikutnya: catat `MTLCommandBuffer.error` saat tes jalan bersamaan, lebih baik di Mac asli karena runner macOS di GitHub sering tidak tersedia. Job macOS di CI tidak menahan job lain, dan memakai `BLOODFRAMES_METAL_WEBGPU=1`.
+- Di macOS, render `three-scene` dan `webgpu-dust` belum terbukti. Satu-satunya percobaan jalan setelah tes shader tanpa akhir, yang membuat GPU mesin itu berhenti untuk semua program.
 
 ## Berikutnya, urutan saran
 

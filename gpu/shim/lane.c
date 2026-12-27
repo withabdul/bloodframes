@@ -1647,7 +1647,19 @@ static void lane_main(Lane *lane) {
     }
 }
 
+#if defined(__APPLE__)
+static int is_allowed(char *message, size_t capacity) {
+    const char *wish = getenv("BLOODFRAMES_METAL_WEBGPU");
+    if (wish && !strcmp(wish, "1")) return 1;
+    snprintf(message, capacity, "WebGPU is off on macOS, because a picture can be wrong there without an error. Use WebGL, or render on Windows or Linux. To try it, set BLOODFRAMES_METAL_WEBGPU=1");
+    return 0;
+}
+#else
+static int is_allowed(char *message, size_t capacity) { return 1; }
+#endif
+
 Lane *lane_open(char *message, size_t capacity) {
+    if (!is_allowed(message, capacity)) return NULL;
     lock_on(&library_lock);
     int ok = load_library(message, capacity);
     lock_off(&library_lock);

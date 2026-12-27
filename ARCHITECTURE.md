@@ -162,7 +162,7 @@ What the engine does not know stays a finding. Examples are `@container`, `@prop
 - The `gpu` target runs `bench/gpu_fuzz.js` with a new seed in each case: random WebGPU calls with wrong values. Use `bench/gpu_fuzz.js` as the file.
 - `bench/filters.blood` measures each filter step at 1920x1080. Build it with `blood build bench.filters.main -o OUT`.
 - The program looks for the ANGLE files beside the executable. Without them, WebGL films give a finding. ANGLE compiles shaders with `d3dcompiler_47.dll`. Windows 10 and 11 have this file, and the program loads it only from the Windows system folder. WebGPU uses the same file, and `wgpu_native.dll` also comes only from the folder of the executable.
-- On Linux, WebGL asks the Vulkan loader for a graphics card first. Without one, it sets `VK_ICD_FILENAMES` for the process to `vk_swiftshader_icd.json` beside the program, and SwiftShader draws. WebGPU uses the Vulkan driver of the system, also one that draws with the processor, and SwiftShader only without a driver. On macOS, both use Metal, and there is no replacement for it.
+- On Linux, WebGL asks the Vulkan loader for a graphics card first. Without one, it sets `VK_ICD_FILENAMES` for the process to `vk_swiftshader_icd.json` beside the program, and SwiftShader draws. WebGPU uses the Vulkan driver of the system, also one that draws with the processor, and SwiftShader only without a driver. On macOS, both use Metal, and there is no replacement for it. WebGPU is off there unless `BLOODFRAMES_METAL_WEBGPU` is `1`, because pictures were wrong in CI without an error ([limits](docs/limits.md)).
 
 ## Tests
 

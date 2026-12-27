@@ -108,6 +108,9 @@ jobs:
           - { target: macos-arm64, os: macos-15, sha256: d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    continue-on-error: ${{ matrix.target == 'macos-arm64' }}
+    env:
+      BLOODFRAMES_METAL_WEBGPU: 1
     defaults:
       run:
         shell: bash

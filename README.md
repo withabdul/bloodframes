@@ -18,13 +18,13 @@ The film format is the one of HyperFrames, so many of its films work here. See [
 ## Status
 
 - Version 0.1.0. **There is no release yet.** There is no download, so you must [build it from source](#build-from-source).
-- It runs on Windows, Linux and macOS, with WebGL, WebGPU and three.js on each of them:
+- It runs on Windows, Linux and macOS, with WebGL and three.js on each of them. WebGPU is off on macOS:
 
 | System | WebGL uses | WebGPU uses | Tested with |
 | --- | --- | --- | --- |
 | Windows 10 or 11, x86-64 with AVX2 | Direct3D 11 | Direct3D 12 | An Intel GPU, and without a GPU |
 | Linux, x86-64 or arm64, tested on Ubuntu 24.04 | Vulkan | Vulkan | Only without a GPU |
-| macOS 15, Apple silicon | Metal | Metal | Only the virtual GPU of the test machine |
+| macOS 15, Apple silicon | Metal | Off, see [limits](docs/limits.md) | Tests only, on the virtual GPU of the test machine. A full render is not verified |
 
 Without a GPU, the processor draws WebGL and WebGPU on Windows and Linux. This is slower.
 
