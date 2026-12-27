@@ -18,10 +18,10 @@ env:
   BLOOD_SHA256: 5db3eb5c56217271f373b0000e5e6f8943a2eb22bf043af9d9da8aa95a2869dc
 
 jobs:
-  test:
-    name: Check, test and build
+  build:
+    name: Check and build
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
@@ -31,43 +31,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Restore the Blood cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Set up
+        uses: ./.github/actions/setup
         with:
-          path: ~/AppData/Local/blood/cache
-          key: blood-${{ env.BLOOD_VERSION }}-${{ hashFiles('package.lock') }}-${{ github.sha }}
-          restore-keys: blood-${{ env.BLOOD_VERSION }}-${{ hashFiles('package.lock') }}-
-
-      - name: Install Blood
-        run: |
-          archive="$RUNNER_TEMP/blood.zip"
-          folder="$RUNNER_TEMP/blood"
-          curl -fsSL "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-windows-x86_64.zip" -o "$archive"
-          echo "$BLOOD_SHA256 *$(cygpath -u "$archive")" | sha256sum -c -
-          mkdir -p "$folder"
-          unzip -q "$archive" -d "$folder"
-          program=$(find "$(cygpath -u "$folder")" -name blood.exe -print -quit)
-          test -n "$program"
-          cygpath -w "$(dirname "$program")" >> "$GITHUB_PATH"
-          echo 'C:\Program Files\LLVM\bin' >> "$GITHUB_PATH"
-
-      - name: Install FFmpeg
-        run: choco install ffmpeg --no-progress --yes
-
-      - name: Show versions
-        run: |
-          blood --version
-          clang --version
-          ffmpeg -version | head -n 1
-
-      - name: Get the test files
-        run: sh setup-tests.sh
+          blood-version: ${{ env.BLOOD_VERSION }}
+          group: build
 
       - name: Check
         run: blood check
-
-      - name: Test
-        run: blood test
 
       - name: Build
         run: |
@@ -86,3 +57,42 @@ jobs:
           name: sample-film
           path: out/sample.mp4
           retention-days: 7
+
+  test:
+    name: Test ${{ matrix.group }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { group: film, files: "web/film" }
+          - { group: web, files: "web :!web/film" }
+          - { group: scripts, files: "script" }
+          - { group: webgl, files: "gl" }
+          - { group: webgpu, files: "gpu" }
+          - { group: engine, files: ":!web :!script :!gl :!gpu" }
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up
+        uses: ./.github/actions/setup
+        with:
+          blood-version: ${{ env.BLOOD_VERSION }}
+          group: ${{ matrix.group }}
+
+      - name: Test
+        timeout-minutes: 20
+        env:
+          FILES: ${{ matrix.files }}
+        run: |
+          set -f
+          mapfile -t tests < <(git ls-files -- $FILES | grep '_tests\.blood$')
+          test "${#tests[@]}" -gt 0
+          blood test "${tests[@]}" --timeout=120 --slowest 5
