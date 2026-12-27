@@ -1,0 +1,376 @@
+namespace media.effects
+
+@derive(Copy)
+struct Biquad { b0: f64 = 1.0, b1: f64 = 0.0, b2: f64 = 0.0, a1: f64 = 0.0, a2: f64 = 0.0 }
+
+struct Stage { node: Node, near: Vec<u64>, option: str, cells: Vec<f64>, left: Vec<f64> = [], right: Vec<f64> = [], at: u64 = 0, filter: Biquad = Biquad {}, rooms: Vec<Room> = [], peaks: Vec<Peaks> = [], benders: Vec<Bender> = [] }
+
+struct Run { stages: Vec<Stage>, amount: Setting, near: u64 = 0, left: Vec<f32>, right: Vec<f32> }
+
+pub struct Rack { runs: Vec<Run>, lag: u64 }
+
+const CELLS: u64 = 64
+const SHORTEST_LOOP: f64 = 128.0
+const WIDEST_CHORUS: f64 = 24000.0
+const GRAIN: f64 = 4800.0
+const ALL_PASS_Q: f64 = 0.7071
+const PHASES: u64 = 6
+const NOTHING: f64 = 1.0e-30
+
+fn gain_of(decibels: f64) -> f64 { std.f64.pow(10.0, decibels / 20.0) }
+
+fn slowness(milliseconds: f64) -> f64 { std.f64.exp(-1.0 / (RATE * std.f64.max(milliseconds / 1000.0, 0.00001))) }
+
+fn Stage.new(node: Node) -> Stage {
+    let known = effect(node.effect)
+    let option = if known is .Some(e) && node.option < e.options.len() { e.options[node.option].clone() } else { "" }
+    let s = Stage { node: node.clone(), near: Vec.filled<u64>(node.settings.len(), 0), option, cells: Vec.filled<f64>(CELLS, 0.0) }
+    let line: u64 = match node.effect {
+        "delay" => (LONGEST_DELAY * RATE).to_u64() + 2
+        "chorus" => WIDEST_CHORUS.to_u64() + 2
+        "pitchshift" => GRAIN.to_u64() + 3
+        _ => 0
+    }
+    s.left = Vec.filled<f64>(line, 0.0)
+    s.right = Vec.filled<f64>(line, 0.0)
+    match node.effect {
+        "reverb" => s.rooms.push(Room.new(node.settings[0].value, node.settings[1].value))
+        "truepeak" => s.peaks.push(Peaks.new(gain_of(node.settings[0].value), node.settings[1].value, node.settings[2].value))
+        "saturate" => s.benders.push(Bender.new(s.option, gain_of(node.settings[0].value), node.settings[2].value))
+        "gate" => {
+            s.cells[2] = 1.0
+            s.cells[3] = 1.0
+        }
+        _ => {}
+    }
+    s
+}
+
+fn Stage.lag(s: Stage) -> u64 {
+    if !s.peaks.is_empty() { return s.peaks[0].lag() }
+    if s.benders.is_empty() { 0 } else { s.benders[0].lag() }
+}
+
+fn Stage.fixed(s: Stage, i: u64) -> f64 { s.node.settings[i].value }
+
+fn Stage.now(mut s: Stage, i: u64, frame: u64) -> f64 {
+    if s.node.settings[i].lane.is_none() { return s.node.settings[i].value }
+    s.node.settings[i].lane.value(frame.to_f64() / RATE, mut s.near[i])
+}
+
+fn Stage.put(mut s: Stage, left: f64, right: f64) {
+    s.at = if s.at + 1 >= s.left.len() { 0 } else { s.at + 1 }
+    s.left[s.at] = left
+    s.right[s.at] = right
+}
+
+fn Stage.back(s: Stage, frames: f64) -> (f64, f64) {
+    let whole = std.f64.floor(frames)
+    let part = frames - whole
+    let size = s.left.len()
+    let a = (s.at + size - whole.to_u64()) % size
+    let b = if a == 0 { size - 1 } else { a - 1 }
+    (s.left[a] * (1.0 - part) + s.left[b] * part, s.right[a] * (1.0 - part) + s.right[b] * part)
+}
+
+fn biquad(kind: str, frequency: f64, q: f64, decibels: f64) -> Biquad {
+    let turn = 2.0 * std.f64.PI * frequency / RATE
+    let cos = std.f64.cos(turn)
+    let sin = std.f64.sin(turn)
+    let high = std.f64.pow(10.0, decibels / 40.0)
+    let (b0, b1, b2, a0, a1, a2) = match kind {
+        "lowpass" => {
+            let alpha = sin / (2.0 * gain_of(q))
+            ((1.0 - cos) * 0.5, 1.0 - cos, (1.0 - cos) * 0.5, 1.0 + alpha, -2.0 * cos, 1.0 - alpha)
+        }
+        "highpass" => {
+            let alpha = sin / (2.0 * gain_of(q))
+            ((1.0 + cos) * 0.5, -1.0 - cos, (1.0 + cos) * 0.5, 1.0 + alpha, -2.0 * cos, 1.0 - alpha)
+        }
+        "peaking" => {
+            let alpha = sin / (2.0 * q)
+            (1.0 + alpha * high, -2.0 * cos, 1.0 - alpha * high, 1.0 + alpha / high, -2.0 * cos, 1.0 - alpha / high)
+        }
+        "allpass" => {
+            let alpha = sin / (2.0 * q)
+            (1.0 - alpha, -2.0 * cos, 1.0 + alpha, 1.0 + alpha, -2.0 * cos, 1.0 - alpha)
+        }
+        _ => {
+            let side = if kind == "lowshelf" { 1.0 } else { -1.0 }
+            let slope = std.f64.sqrt(2.0 * high) * sin
+            let (up, down) = (high + 1.0, (high - 1.0) * side)
+            (high * (up - down * cos + slope), 2.0 * high * (down - up * cos), high * (up - down * cos - slope), up + down * cos + slope, -2.0 * (down + up * cos), up + down * cos - slope)
+        }
+    }
+    Biquad { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0 }
+}
+
+fn gentle(kind: str, frequency: f64) -> Biquad {
+    let k = std.f64.tan(std.f64.PI * frequency / RATE)
+    let a1 = (k - 1.0) / (k + 1.0)
+    if kind == "highpass" { Biquad { b0: 1.0 / (1.0 + k), b1: -1.0 / (1.0 + k), a1 } } else { Biquad { b0: k / (1.0 + k), b1: k / (1.0 + k), a1 } }
+}
+
+fn Stage.filtered(mut s: Stage, f: Biquad, first: u64, x: f64) -> f64 {
+    let y = f.b0 * x + f.b1 * s.cells[first] + f.b2 * s.cells[first + 1] - f.a1 * s.cells[first + 2] - f.a2 * s.cells[first + 3]
+    s.cells[first + 1] = s.cells[first]
+    s.cells[first] = x
+    s.cells[first + 3] = s.cells[first + 2]
+    s.cells[first + 2] = if std.f64.abs(y) < NOTHING { 0.0 } else { y }
+    y
+}
+
+fn Stage.tune(mut s: Stage, frame: u64) {
+    if s.option == "1" {
+        if frame == 0 { s.filter = gentle(s.node.effect, s.fixed(0)) }
+        return
+    }
+    let has_q = s.node.effect == "peaking" || !s.option.is_empty()
+    let frequency = s.now(0, frame)
+    let q = if has_q { s.now(1, frame) } else { 1.0 }
+    let decibels = if s.option.is_empty() { s.now(if has_q { 2 } else { 1 }, frame) } else { 0.0 }
+    if frame > 0 && frequency == s.cells[8] && q == s.cells[9] && decibels == s.cells[10] { return }
+    s.cells[8] = frequency
+    s.cells[9] = q
+    s.cells[10] = decibels
+    s.filter = biquad(s.node.effect, frequency, q, decibels)
+}
+
+fn Stage.follow(mut s: Stage, cell: u64, x: f64, attack: f64, release: f64) -> f64 {
+    let level = std.f64.abs(x)
+    let old = s.cells[cell]
+    let next = level + (if level > old { attack } else { release }) * (old - level)
+    s.cells[cell] = next
+    next
+}
+
+fn squeezed(level: f64, threshold: f64, ratio: f64, knee: f64) -> f64 {
+    let over = level - threshold
+    if over <= -knee { return 0.0 }
+    let share = 1.0 - 1.0 / ratio
+    if over >= knee { -share * over } else { -share * (over + knee) * (over + knee) / (4.0 * knee) }
+}
+
+fn Stage.compress(mut s: Stage, mut sound: media.stretch.Slice) {
+    let threshold = s.fixed(0)
+    let ratio = s.fixed(1)
+    let (attack, release) = (slowness(s.fixed(2)), slowness(s.fixed(3)))
+    let knee = 20.0 * std.f64.log10(std.f64.max(s.fixed(4), 1.0001))
+    let makeup = gain_of(s.fixed(5))
+    let mix = s.fixed(6)
+    for i in 0..sound.left.len() {
+        for side in 0..2u64 {
+            let x = (if side == 0 { sound.left[i] } else { sound.right[i] }).to_f64()
+            let level = 20.0 * std.f64.log10(std.f64.max(s.follow(side, x, attack, release), 1.0e-12))
+            let y = (x * (gain_of(squeezed(level, threshold, ratio, knee)) * makeup * mix + 1.0 - mix)).to_f32()
+            if side == 0 { sound.left[i] = y } else { sound.right[i] = y }
+        }
+    }
+}
+
+fn Stage.limit(mut s: Stage, mut sound: media.stretch.Slice) {
+    let ceiling = gain_of(s.fixed(0))
+    let (attack, release) = (slowness(s.fixed(1)), slowness(s.fixed(2)))
+    let after = gain_of(s.fixed(3))
+    for i in 0..sound.left.len() {
+        for side in 0..2u64 {
+            let x = (if side == 0 { sound.left[i] } else { sound.right[i] }).to_f64()
+            let y = (x * after * std.f64.min(1.0, ceiling / std.f64.max(s.follow(side, x, attack, release), 1.0e-12))).to_f32()
+            if side == 0 { sound.left[i] = y } else { sound.right[i] = y }
+        }
+    }
+}
+
+fn Stage.close_gate(mut s: Stage, mut sound: media.stretch.Slice) {
+    let threshold = gain_of(s.fixed(0))
+    let floor = gain_of(s.fixed(1))
+    let steep = s.fixed(2) - 1.0
+    let (attack, release) = (slowness(s.fixed(3)), slowness(s.fixed(4)))
+    for i in 0..sound.left.len() {
+        for side in 0..2u64 {
+            let x = (if side == 0 { sound.left[i] } else { sound.right[i] }).to_f64()
+            let level = std.f64.max(s.follow(side, x, attack, release), 1.0e-9)
+            let wanted = if level >= threshold { 1.0 } else { std.f64.max(floor, std.f64.pow(level / threshold, steep)) }
+            let held = s.cells[2 + side]
+            let gain = wanted + (if wanted < held { release } else { attack }) * (held - wanted)
+            s.cells[2 + side] = gain
+            let y = (x * gain).to_f32()
+            if side == 0 { sound.left[i] = y } else { sound.right[i] = y }
+        }
+    }
+}
+
+fn Stage.crush(mut s: Stage, mut sound: media.stretch.Slice, first: u64) {
+    let steps = std.f64.pow(2.0, s.fixed(0) - 1.0)
+    let hold = std.f64.round(s.fixed(1)).to_u64()
+    let mix = s.fixed(2)
+    for i in 0..sound.left.len() {
+        let (x, y) = (sound.left[i].to_f64(), sound.right[i].to_f64())
+        if (first + i) % hold == 0 {
+            s.cells[0] = std.f64.floor(x * steps + 0.5) / steps
+            s.cells[1] = std.f64.floor(y * steps + 0.5) / steps
+        }
+        sound.left[i] = (s.cells[0] * mix + x * (1.0 - mix)).to_f32()
+        sound.right[i] = (s.cells[1] * mix + y * (1.0 - mix)).to_f32()
+    }
+}
+
+fn Stage.shift(mut s: Stage, mut sound: media.stretch.Slice, first: u64) {
+    if s.fixed(0) == 0.0 || s.fixed(1) == 0.0 { return }
+    let turn = (1.0 - std.f64.pow(2.0, s.fixed(0) / 12.0)) / GRAIN
+    let settle = slowness(15.0)
+    for i in 0..sound.left.len() {
+        let phase = s.cells[0] + turn
+        phase -= std.f64.floor(phase)
+        s.cells[0] = phase
+        let other = if phase >= 0.5 { phase - 0.5 } else { phase + 0.5 }
+        let (x, y) = (sound.left[i].to_f64(), sound.right[i].to_f64())
+        s.put(x, y)
+        s.cells[1] = s.fixed(1) + settle * (s.cells[1] - s.fixed(1))
+        let wet = s.cells[1] * std.f64.min((first + i).to_f64() / GRAIN, 1.0)
+        let (a, b) = (s.back(phase * GRAIN + 1.0), s.back(other * GRAIN + 1.0))
+        let (near, far) = (std.f64.sin(std.f64.PI * phase), std.f64.sin(std.f64.PI * other))
+        sound.left[i] = (x * (1.0 - wet) + (a.0 * near + b.0 * far) * wet).to_f32()
+        sound.right[i] = (y * (1.0 - wet) + (a.1 * near + b.1 * far) * wet).to_f32()
+    }
+}
+
+fn Stage.echo(mut s: Stage, mut sound: media.stretch.Slice, first: u64) {
+    for i in 0..sound.left.len() {
+        let time = std.f64.clamp(s.now(0, first + i) * RATE / 1000.0, SHORTEST_LOOP, LONGEST_DELAY * RATE)
+        let again = s.now(1, first + i)
+        let mix = s.now(2, first + i)
+        let (x, y) = (sound.left[i].to_f64(), sound.right[i].to_f64())
+        let old = s.back(time - 1.0)
+        s.put(x + old.0 * again, y + old.1 * again)
+        sound.left[i] = (x * (1.0 - mix) + old.0 * mix).to_f32()
+        sound.right[i] = (y * (1.0 - mix) + old.1 * mix).to_f32()
+    }
+}
+
+fn Stage.wave(mut s: Stage, speed: f64, is_round: bool) -> f64 {
+    let phase = s.cells[0]
+    s.cells[0] = phase + speed / RATE
+    if s.cells[0] >= 1.0 { s.cells[0] -= 1.0 }
+    if is_round { return std.f64.sin(2.0 * std.f64.PI * phase) }
+    if phase < 0.25 { 4.0 * phase } else if phase < 0.75 { 2.0 - 4.0 * phase } else { 4.0 * phase - 4.0 }
+}
+
+fn Stage.thicken(mut s: Stage, mut sound: media.stretch.Slice, first: u64) {
+    for i in 0..sound.left.len() {
+        let middle = s.now(0, first + i)
+        let depth = s.now(1, first + i)
+        let speed = s.now(2, first + i)
+        let mix = s.now(3, first + i)
+        let time = std.f64.clamp((middle + depth * s.wave(speed, true)) * RATE / 1000.0, 0.0, WIDEST_CHORUS)
+        let (x, y) = (sound.left[i].to_f64(), sound.right[i].to_f64())
+        s.put(x, y)
+        let old = s.back(time)
+        sound.left[i] = (x * (1.0 - mix) + old.0 * mix).to_f32()
+        sound.right[i] = (y * (1.0 - mix) + old.1 * mix).to_f32()
+    }
+}
+
+fn Stage.sweep(mut s: Stage, mut sound: media.stretch.Slice, first: u64) {
+    let middle = 1000.0 / s.fixed(2)
+    let width = middle * s.fixed(3)
+    let is_round = s.option == "1"
+    for i in 0..sound.left.len() {
+        let before = s.now(0, first + i)
+        let after = s.now(1, first + i)
+        let speed = s.now(4, first + i)
+        let f = biquad("allpass", std.f64.clamp(middle + width * s.wave(speed, is_round), 0.0, RATE * 0.5), ALL_PASS_Q, 0.0)
+        let (x, y) = (sound.left[i].to_f64() * before, sound.right[i].to_f64() * before)
+        let (a, b) = (x, y)
+        for stage in 0..PHASES {
+            a = s.passed(f, stage, 0, a)
+            b = s.passed(f, stage, 1, b)
+        }
+        sound.left[i] = ((x + a) * after).to_f32()
+        sound.right[i] = ((y + b) * after).to_f32()
+    }
+}
+
+fn Stage.passed(mut s: Stage, f: Biquad, stage: u64, side: u64, x: f64) -> f64 {
+    let first = 1 + (stage * 2 + side) * 4
+    s.filtered(f, first, x)
+}
+
+fn Stage.run(mut s: Stage, mut sound: media.stretch.Slice, first: u64) {
+    match s.node.effect.clone() {
+        "gain" => for i in 0..sound.left.len() {
+            let gain = gain_of(s.now(0, first + i)).to_f32()
+            sound.left[i] = sound.left[i] * gain
+            sound.right[i] = sound.right[i] * gain
+        }
+        "peaking" | "lowshelf" | "highshelf" | "highpass" | "lowpass" => for i in 0..sound.left.len() {
+            s.tune(first + i)
+            let f = s.filter
+            sound.left[i] = s.filtered(f, 0, sound.left[i].to_f64()).to_f32()
+            sound.right[i] = s.filtered(f, 4, sound.right[i].to_f64()).to_f32()
+        }
+        "compressor" => s.compress(mut sound)
+        "limiter" => s.limit(mut sound)
+        "gate" => s.close_gate(mut sound)
+        "bitcrush" => s.crush(mut sound, first)
+        "pitchshift" => s.shift(mut sound, first)
+        "delay" => s.echo(mut sound, first)
+        "chorus" => s.thicken(mut sound, first)
+        "phaser" => s.sweep(mut sound, first)
+        "truepeak" => s.peaks[0].run(mut sound)
+        "saturate" => for i in 0..sound.left.len() {
+            let after = gain_of(s.now(1, first + i))
+            sound.left[i] = (s.benders[0].bend(0, sound.left[i].to_f64()) * after).to_f32()
+            sound.right[i] = (s.benders[0].bend(1, sound.right[i].to_f64()) * after).to_f32()
+        }
+        "reverb" => {
+            let wet = s.rooms[0].fill(sound)
+            for i in 0..sound.left.len() {
+                let (much, dry) = (s.now(2, first + i), s.now(3, first + i))
+                sound.left[i] = (sound.left[i].to_f64() * dry + wet.0[i] * much).to_f32()
+                sound.right[i] = (sound.right[i].to_f64() * dry + wet.1[i] * much).to_f32()
+            }
+        }
+        _ => {}
+    }
+}
+
+fn Run.run(mut r: Run, mut sound: media.stretch.Slice, first: u64) {
+    let is_whole = r.amount.lane.is_none() && r.amount.value == 1.0
+    if !is_whole {
+        for v in sound.left { r.left.push(v) }
+        for v in sound.right { r.right.push(v) }
+    }
+    for s in mut r.stages { s.run(mut sound, first) }
+    if is_whole { return }
+    let count = sound.left.len()
+    for i in 0..count {
+        let much = if r.amount.lane.is_none() { r.amount.value } else { r.amount.lane.value((first + i).to_f64() / RATE, mut r.near) }
+        sound.left[i] = (sound.left[i].to_f64() * much + r.left[i].to_f64() * (1.0 - much)).to_f32()
+        sound.right[i] = (sound.right[i].to_f64() * much + r.right[i].to_f64() * (1.0 - much)).to_f32()
+    }
+    r.left = r.left[count..r.left.len()].to_vec()
+    r.right = r.right[count..r.right.len()].to_vec()
+}
+
+pub fn Rack.new(chain: Chain) -> Rack {
+    let rack = Rack { runs: [], lag: 0 }
+    let last = ""
+    for node in chain.nodes {
+        if node.is_off { continue }
+        let stage = Stage.new(node)
+        let lag = stage.lag()
+        rack.lag += lag
+        if rack.runs.is_empty() || node.preset != last { rack.runs.push(Run { stages: [], amount: if node.preset.is_empty() { Setting { value: 1.0 } } else { node.amount.clone() }, left: [], right: [] }) }
+        last = node.preset.clone()
+        let here = rack.runs.len() - 1
+        for _ in 0..lag {
+            rack.runs[here].left.push(0.0)
+            rack.runs[here].right.push(0.0)
+        }
+        rack.runs[here].stages.push(move stage)
+    }
+    rack
+}
+
+pub fn Rack.run(mut r: Rack, mut sound: media.stretch.Slice, first: u64) { for run in mut r.runs { run.run(mut sound, first) } }

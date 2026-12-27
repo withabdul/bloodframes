@@ -69,7 +69,7 @@ More films are in [`skills/bloodframes/examples`](skills/bloodframes/examples) a
 | SVG | Shapes, gradients, masks, text, filters such as `feTurbulence` and `feDisplacementMap`. No patterns |
 | Scripts | GSAP, anime.js, Lottie, three.js, D3 |
 | Canvas | 2D, WebGL 1, WebGL 2 and WebGPU with compute shaders |
-| Media | Pictures, video with transparency, sound with volume and fades, speed ramps |
+| Media | Pictures, video with transparency, sound with volume, fades and effects, speed ramps |
 | Parts | Nested HTML files with variables |
 | Output | MP4 (H.264), WebM (VP9), MOV (ProRes) and GIF, 1 to 240 frames per second. WebM and MOV can be transparent |
 

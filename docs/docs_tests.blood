@@ -229,7 +229,7 @@ const MARKS: [(str, str); 8] = [
     ("host, \"warning\", ", "warning"), ("host, \"error\", ", "error"), ("bfCode = ", "error"), ("Notes { code: ", "warning")
 ]
 
-const INDIRECT: [(str, str); 9] = [
+const INDIRECT: [(str, str); 11] = [
     ("pub struct Notes", "")
     ("report(\"error\", error?.bfCode ?? \"script-error\"", "script-error error")
     ("report(\"error\", /^WebGL needs/.test(error.message) ? \"webgl-missing\" : \"webgl-error\"", "webgl-missing error, webgl-error error")
@@ -239,6 +239,8 @@ const INDIRECT: [(str, str); 9] = [
     ("serious ? \"error\" : \"warning\", \"webgl-error\"", "webgl-error error, webgl-error warning")
     ("report(\"warning\", code, message)", "")
     (".Warning, note.code, note.message", "")
+    (".Warning, n.code, message", "invalid-automation warning, invalid-effects warning")
+    (".Error, n.code, ", "invalid-automation error, invalid-effects error")
 ]
 
 fn note(mut found: Vec<str>, move code: str) { if !found.contains(code) { found.push(code) } }

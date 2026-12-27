@@ -9,7 +9,8 @@ fn make(args: [str]) needs { std.sys.Process } fails { media.Failure } {
 }
 
 fn tone(path: str, formula: str, seconds: f64) needs { std.sys.Process } fails { media.Failure } {
-    make(["-f", "lavfi", "-i", "aevalsrc='$formula':s=48000:d=$seconds", "-c:a", "pcm_f32le", path.clone()])?
+    let both = if formula.contains("|") { formula.clone() } else { "$formula|$formula" }
+    make(["-f", "lavfi", "-i", "aevalsrc='$both':s=48000:d=$seconds", "-c:a", "pcm_f32le", path.clone()])?
 }
 
 fn shaped(t: media.sound.Track, base: str) -> Sound needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, media.Failure } {

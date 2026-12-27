@@ -82,7 +82,7 @@ const WRONG_RAMPS: [(str, str, bool); 17] = [
 
 fn read_lane(text: str, mut report: web.sources.Report) -> media.ramp.Ramp {
     let parsed = web.markup.parse("<audio id=\"a\" data-automation='$text'></audio>", "film.html")
-    for node in parsed.document.in_order() { if parsed.document.tag(node) == "audio" { return web.automation.read(parsed.document, node, mut report).ramp.clone() } }
+    for node in parsed.document.in_order() { if parsed.document.tag(node) == "audio" { return web.automation.read(parsed.document, node, mut media.effects.Chain {}, mut report).ramp.clone() } }
     media.ramp.Ramp {}
 }
 

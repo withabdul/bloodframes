@@ -1,0 +1,116 @@
+namespace media.effects
+
+pub const BLOCK: u64 = 4096
+const WHOLE: u64 = 8192
+const DECAY: f64 = 2.5
+const DICE_LIMIT: u64 = 2147483647
+
+struct Wave { re: Vec<f64>, im: Vec<f64> }
+
+struct Turns { cos: Vec<f64>, sin: Vec<f64> }
+
+struct Room { turns: Turns, parts: Vec<Wave>, heard: Vec<Wave>, at: u64 = 0, left: Vec<f64>, right: Vec<f64> }
+
+fn Turns.new() -> Turns {
+    let step = 2.0 * std.f64.PI / WHOLE.to_f64()
+    Turns { cos: [std.f64.cos(step * i.to_f64()) for i in 0..BLOCK], sin: [std.f64.sin(step * i.to_f64()) for i in 0..BLOCK] }
+}
+
+fn Turns.spectrum(t: Turns, mut re: Vec<f64>, mut im: Vec<f64>) {
+    let j: u64 = 0
+    for i in 1..WHOLE {
+        let bit = WHOLE / 2
+        while j >= bit {
+            j -= bit
+            bit /= 2
+        }
+        j += bit
+        if i < j {
+            let (a, b) = (re[i], im[i])
+            re[i] = re[j]
+            im[i] = im[j]
+            re[j] = a
+            im[j] = b
+        }
+    }
+    let half: u64 = 1
+    while half < WHOLE {
+        let stride = BLOCK / half
+        let first: u64 = 0
+        while first < WHOLE {
+            for k in 0..half {
+                let (c, s) = (t.cos[k * stride], t.sin[k * stride])
+                let (a, b) = (first + k, first + k + half)
+                let x = re[b] * c + im[b] * s
+                let y = im[b] * c - re[b] * s
+                re[b] = re[a] - x
+                im[b] = im[a] - y
+                re[a] = re[a] + x
+                im[a] = im[a] + y
+            }
+            first += half * 2
+        }
+        half *= 2
+    }
+}
+
+fn ringing(size: f64, damping: f64) -> Vec<f64> {
+    let count = std.f64.floor(room_seconds(size) * RATE).to_u64()
+    let bright = std.f64.max(1.0 - damping, 0.001)
+    let dice = std.f64.round(size * 1000.0).to_u64() * 1009 + std.f64.round(damping * 1000.0).to_u64() + 1
+    let smooth: f64 = 0.0
+    let power: f64 = 0.0
+    let out: Vec<f64> = []
+    for i in 0..count {
+        dice = dice * 48271 % DICE_LIMIT
+        smooth += bright * (dice.to_f64() / DICE_LIMIT.to_f64() * 2.0 - 1.0 - smooth)
+        let v = smooth * std.f64.pow(1.0 - i.to_f64() / count.to_f64(), DECAY)
+        power += v * v
+        out.push(v)
+    }
+    let scale = 1.0 / std.f64.sqrt(power)
+    [v * scale for v in out]
+}
+
+fn Room.new(size: f64, damping: f64) -> Room {
+    let turns = Turns.new()
+    let sound = ringing(size, damping)
+    let parts: Vec<Wave> = []
+    let first: u64 = 0
+    while first < sound.len() {
+        let wave = Wave { re: Vec.filled<f64>(WHOLE, 0.0), im: Vec.filled<f64>(WHOLE, 0.0) }
+        for i in 0..std.num.min(BLOCK, sound.len() - first) { wave.re[i] = sound[first + i] }
+        turns.spectrum(mut wave.re, mut wave.im)
+        parts.push(move wave)
+        first += BLOCK
+    }
+    let heard = [Wave { re: Vec.filled<f64>(WHOLE, 0.0), im: Vec.filled<f64>(WHOLE, 0.0) } for _ in 0..parts.len()]
+    Room { turns: move turns, parts: move parts, heard, left: Vec.filled<f64>(BLOCK, 0.0), right: Vec.filled<f64>(BLOCK, 0.0) }
+}
+
+fn Room.fill(mut r: Room, sound: media.stretch.Slice) -> (Vec<f64>, Vec<f64>) {
+    let now = Wave { re: r.left.clone(), im: r.right.clone() }
+    for i in 0..BLOCK {
+        r.left[i] = sound.left[i].to_f64()
+        r.right[i] = sound.right[i].to_f64()
+        now.re.push(r.left[i])
+        now.im.push(r.right[i])
+    }
+    r.turns.spectrum(mut now.re, mut now.im)
+    let count = r.parts.len()
+    r.at = (r.at + 1) % count
+    r.heard[r.at] = move now
+    let re = Vec.filled<f64>(WHOLE, 0.0)
+    let im = Vec.filled<f64>(WHOLE, 0.0)
+    for k in 0..count { add_part(mut re, mut im, r.heard[(r.at + count - k) % count], r.parts[k]) }
+    r.turns.spectrum(mut im, mut re)
+    let share = 1.0 / WHOLE.to_f64()
+    ([re[BLOCK + i] * share for i in 0..BLOCK], [im[BLOCK + i] * share for i in 0..BLOCK])
+}
+
+fn add_part(mut re: Vec<f64>, mut im: Vec<f64>, a: Wave, b: Wave) {
+    for i in 0..WHOLE {
+        re[i] = re[i] + a.re[i] * b.re[i] - a.im[i] * b.im[i]
+        im[i] = im[i] + a.re[i] * b.im[i] + a.im[i] * b.re[i]
+    }
+}

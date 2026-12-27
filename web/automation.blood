@@ -4,21 +4,20 @@ const NAME: str = "data-automation"
 const LONGEST: u64 = 1048576
 const LATEST: f64 = 1000000.0
 
-struct Lanes { file: str, line: u64 }
+struct Lanes { file: str, line: u64, name: str, code: str }
 
-fn Lanes.warn(n: Lanes, message: str, mut report: web.sources.Report) { report.add(.Warning, "invalid-automation", message, n.file, n.line) }
+fn Lanes.warn(n: Lanes, message: str, mut report: web.sources.Report) { report.add(.Warning, n.code, message, n.file, n.line) }
 
-fn Lanes.refuse(n: Lanes, reason: str, mut report: web.sources.Report) { report.add(.Error, "invalid-automation", "`$NAME` $reason, so it is not used", n.file, n.line) }
+fn Lanes.refuse(n: Lanes, reason: str, mut report: web.sources.Report) { report.add(.Error, n.code, "`${n.name}` $reason, so it is not used", n.file, n.line) }
 
-fn lanes_of(document: web.dom.Document, node: u64, file: str) -> Lanes { Lanes { file: file.clone(), line: document.nodes[node].line } }
+pub fn lanes_of(document: web.dom.Document, node: u64, file: str, name: str, code: str) -> Lanes { Lanes { file: file.clone(), line: document.nodes[node].line, name: name.clone(), code: code.clone() } }
 
 pub fn check_unused(document: web.dom.Document, node: u64, mut report: web.sources.Report) {
     if !document.has_attr(node, NAME) { return }
-    let n = lanes_of(document, node, report.file)
-    report.add(.Warning, "no-effect", "`$NAME` works only on `<video>` and `<audio>`", n.file, n.line)
+    report.add(.Warning, "no-effect", "`$NAME` works only on `<video>` and `<audio>`", report.file.clone(), document.nodes[node].line)
 }
 
-fn member(value: std.json.Value, name: str) -> Option<std.json.Value> {
+pub fn member(value: std.json.Value, name: str) -> Option<std.json.Value> {
     let .Object { keys, values } = value else { return .None }
     for i in 0..keys.len() {
         let last = keys.len() - 1 - i
@@ -28,9 +27,13 @@ fn member(value: std.json.Value, name: str) -> Option<std.json.Value> {
 }
 
 fn number_in(value: std.json.Value, name: str) -> Option<f64> {
-    let text = match member(value, name) {
-        .Some(.Number { value: number }) => std.json.encode(number)
-        .Some(.Str { value: words }) => words.trim().clone()
+    if member(value, name) is .Some(found) { number_of(found) } else { .None }
+}
+
+pub fn number_of(value: std.json.Value) -> Option<f64> {
+    let text = match value {
+        .Number { value: number } => std.json.encode(number)
+        .Str { value: words } => words.trim().clone()
         _ => return .None
     }
     let .Ok(v) = try std.num.parse_f64(text) else { return .None }
@@ -84,28 +87,86 @@ fn ramp_of(knots: [media.envelope.Knot]) -> media.ramp.Ramp {
     media.ramp.Ramp.new([media.ramp.Point { at: knot.at, speed: knot.value, curve: knot.curve, via: knot.via } for knot in knots])
 }
 
+fn limits_of(node: str, knob: media.effects.Knob) -> Kind {
+    Kind { what: "`fx.$node.${knob.name}` lane", unit: "value", low: knob.low, high: knob.high, limits: "${knob.low} to ${knob.high}", otherwise: "the value in `data-fx-chain` is used" }
+}
+
+fn Lanes.aim(n: Lanes, target: str, points: buf<std.json.Value>, mut chain: media.effects.Chain, mut report: web.sources.Report) {
+    let parts = target.split(".")
+    if parts.len() != 3 || parts[0] != "fx" || parts[1].is_empty() || parts[2].is_empty() {
+        n.fail_target(target, mut report)
+        return
+    }
+    let (id, name) = (parts[1].clone(), parts[2].clone())
+    let found: Option<u64> = .None
+    for i in 0..chain.nodes.len() {
+        let node = chain.nodes[i]
+        if if id == "preset" { node.preset == name } else { node.id == id } { found = .Some(i) }
+    }
+    let .Some(place) = found else {
+        n.warn("The lane `$target` has no effect, because `data-fx-chain` has no `${if id == "preset" { name } else { id }}`", mut report)
+        return
+    }
+    if id == "preset" {
+        let knob = media.effects.Knob { name: name.clone(), low: 0.0, high: 1.0, normal: 1.0 }
+        let knots = n.knots(points, limits_of(id, knob), mut report)
+        for node in mut chain.nodes { if node.preset == name { node.amount.lane = media.envelope.Envelope { knots: knots.clone() } } }
+        return
+    }
+    let .Some(known) = media.effects.effect(chain.nodes[place].effect) else { return }
+    let knob = known.place(name)
+    if knob.is_none() && known.choice != name {
+        n.warn("The lane `$target` has no effect, because `${known.name}` has no parameter `$name`", mut report)
+        return
+    }
+    let is_gentle = known.choice == "poles" && chain.nodes[place].option == 0
+    let .Some(i) = knob else {
+        n.fixed(target, "`$name` of `${known.name}`", mut report)
+        return
+    }
+    if !known.knobs[i].moves || is_gentle {
+        n.fixed(target, if is_gentle { "`${known.name}` with one pole" } else { "`$name` of `${known.name}`" }, mut report)
+        return
+    }
+    if !chain.nodes[place].settings[i].lane.is_none() { n.warn("There are two `$target` lanes. The later one is used", mut report) }
+    chain.nodes[place].settings[i].lane = media.envelope.Envelope { knots: n.knots(points, limits_of(id, known.knobs[i]), mut report), is_log: known.knobs[i].is_log }
+}
+
+fn Lanes.fixed(n: Lanes, target: str, what: str, mut report: web.sources.Report) {
+    n.warn("The lane `$target` has no effect, because $what cannot change over time", mut report)
+}
+
+fn Lanes.fail_target(n: Lanes, target: str, mut report: web.sources.Report) {
+    report.add(.Error, n.code, "`$NAME` with the target `$target` is not supported. Use `rate`, `volume`, `fx.ID.PARAMETER` or `fx.preset.ID`", n.file, n.line)
+}
+
 pub struct Curves { ramp: media.ramp.Ramp = media.ramp.Ramp {}, level: media.envelope.Envelope = media.envelope.Envelope {} }
 
-pub fn read(document: web.dom.Document, node: u64, mut report: web.sources.Report) -> Curves {
-    let none = Curves {}
-    let .Some(text) = document.attr(node, NAME) else { return none }
-    let n = lanes_of(document, node, report.file)
+pub fn Lanes.list(n: Lanes, text: str, name: str, mut report: web.sources.Report) -> Option<buf<std.json.Value>> {
     if text.len() > LONGEST {
         n.refuse("has more than ${LONGEST >> 20} MB of text", mut report)
-        return none
+        return .None
     }
     let .Ok(whole) = try std.json.decode<std.json.Value>(text) else {
         n.refuse("is not valid JSON", mut report)
-        return none
+        return .None
     }
     if number_in(whole, "version") != .Some(1.0) {
         n.refuse("needs `\"version\": 1`", mut report)
-        return none
+        return .None
     }
-    let .Some(.List { items: lanes }) = member(whole, "lanes") else {
-        n.refuse("needs a list with the name `lanes`", mut report)
-        return none
+    let .Some(.List { items }) = member(whole, name) else {
+        n.refuse("needs a list with the name `$name`", mut report)
+        return .None
     }
+    .Some(items)
+}
+
+pub fn read(document: web.dom.Document, node: u64, mut chain: media.effects.Chain, mut report: web.sources.Report) -> Curves {
+    let none = Curves {}
+    let .Some(text) = document.attr(node, NAME) else { return none }
+    let n = lanes_of(document, node, report.file, NAME, "invalid-automation")
+    let .Some(lanes) = n.list(text, "lanes", mut report) else { return none }
     let out = Curves {}
     for i in 0..lanes.len() {
         let (.Some(.Str { value: target }), .Some(.List { items: points })) = (member(lanes[i], "target"), member(lanes[i], "points")) else {
@@ -119,7 +180,7 @@ pub fn read(document: web.dom.Document, node: u64, mut report: web.sources.Repor
         match target {
             "rate" => { out.ramp = ramp_of(n.knots(points, speeds(), mut report)) }
             "volume" => { out.level = media.envelope.Envelope { knots: n.knots(points, volumes(), mut report) } }
-            _ => report.add(.Error, "unsupported-attribute", "`$NAME` with the target `$target` is not supported. Only `rate` and `volume` work", n.file, n.line)
+            _ => n.aim(target, points, mut chain, mut report)
         }
     }
     out

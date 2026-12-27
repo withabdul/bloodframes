@@ -70,7 +70,10 @@ SVG shapes have one source: `web.compose.shape_steps`. The painter uses it, and 
 ## Sound that changes over time
 
 - `media/envelope.blood` gives the value of a lane at a time. It uses the curves of `media/ramp.blood`.
-- `media/shape.blood` multiplies each sample with the `volume` lane. It reads the clip from ffmpeg after speed and loop, and writes a `.shaped-NUMBER` file beside the output. The file is deleted after the render. The fades and the mix stay in ffmpeg. A sound without a lane does not take this step.
+- `media/shape.blood` calculates the effects of `data-fx-chain`, then multiplies each sample with the `volume` lane. It reads the clip from ffmpeg after speed and loop, and writes a `.shaped-NUMBER` file beside the output. The file is deleted after the render. The fades and the mix stay in ffmpeg. A sound without a lane or an effect does not take this step.
+- `media/effects` has the effects. `registry.blood` has the names, limits and tails, `rack.blood` runs a chain in blocks of 4096 samples, `peaks.blood` has oversampling, `saturate` and `truepeak`, and `room.blood` has the reverb, a convolution with an FFT. Each effect uses only sample numbers from the start of the clip, so the result is always the same.
+- `saturate` and `truepeak` make the sound late. `Rack.lag` counts these samples and `shape.blood` cuts them.
+- `web/effects.blood` reads `data-fx-chain`. `web/automation.blood` puts each `fx.*` lane in its effect.
 
 ## CSS, layout and paint
 

@@ -19,6 +19,7 @@ pub struct Info {
     has_sound: bool
     alpha: bool
     untagged_hd: bool
+    mono: bool = false
 }
 
 pub struct Clip {
@@ -54,7 +55,7 @@ fn number(text: str) -> f64 { std.num.parse_f64(text) ?? 0.0 }
 pub fn probe(path: str) -> Info needs { std.sys.Process } fails { media.Failure } {
     let text = media.run_tool("ffprobe", [
         "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", media.SAFE_FORMATS.clone()
-        "-show_entries", "stream=codec_type,codec_name,width,height,duration,pix_fmt,color_space:stream_tags=alpha_mode:stream_disposition=attached_pic:stream_side_data=rotation:format=duration"
+        "-show_entries", "stream=codec_type,codec_name,channels,width,height,duration,pix_fmt,color_space:stream_tags=alpha_mode:stream_disposition=attached_pic:stream_side_data=rotation:format=duration"
         "-of", "default=nokey=0", path.clone()
     ], 30, path)?
     let info = read_info(text)
@@ -69,6 +70,7 @@ fn read_info(text: str) -> Info {
     let whole: f64 = 0.0
     let picture = Info { codec: "", ..info }
     let in_picture = false
+    let in_sound = false
     let in_stream = false
     let cover = false
     let turned = false
@@ -78,6 +80,7 @@ fn read_info(text: str) -> Info {
         if line.starts_with("[STREAM]") {
             in_stream = true
             in_picture = false
+            in_sound = false
             cover = false
             turned = false
             matrix_known = false
@@ -85,9 +88,11 @@ fn read_info(text: str) -> Info {
         }
         if field(line, "codec_name=") is .Some(v) { codec = v }
         if field(line, "codec_type=") is .Some(kind) {
+            in_sound = kind == "audio" && !info.has_sound
             if kind == "audio" { info.has_sound = true }
             in_picture = kind == "video"
         }
+        if in_sound && field(line, "channels=") is .Some(v) { info.mono = v == "1" }
         if in_picture {
             if field(line, "width=") is .Some(v) { picture.width = std.num.parse_u64(v) ?? 0 }
             if field(line, "height=") is .Some(v) { picture.height = std.num.parse_u64(v) ?? 0 }

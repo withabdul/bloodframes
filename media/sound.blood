@@ -18,7 +18,9 @@ pub struct Track {
     loop_lead: f64 = 0.0
     ramp: media.ramp.Ramp = media.ramp.Ramp {}
     level: media.envelope.Envelope = media.envelope.Envelope {}
+    effects: media.effects.Chain = media.effects.Chain {}
     is_plain: bool = false
+    is_mono: bool = false
 }
 
 pub fn audible(move tracks: Vec<Track>, seconds: f64) -> Vec<Track> needs { std.sys.Process } fails { media.Failure } {

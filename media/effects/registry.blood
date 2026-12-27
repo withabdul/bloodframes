@@ -1,0 +1,106 @@
+namespace media.effects
+
+pub const RATE: f64 = 48000.0
+pub const LONGEST_DELAY: f64 = 5.0
+const LONGEST_TAIL: f64 = 5.0
+const SILENT: f64 = 0.001
+const GRAIN_TAIL: f64 = 0.2
+
+pub const NAMES: [str; 17] = ["gain", "peaking", "lowshelf", "highshelf", "highpass", "lowpass", "compressor", "limiter", "truepeak", "gate", "saturate", "bitcrush", "pitchshift", "delay", "chorus", "phaser", "reverb"]
+
+pub struct Knob { name: str, low: f64, high: f64, normal: f64, is_log: bool = false, moves: bool = false }
+
+pub struct Effect { name: str, knobs: Vec<Knob>, choice: str = "", options: Vec<str> = [], usual: u64 = 0 }
+
+pub struct Setting { value: f64, lane: media.envelope.Envelope = media.envelope.Envelope {} }
+
+pub struct Node { effect: str, settings: Vec<Setting>, id: str = "", preset: str = "", amount: Setting = Setting { value: 1.0 }, option: u64 = 0, is_off: bool = false }
+
+pub struct Chain { nodes: Vec<Node> = [] }
+
+fn fixed(name: str, low: f64, high: f64, normal: f64) -> Knob { Knob { name: name.clone(), low, high, normal } }
+
+fn moving(name: str, low: f64, high: f64, normal: f64) -> Knob { Knob { moves: true, ..fixed(name, low, high, normal) } }
+
+fn sweeping(name: str, low: f64, high: f64, normal: f64) -> Knob { Knob { is_log: true, ..moving(name, low, high, normal) } }
+
+fn of(name: str, move knobs: Vec<Knob>) -> Option<Effect> { .Some(Effect { name: name.clone(), knobs: move knobs }) }
+
+fn choosing(name: str, move knobs: Vec<Knob>, choice: str, move options: Vec<str>, usual: u64) -> Option<Effect> {
+    .Some(Effect { name: name.clone(), knobs: move knobs, choice: choice.clone(), options: move options, usual })
+}
+
+pub fn effect(name: str) -> Option<Effect> {
+    match name {
+        "gain" => of(name, [moving("gain", -60.0, 12.0, 0.0)])
+        "peaking" => of(name, [sweeping("frequency", 20.0, 20000.0, 1000.0), sweeping("q", 0.1, 20.0, 1.0), moving("gain", -40.0, 40.0, 0.0)])
+        "lowshelf" => of(name, [sweeping("frequency", 20.0, 2000.0, 200.0), moving("gain", -40.0, 40.0, 0.0)])
+        "highshelf" => of(name, [sweeping("frequency", 500.0, 20000.0, 4000.0), moving("gain", -40.0, 40.0, 0.0)])
+        "highpass" => choosing(name, [sweeping("frequency", 20.0, 20000.0, 300.0), sweeping("q", 0.1, 20.0, 0.707)], "poles", ["1", "2"], 1)
+        "lowpass" => choosing(name, [sweeping("frequency", 100.0, 20000.0, 8000.0), sweeping("q", 0.1, 20.0, 0.707)], "poles", ["1", "2"], 1)
+        "compressor" => of(name, [
+            fixed("threshold", -60.0, 0.0, -24.0), fixed("ratio", 1.0, 20.0, 4.0), fixed("attack", 0.01, 2000.0, 20.0), fixed("release", 0.01, 9000.0, 250.0)
+            fixed("knee", 1.0, 8.0, 2.83), fixed("makeup", 0.0, 36.0, 0.0), fixed("mix", 0.0, 1.0, 1.0)
+        ])
+        "limiter" => of(name, [fixed("limit", -24.0, 0.0, -1.0), fixed("attack", 0.1, 80.0, 5.0), fixed("release", 1.0, 8000.0, 50.0), fixed("level_out", -24.0, 24.0, 0.0)])
+        "truepeak" => of(name, [fixed("ceiling", -24.0, 0.0, -1.0), fixed("lookahead", 0.5, 10.0, 3.0), fixed("release", 10.0, 2000.0, 80.0)])
+        "gate" => of(name, [
+            fixed("threshold", -80.0, 0.0, -35.0), fixed("range", -80.0, 0.0, -24.0), fixed("ratio", 1.0, 20.0, 10.0)
+            fixed("attack", 0.01, 9000.0, 1.0), fixed("release", 0.01, 9000.0, 100.0), fixed("knee", 1.0, 8.0, 2.83)
+        ])
+        "saturate" => choosing(name, [fixed("threshold", -40.0, 0.0, -6.0), moving("output", -24.0, 24.0, 0.0), fixed("oversample", 1.0, 8.0, 4.0)], "type", CURVES.to_vec(), 0)
+        "bitcrush" => of(name, [fixed("bits", 1.0, 32.0, 8.0), fixed("samples", 1.0, 250.0, 1.0), fixed("mix", 0.0, 1.0, 1.0)])
+        "pitchshift" => of(name, [fixed("semitones", -12.0, 12.0, 0.0), fixed("mix", 0.0, 1.0, 1.0)])
+        "delay" => of(name, [sweeping("time", 1.0, 5000.0, 250.0), moving("feedback", 0.01, 0.95, 0.35), moving("mix", 0.0, 1.0, 0.4)])
+        "chorus" => of(name, [moving("delay", 1.0, 100.0, 7.0), moving("depth", 0.0, 10.0, 2.0), moving("speed", 0.01, 10.0, 1.0), moving("mix", 0.0, 1.0, 0.5)])
+        "phaser" => choosing(name, [
+            moving("in_gain", 0.0, 1.0, 0.4), moving("out_gain", 0.0, 2.0, 0.74), fixed("delay", 0.1, 5.0, 3.0), fixed("decay", 0.0, 0.99, 0.4), moving("speed", 0.1, 2.0, 0.5)
+        ], "type", ["0", "1"], 0)
+        "reverb" => of(name, [fixed("size", 0.05, 1.0, 0.7), fixed("damping", 0.0, 1.0, 0.5), moving("wet", 0.0, 1.0, 0.35), moving("dry", 0.0, 1.0, 0.7)])
+        _ => .None
+    }
+}
+
+pub fn Effect.place(e: Effect, name: str) -> Option<u64> {
+    for i in 0..e.knobs.len() { if e.knobs[i].name == name { return .Some(i) } }
+    .None
+}
+
+pub fn Node.usual(e: Effect) -> Node { Node { effect: e.name.clone(), settings: [Setting { value: knob.normal } for knob in e.knobs], option: e.usual } }
+
+fn Setting.most(s: Setting) -> f64 { if s.lane.is_none() { s.value } else { s.lane.most() } }
+
+fn Setting.seen_from(s: Setting, lead: f64, scale: f64) -> Setting { Setting { value: s.value, lane: s.lane.seen_from(lead, scale) } }
+
+fn Node.most(n: Node, name: str) -> f64 {
+    let .Some(known) = effect(n.effect) else { return 0.0 }
+    let .Some(i) = known.place(name) else { return 0.0 }
+    n.settings[i].most()
+}
+
+pub fn room_seconds(size: f64) -> f64 { 0.6 + size * 2.6 }
+
+fn Node.tail(n: Node) -> f64 {
+    match n.effect {
+        "reverb" => if n.most("wet") > 0.0 { room_seconds(n.most("size")) } else { 0.0 }
+        "delay" => if n.most("mix") > 0.0 { std.f64.ceil(std.f64.ln(SILENT) / std.f64.ln(n.most("feedback"))) * n.most("time") / 1000.0 } else { 0.0 }
+        "chorus" => if n.most("mix") > 0.0 { n.most("delay") / 1000.0 } else { 0.0 }
+        "pitchshift" => if n.most("mix") > 0.0 { GRAIN_TAIL } else { 0.0 }
+        _ => 0.0
+    }
+}
+
+pub fn Chain.is_none(c: Chain) -> bool {
+    for n in c.nodes { if !n.is_off { return false } }
+    true
+}
+
+pub fn Chain.tail(c: Chain) -> f64 {
+    let sum: f64 = 0.0
+    for n in c.nodes { if !n.is_off { sum += n.tail() } }
+    std.f64.min(sum, LONGEST_TAIL)
+}
+
+pub fn Chain.seen_from(c: Chain, lead: f64, scale: f64) -> Chain {
+    Chain { nodes: [Node { settings: [s.seen_from(lead, scale) for s in n.settings], amount: n.amount.seen_from(lead, scale), ..n.clone() } for n in c.nodes] }
+}

@@ -1,9 +1,9 @@
 namespace media.shape
 
 const RATE: f64 = 48000.0
-const BLOCK: u64 = 4096
+const BLOCK: u64 = media.effects.BLOCK
 
-pub fn is_needed(t: media.sound.Track) -> bool { !t.level.is_none() }
+pub fn is_needed(t: media.sound.Track) -> bool { !t.level.is_none() || !t.effects.is_none() }
 
 fn open(t: media.sound.Track) -> media.stretch.Source needs { std.sys.Process } fails { media.Failure } {
     let args: Vec<str> = ["-loglevel", "error", "-nostdin"]
@@ -12,30 +12,49 @@ fn open(t: media.sound.Track) -> media.stretch.Source needs { std.sys.Process } 
     media.stretch.Source.start(args, t.path)?
 }
 
-fn level(mut sound: media.stretch.Slice, t: media.sound.Track, first: u64, mut near: u64) {
+fn level(t: media.sound.Track, seconds: f64, mut near: u64) -> f32 {
+    let lane = if t.level.is_none() { 1.0 } else { t.level.value(seconds, mut near) }
+    std.f64.clamp(t.volume * lane, 0.0, media.sound.LOUDEST).to_f32()
+}
+
+fn strengthen(mut sound: media.stretch.Slice, gain: f32) {
     for i in 0..sound.left.len() {
-        let lane = t.level.value((first + i).to_f64() / RATE, mut near)
-        let gain = std.f64.clamp(t.volume * lane, 0.0, media.sound.LOUDEST).to_f32()
         sound.left[i] = sound.left[i] * gain
         sound.right[i] = sound.right[i] * gain
     }
 }
 
+fn silence(mut sound: media.stretch.Slice, first: u64) {
+    for i in first..sound.left.len() {
+        sound.left[i] = 0.0
+        sound.right[i] = 0.0
+    }
+}
+
 fn shape(mut source: media.stretch.Source, t: media.sound.Track, fd: std.os.Fd) needs { std.sys.Fs, std.sys.Process } fails { media.Failure } {
-    let total = std.f64.round(t.duration * RATE).to_u64()
+    let has_effects = !t.effects.is_none()
+    let heard = std.f64.round(t.duration * RATE).to_u64()
+    let total = heard + std.f64.ceil(t.effects.tail() * RATE - 0.000001).to_u64()
+    let rack = media.effects.Rack.new(t.effects)
+    let ahead = if has_effects { t.volume } else { 1.0 }
+    let evened = if has_effects && t.is_mono { std.f64.sqrt(2.0) } else { 1.0 }
+    let lag = rack.lag
     let done: u64 = 0
     let near: u64 = 0
-    while done < total {
-        let sound = source.slice(done.to_i64(), std.num.min(BLOCK, total - done))?
-        level(mut sound, t, done, mut near)
-        done += sound.left.len()
-        source.forget(done)
+    while done < total + lag {
+        let sound = source.slice(done.to_i64(), BLOCK)?
+        silence(mut sound, std.num.min(std.num.max(heard, done) - done, BLOCK))
+        strengthen(mut sound, (ahead * evened).to_f32())
+        rack.run(mut sound, done)
         let out = std.bytes.Bytes.new()
-        for i in 0..sound.left.len() {
-            out.push_u32_le(std.f32.to_bits(sound.left[i]))
-            out.push_u32_le(std.f32.to_bits(sound.right[i]))
+        for i in std.num.min(std.num.max(lag, done) - done, BLOCK)..std.num.min(total + lag - done, BLOCK) {
+            let gain = level(t, (done + i - lag).to_f64() / RATE, mut near) / (ahead * evened).to_f32()
+            out.push_u32_le(std.f32.to_bits(sound.left[i] * gain))
+            out.push_u32_le(std.f32.to_bits(sound.right[i] * gain))
         }
         media.stretch.save(fd, out.view_of(), t.path)?
+        done += BLOCK
+        source.forget(done)
     }
 }
 
