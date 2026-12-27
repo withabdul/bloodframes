@@ -51,8 +51,9 @@ The correct picture for frame `n` is the picture after a new start of the page a
 
 - `Film.sample` visits some frames in time order, then goes back to three of them. A print of the document and the canvases shows if the picture is the same again.
 - If the print is not the same, `Film.keeps_state` compares what is painted: the marks of the picture and the canvases that it shows, for each frame that was visited. Old values in elements that nobody can see make a new print, but they do not make a new picture. A film with a video uses the print only, because the video is not in the picture yet.
+- If the pictures are not the same, `Film.is_same_forward` starts the page again and only goes forward, with more frame calls between the visited frames. A script can remember a value while the engine puts the elements back, so to go back can fail for a film that is correct. If the pictures are the same this time, a snapshot jumps to its frame, and an earlier frame starts the page again.
 - If it is the same, the film depends only on time. A snapshot jumps to its frame, which is fast.
-- If it is not the same, the film counts frames, uses an old value, or keeps a canvas picture. Then `Film.go_to` steps through each frame up to the wanted one. Lint does the same.
+- If it is not the same each time, the film counts frames, uses an old value, or keeps a canvas picture. Then `Film.go_to` steps through each frame up to the wanted one. Lint does the same.
 - For a film that keeps a state, `web/film/counting.blood` makes the same frame calls at the usual pace and at half pace. A value that changes the same way in both counts frames, and gives `counts-frames`.
 - A runtime that `Film.sample` used does not make pictures. `Scripted.restart` starts the page again with the same assets. It uses the same list of allowed web files, and only from the cache.
 - The render compares its frames with the three prints, if the prints did not change in `Film.sample`. A difference gives the finding `kept-state`: the video is correct, but a snapshot can be different.
