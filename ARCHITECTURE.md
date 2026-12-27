@@ -114,7 +114,7 @@ What the engine does not know stays a finding. Examples are `@container`, `@prop
 - anime.js and Lottie animations follow the film time in `script/js/extras.js`. Lottie time starts at the start of the nearest composition.
 - 2D canvas calls are only recorded. Blood draws them on the same thread when a script reads pixels, when the record is large, and at the end of each frame call. All 2D canvases share one record, so a copy from one to another sees the correct pixels.
 - Workers paint a batch while the main thread sends the last batch to ffmpeg and makes the next shots. Workers only read shots.
-- A batch has 12 frames. It is smaller for pages with very many elements and for large videos. With WebGL it can be smaller, because each frame then keeps about four copies of the canvas size. `CANVAS_MEMORY` in `web/film/stage.blood` sets the limit.
+- A batch has 12 frames. It is smaller for pages with very many elements and for large videos. With WebGL it can be smaller, because each frame then keeps about four copies of the canvas size. `CANVAS_MEMORY` in `web/film/stage.blood` sets the limit. A render does not take the picture of a canvas with `visibility: hidden`, except in the frames that the check before the render remembered.
 - The `intro` film uses the GPU window code in `pipeline/window.blood`. HTML films do not.
 
 ## State of a page with scripts

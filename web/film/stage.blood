@@ -39,14 +39,16 @@ fn load_shots(mut scripted: Vec<script.Scripted>, marks: [Mark], film: pipeline.
     let out: Vec<script.Shot> = []
     for s in mut scripted {
         let canvases: u64 = 0
+        let last: u64 = 0
         for i in 0..stage_count(film, first, most) {
-            if i > 0 && canvases + s.canvas_bytes() * COPIES_PER_FRAME > CANVAS_MEMORY { break }
+            if i > 0 && canvases + last > CANVAS_MEMORY { break }
             if i > 0 && (i + 1) * s.node_count() * NODE_WORK > PAGE_MEMORY { break }
             let t = (first + i).to_f64() / film.fps.to_f64()
-            let shot = s.shoot(t)
+            let shot = s.shoot(t, marks.any({ m => m.frame == first + i }))
             check_mark(mut s, shot, marks, first + i, t)
+            last = shot.canvas_bytes() * COPIES_PER_FRAME
+            canvases += last
             out.push(move shot)
-            canvases += s.canvas_bytes() * COPIES_PER_FRAME
         }
         s.settle()
     }
