@@ -4,6 +4,10 @@
 
 bloodframes turns HTML into video. You write a film as one HTML file with CSS, JavaScript, GSAP, three.js or canvas, and the program writes an MP4, WebM, MOV or GIF. It does not use a browser: layout, text, painting, WebGL and WebGPU are in one program, written in the [Blood](https://github.com/anomalyco/blood) language. ffmpeg reads and writes the video and the sound.
 
+[![Teaser of bloodframes, made with bloodframes](docs/images/teaser.webp)](samples/teaser)
+
+This teaser is a bloodframes film too. Its source is one HTML file: [`samples/teaser/film.html`](samples/teaser/film.html).
+
 The film format is the one of HyperFrames, so many of its films work here. See [Moving from HyperFrames](docs/hyperframes.md).
 
 | | | |
