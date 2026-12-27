@@ -100,7 +100,6 @@ fn Scripted.show_picture(mut s: Scripted, id: u64, url: str) needs { std.sys.Fs,
 }
 
 fn Scripted.keep_paths(mut s: Scripted) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } {
-    if s.boards.is_empty() { return }
     for url in s.assets.shelves.shelf.urls.keys() {
         if s.assets.paths.contains(url) { continue }
         if (try s.assets.store.locate("", url)) is .Ok(path) { s.assets.paths.insert(url.clone(), path) }

@@ -70,10 +70,7 @@ fn Scripted.load(mut s: Scripted, question: str) -> Vec<u8> needs { std.sys.Env,
             if size > s.engine.limits.memory { fail refuse("$url: the file is larger than the memory limit for scripts, ${s.engine.limits.memory >> 20} MB") }
             return std.sys.Fs.read(path) catch { _ => fail refuse("$url: the file could not be read") }
         }
-        "pixels" => {
-            let path = s.assets.store.locate("", url)?
-            return if web.drawing.read(path)? is .Some(drawing) { canvas2d.straight_bytes(drawing.flat(s.assets.fonts)) } else { media.images.straight(path)? }
-        }
+        "pixels" => return s.texture_bytes(s.assets.store.locate("", url)?)?
         "address" => return std.bytes.of_str(s.assets.store.address(url))
         "pen-picture" => {
             let parts = fields(url, FIELD)
@@ -105,7 +102,11 @@ fn Scripted.reply(mut s: Scripted, question: str) -> Vec<u8> needs { std.sys.Fs,
             s.apply(rest)
             ""
         }
-        "bytes" | "load" | "pixels" => fail too_late(rest)
+        "pixels" => {
+            let .Some(path) = s.assets.paths.lookup(rest) else { fail too_late(rest) }
+            return s.texture_bytes(path)?
+        }
+        "bytes" | "load" => fail too_late(rest)
         "address" => rest
         "image" => s.image_size(rest)?
         "html" => s.fragment(rest)
@@ -119,6 +120,11 @@ fn Scripted.reply(mut s: Scripted, question: str) -> Vec<u8> needs { std.sys.Fs,
         }
         _ => s.look(kind, fields(rest, FIELD))?
     })
+}
+
+fn Scripted.texture_bytes(s: Scripted, path: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Process, text.Shaper } fails { media.Failure } {
+    if web.drawing.read(path)? is .Some(drawing) { return canvas2d.straight_bytes(drawing.flat(s.assets.fonts)) }
+    media.images.straight(path)?
 }
 
 fn too_late(url: str) -> media.Failure { refuse("`$url` is loaded after the first frame. Load it while the page starts") }

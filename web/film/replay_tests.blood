@@ -114,6 +114,18 @@ test "old values in hidden elements do not make a film step" {
     }
 }
 
+test "a video that moves one step for each frame makes a film step" {
+    provide { std.sys.Host, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfvideostate")?
+        defer dir.close_quiet()
+        make(["-f", "lavfi", "-i", "testsrc=s=64x64:r=10:d=2", "-pix_fmt", "yuv420p", dir.join("clip.mp4")?])?
+        let video = "<video id=\"v\" src=\"clip.mp4\" muted data-start=\"0\" data-duration=\"2\" style=\"position:absolute;left:0;top:0;width:64px;height:64px;object-fit:none\"></video>"
+        let film = Film.open(write_film(dir, video, "let n = 0; addEventListener('hf-seek', () => { n += 1; document.getElementById('v').style.objectPosition = -n + 'px 0px'; });"), Options { fps: 10 })?
+        defer film.close()
+        assert film.pace.steps
+    }
+}
+
 test "a WebGL picture that a later frame changes is right again at an early time" {
     provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
         if !(std.os.target() is .Windows) { std.r#test.skip("WebGL works only on Windows now"); return }

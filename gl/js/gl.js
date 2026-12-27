@@ -132,9 +132,4 @@
     return gl;
   };
   bf.presentCanvases = () => { for (const gl of contexts) gl.bfPresent(); };
-  bf.keepTexturePixels = () => {
-    const images = contexts.length > 0 || bf.hasGpuCanvas() ? new Set([...bf.loadedImages, ...document.getElementsByTagName("img")]) : [];
-    for (const image of images) if (image._size()) { try { image._pixels(); } catch (error) { bf.fault(error); } }
-    bf.loadedImages.clear();
-  };
 })();

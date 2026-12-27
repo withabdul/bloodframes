@@ -262,7 +262,8 @@ fn Film.sample(mut film: Film, found: [web.sources.Media], mut report: web.sourc
     }
     let changed = film.keeps_values(marks)
     if changed { marks = [] }
-    if changed && film.keeps_state(sights) {
+    let has_video = found.any { m => film.page.document.tag(m.node) == "video" }
+    if changed && (has_video || film.keeps_state(sights)) {
         look = film.new_look()
         film.pace.steps = true
         film.find_counting(mut report)

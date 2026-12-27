@@ -2,7 +2,6 @@
   const bf = globalThis.__bf;
   const { Blob, Error, Event, EventTarget, Math, Number, Object, Promise, Set, String, TypeError, parseInt } = globalThis;
   const dom = bf.dom;
-  bf.loadedImages = new Set();
   const { safe, ask, throwing, HTMLElement, DocumentFragment, CLASSES } = dom;
 
   class HTMLImageElement extends HTMLElement {
@@ -10,7 +9,6 @@
     set src(url) {
       this.setAttribute("src", url);
       this._asked = new Error().stack;
-      bf.loadedImages.add(this);
       this._loading = Promise.resolve().then(() => {
         const failed = this._size() === null;
         this.dispatchEvent(new Event(failed ? "error" : "load"));
@@ -21,9 +19,12 @@
     _size() {
       const url = this.src;
       if (this._known?.url === url) return this._known.size;
-      let size = null;
-      try { size = url ? ask("image", safe(bf.assetUrl(url))).split(" ").map(Number) : null; } catch (e) { bf.report("error", "asset", e.message, this._asked); }
-      this._known = { url, size };
+      let size = null, address = "";
+      try {
+        address = safe(bf.assetUrl(url));
+        size = url ? ask("image", address).split(" ").map(Number) : null;
+      } catch (e) { bf.report("error", "asset", e.message, this._asked); }
+      this._known = { url, size, address };
       return size;
     }
     get naturalWidth() { return this._size()?.[0] ?? 0; }
@@ -35,7 +36,7 @@
     get complete() { return true; }
     _pixels() {
       const url = this.src;
-      if (this._drawn?.url !== url) this._drawn = { url, picture: bf.decodePixels(bf.assetUrl(url)) };
+      if (this._drawn?.url !== url) this._drawn = { url, picture: bf.decodePixels(this._size() ? this._known.address : bf.assetUrl(url)) };
       return this._drawn.picture;
     }
     decode() { return this._loading ?? Promise.resolve(); }
