@@ -9,7 +9,12 @@ static DWORD bf_utc_zone(TIME_ZONE_INFORMATION *zone) {
 }
 #define GetTimeZoneInformation bf_utc_zone
 #else
+#if defined(__APPLE__)
+#define _XOPEN_SOURCE 700
+#define _DARWIN_C_SOURCE
+#else
 #define _GNU_SOURCE
+#endif
 #include <time.h>
 #include <ucontext.h>
 #define localtime_r gmtime_r

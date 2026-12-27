@@ -7,13 +7,19 @@ fn needed() -> Vec<str> {
         "gl/vendor/three/0.170.0/three.module.js", "gl/vendor/three/0.188.0/three.module.js", "gl/vendor/three/0.188.0/three.core.js"
         "gl/vendor/three/0.188.0/jsm/loaders/GLTFLoader.js", "gl/vendor/three/0.188.0/jsm/utils/BufferGeometryUtils.js", "gl/vendor/three/0.188.0/jsm/utils/SkeletonUtils.js"
         "gl/vendor/three/0.188.0/three.webgpu.js", "gl/vendor/three/0.188.0/three.nodes.js", "gl/vendor/three/0.188.0/three.tsl.js", "gl/vendor/three/0.188.0/jsm/tsl/display/BloomNode.js"
-        "gl/vendor/models/CesiumMan.glb", "gl/vendor/win-x64/libEGL.dll", "gl/vendor/win-x64/libGLESv2.dll", "gpu/vendor/win-x64/wgpu_native.dll"
+        "gl/vendor/models/CesiumMan.glb"
     ]
+}
+
+fn libraries() -> Vec<str> {
+    if std.os.target() is .Windows { ["gl/vendor/win-x64/libEGL.dll", "gl/vendor/win-x64/libGLESv2.dll", "gpu/vendor/win-x64/wgpu_native.dll"] } else { [] }
 }
 
 test "all downloaded test files are here" {
     provide { std.sys.Host } {
-        let missing = [path.clone() for path in needed() if !(std.sys.Fs.exists(path) ?? false)]
+        let wanted = needed()
+        for path in libraries() { wanted.push(path.clone()) }
+        let missing = [path.clone() for path in wanted if !(std.sys.Fs.exists(path) ?? false)]
         let advice = if missing.is_empty() { "" } else { "Run `sh setup-tests.sh` first. Missing: ${std.text.join(missing, ", ")}" }
         assert advice == ""
     }

@@ -59,56 +59,79 @@ fn paint_svg(s: Scene, mut w: Work, node: u64, area: web.picture.Rect) needs { t
     if s.styles[node].clip { w.close() }
 }
 
-fn paint_shape(s: Scene, mut w: Work, node: u64, frame: web.picture.Rect) needs { text.Shaper } {
-    if !s.document.is_element(node) { return }
+fn has_cut(style: web.style.Style) -> bool { style.cut.is_some() || !style.svg_mask.is_empty() }
+
+@inline(never)
+fn open_shape(s: Scene, mut w: Work, node: u64, frame: web.picture.Rect) needs { text.Shaper } {
     let style = s.styles[node]
-    if style.display == .None || (style.opacity <= 0.0 && !w.clipping) { return }
-    let has_shape = style.cut.is_some() || !style.svg_mask.is_empty()
-    let layered = !style.transform.is_empty() || style.opacity < 1.0 || !style.filter.is_empty() || style.blend != .Normal || has_shape
-    let scale = w.steady
-    if layered {
-        let own = if style.svg_own_box || has_shape || web.css.has_link(style.filter) { shape_box(s, node, frame) ?? frame } else { frame }
-        let base = if style.svg_own_box { own } else { frame }
-        let transform = matrix(style, base, base)
-        w.steady *= transform.size()
-        let effects: Vec<web.picture.Effect> = []
-        let clip: Vec<web.picture.Step> = []
-        let even_odd = false
-        if has_shape {
-            effects = shape_effects(s, mut w, style, film_rooms(own), own, canvas.pt(0.0, 0.0))
-            if style.cut is .Some(cut) {
-                clip = cut_steps(cut, own)
-                even_odd = is_even_odd(cut)
-            }
+    let has_shape = has_cut(style)
+    let own = if style.svg_own_box || has_shape || web.css.has_link(style.filter) { shape_box(s, node, frame) ?? frame } else { frame }
+    let base = if style.svg_own_box { own } else { frame }
+    let transform = matrix(style, base, base)
+    w.steady *= transform.size()
+    let effects: Vec<web.picture.Effect> = []
+    let clip: Vec<web.picture.Step> = []
+    let even_odd = false
+    if has_shape {
+        effects = shape_effects(s, mut w, style, film_rooms(own), own, canvas.pt(0.0, 0.0))
+        if style.cut is .Some(cut) {
+            clip = cut_steps(cut, own)
+            even_odd = is_even_odd(cut)
         }
-        let chain = chain_of(s, mut w, if w.clipping { web.style.Style {}.filter } else { style.filter }, Field { own, corner: canvas.pt(0.0, 0.0), wide: frame.w, high: frame.h })
-        w.open(web.picture.Layer { transform, opacity: if w.clipping { 1.0 } else { style.opacity }, filter: move chain.filters, graphs: move chain.graphs, blend: if w.clipping { .Normal } else { style.blend }, clip, even_odd, effects })
     }
+    let chain = chain_of(s, mut w, if w.clipping { web.style.Style {}.filter } else { style.filter }, Field { own, corner: canvas.pt(0.0, 0.0), wide: frame.w, high: frame.h })
+    w.open(web.picture.Layer { transform, opacity: if w.clipping { 1.0 } else { style.opacity }, filter: move chain.filters, graphs: move chain.graphs, blend: if w.clipping { .Normal } else { style.blend }, clip, even_odd, effects })
+}
+
+@inline(never)
+fn is_layered(s: Scene, node: u64) -> bool {
+    let style = s.styles[node]
+    !style.transform.is_empty() || style.opacity < 1.0 || !style.filter.is_empty() || style.blend != .Normal || has_cut(style)
+}
+
+@inline(never)
+fn is_painted(s: Scene, w: Work, node: u64) -> bool {
+    if !s.document.is_element(node) { return false }
+    let style = s.styles[node]
+    style.display != .None && (style.opacity > 0.0 || w.clipping)
+}
+
+@inline(never)
+fn paint_leaf(s: Scene, mut w: Work, node: u64, tag: str, frame: web.picture.Rect) needs { text.Shaper } {
+    if tag == "text" { paint_letters(s, mut w, node, frame) } else if s.styles[node].visible { ink_shape(s, mut w, node, s.styles[node], frame) }
+}
+
+fn paint_shape(s: Scene, mut w: Work, node: u64, frame: web.picture.Rect) needs { text.Shaper } {
+    if !is_painted(s, w, node) { return }
+    let scale = w.steady
+    let layered = is_layered(s, node)
+    if layered { open_shape(s, mut w, node, frame) }
     let tag = s.document.tag(node)
-    if is_group(tag) { paint_group(s, mut w, node, tag, frame) } else if tag == "text" { paint_letters(s, mut w, node, frame) } else if style.visible { ink_shape(s, mut w, node, style, frame) }
+    if is_group(tag) { paint_group(s, mut w, node, tag, frame) } else { paint_leaf(s, mut w, node, tag, frame) }
     if layered { w.close() }
     w.steady = scale
 }
 
-fn paint_group(s: Scene, mut w: Work, node: u64, tag: str, frame: web.picture.Rect) needs { text.Shaper } {
-    let shifted = tag == "use" && (s.document.has_attr(node, "x") || s.document.has_attr(node, "y"))
-    if shifted { w.open(web.picture.Layer { transform: use_shift(s.document, node, frame) }) }
+@inline(never)
+fn open_group(s: Scene, mut w: Work, node: u64, tag: str, frame: web.picture.Rect) -> (u64, web.picture.Rect) {
+    let opened: u64 = 0
+    if tag == "use" && (s.document.has_attr(node, "x") || s.document.has_attr(node, "y")) {
+        w.open(web.picture.Layer { transform: use_shift(s.document, node, frame) })
+        opened += 1
+    }
+    if tag != "symbol" || view_box(s.document, node).is_none() { return (opened, frame) }
     let parent = s.document.nodes[node].parent ?? node
-    let boxed = tag == "symbol" && view_box(s.document, node).is_some()
-    let inner = frame
-    if boxed {
-        let box = view_box(s.document, node) ?? frame
-        let area = web.picture.Rect { x: 0.0, y: 0.0, w: if s.document.has_attr(parent, "width") { measure(s.document, parent, "width", frame.w) } else { frame.w }, h: if s.document.has_attr(parent, "height") { measure(s.document, parent, "height", frame.h) } else { frame.h } }
-        inner = box
-        w.open(web.picture.Layer { clip: rect_steps(area) })
-        w.open(web.picture.Layer { transform: view_matrix(s.document, node, area, box) })
-    }
+    let box = view_box(s.document, node) ?? frame
+    let area = web.picture.Rect { x: 0.0, y: 0.0, w: if s.document.has_attr(parent, "width") { measure(s.document, parent, "width", frame.w) } else { frame.w }, h: if s.document.has_attr(parent, "height") { measure(s.document, parent, "height", frame.h) } else { frame.h } }
+    w.open(web.picture.Layer { clip: rect_steps(area) })
+    w.open(web.picture.Layer { transform: view_matrix(s.document, node, area, box) })
+    (opened + 2, box)
+}
+
+fn paint_group(s: Scene, mut w: Work, node: u64, tag: str, frame: web.picture.Rect) needs { text.Shaper } {
+    let (opened, inner) = open_group(s, mut w, node, tag, frame)
     for child in s.document.nodes[node].children { paint_shape(s, mut w, child, inner) }
-    if boxed {
-        w.close()
-        w.close()
-    }
-    if shifted { w.close() }
+    for _ in 0..opened { w.close() }
 }
 
 fn ellipse_steps(x: f64, y: f64, rx: f64, ry: f64) -> Vec<web.picture.Step> {

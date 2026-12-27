@@ -26,6 +26,7 @@ fn level(img: canvas.Image, x: u64, y: u64) -> (u8, u8, u8) {
 test "sheet addresses follow the sheet, not the film" {
     assert web.sources.from_sheet("css/a.css", "img/x.png") == "css/img/x.png"
     assert web.sources.from_sheet("a.css", "x.png") == "x.png"
+    assert web.sources.from_sheet("file:///film/css/a.css", "x.png") == "file:///film/css/x.png"
     assert web.sources.from_sheet("css/a.css", "https://e.test/x.png") == "https://e.test/x.png"
     assert web.sources.from_sheet("css/a.css", "data:image/png;base64,AA") == "data:image/png;base64,AA"
     assert web.sources.from_sheet("https://e.test/c/a.css", "x.png") == "https://e.test/c/x.png"

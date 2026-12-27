@@ -99,7 +99,7 @@ MP4, WebM and MOV use the same BT.709 colours in video range. There are no optio
 
 ### MP4
 
- It uses the encoder of the graphics card if ffmpeg has one that works: NVENC, Quick Sync or AMF. If not, it uses `libx264`. The choice is kept in `%LOCALAPPDATA%\bloodframes\codec`. To choose, set the environment variable `BLOODFRAMES_CODEC` to `libx264`, `h264_nvenc`, `h264_qsv` or `h264_amf`.
+ It uses the encoder of the graphics card if ffmpeg has one that works: NVENC, Quick Sync or AMF. If not, it uses `libx264`. The choice is kept in `%LOCALAPPDATA%\bloodframes\codec`, or in `~/.cache/bloodframes/codec` on Linux and macOS. If `XDG_CACHE_HOME` is set, that folder replaces `~/.cache`. To choose, set the environment variable `BLOODFRAMES_CODEC` to `libx264`, `h264_nvenc`, `h264_qsv` or `h264_amf`.
 
 ### Transparent video
 
