@@ -45,7 +45,7 @@ jobs:
           curl -fsSL "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-windows-x86_64.zip" -o "$archive"
           echo "$BLOOD_SHA256 *$(cygpath -u "$archive")" | sha256sum -c -
           mkdir -p "$folder"
-          unzip -q "$archive" -d "$folder"
+          "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$archive" -C "$folder"
           program=$(find "$(cygpath -u "$folder")" -name blood.exe -print -quit)
           test -n "$program"
           cygpath -w "$(dirname "$program")" >> "$GITHUB_PATH"
