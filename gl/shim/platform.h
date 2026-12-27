@@ -16,6 +16,7 @@
 typedef SRWLOCK PlatformLock;
 typedef wchar_t PathChar;
 
+static inline int compare_names(const char *a, const char *b) { return _stricmp(a, b); }
 static inline void lock_on(PlatformLock *lock) { AcquireSRWLockExclusive(lock); }
 static inline void lock_off(PlatformLock *lock) { ReleaseSRWLockExclusive(lock); }
 
@@ -57,6 +58,7 @@ static inline void tell_missing(char *message, size_t capacity, const char *need
 #include <limits.h>
 #include <pthread.h>
 #include <stdlib.h>
+#include <strings.h>
 #include <unistd.h>
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
@@ -70,6 +72,7 @@ static inline void tell_missing(char *message, size_t capacity, const char *need
 typedef pthread_mutex_t PlatformLock;
 typedef char PathChar;
 
+static inline int compare_names(const char *a, const char *b) { return strcasecmp(a, b); }
 static inline void lock_on(PlatformLock *lock) { pthread_mutex_lock(lock); }
 static inline void lock_off(PlatformLock *lock) { pthread_mutex_unlock(lock); }
 

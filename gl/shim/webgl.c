@@ -1451,7 +1451,7 @@ FN(getExtension) {
     if (!name) return JS_EXCEPTION;
     for (int i = 0; i < EXTENSION_COUNT; i++) {
         JSValue *kept = &c->g->extensions[i];
-        if (_stricmp(EXTENSIONS[i].name, name) || !extension_ready(c->g, &EXTENSIONS[i], 1)) continue;
+        if (compare_names(EXTENSIONS[i].name, name) || !extension_ready(c->g, &EXTENSIONS[i], 1)) continue;
         if (JS_IsUndefined(*kept)) *kept = extension_object(c, &EXTENSIONS[i]);
         out = JS_DupValue(c->ctx, *kept);
     }
