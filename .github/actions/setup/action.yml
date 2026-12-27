@@ -1,0 +1,53 @@
+name: Set up bloodframes
+description: Installs Blood and FFmpeg, and gets the packages and the test files
+
+inputs:
+  blood-version:
+    description: The version of Blood
+    required: true
+  group:
+    description: A name for the cache of this job
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Restore the Blood cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/AppData/Local/blood/cache
+        key: blood-${{ inputs.blood-version }}-${{ inputs.group }}-${{ hashFiles('package.lock') }}-${{ github.sha }}
+        restore-keys: blood-${{ inputs.blood-version }}-${{ inputs.group }}-${{ hashFiles('package.lock') }}-
+
+    - name: Install Blood
+      shell: bash
+      run: |
+        archive="$RUNNER_TEMP/blood.zip"
+        folder="$RUNNER_TEMP/blood"
+        curl -fsSL "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-windows-x86_64.zip" -o "$archive"
+        echo "$BLOOD_SHA256 *$(cygpath -u "$archive")" | sha256sum -c -
+        mkdir -p "$folder"
+        "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$archive" -C "$folder"
+        program=$(find "$(cygpath -u "$folder")" -name blood.exe -print -quit)
+        test -n "$program"
+        cygpath -w "$(dirname "$program")" >> "$GITHUB_PATH"
+        echo 'C:\Program Files\LLVM\bin' >> "$GITHUB_PATH"
+
+    - name: Install FFmpeg
+      shell: bash
+      run: choco install ffmpeg --no-progress --yes
+
+    - name: Show versions
+      shell: bash
+      run: |
+        blood --version
+        clang --version
+        ffmpeg -version | head -n 1
+
+    - name: Get the Blood packages
+      shell: bash
+      run: blood pkg fetch
+
+    - name: Get the test files
+      shell: bash
+      run: sh setup-tests.sh
