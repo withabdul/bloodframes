@@ -9,3 +9,5 @@
 | three.js 0.188.0 | Loaded from jsDelivr | MIT |
 
 To make the sound again, run `python make-sound.py`. It needs numpy and FFmpeg.
+
+To render the film, run `bloodframes render film.html -o teaser.mp4 --fps 60`. The number of frames in the film is correct only for 60 fps.
