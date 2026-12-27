@@ -8,7 +8,7 @@ has_hash() { [ -f "$1" ] && echo "$2  $1" | sha256sum -c - >/dev/null 2>&1; }
 fetch() {
     has_hash "$1" "$2" && return
     mkdir -p "$(dirname "$1")"
-    curl -fsSL "$3" -o "$1.part" || { rm -f "$1.part"; echo "$3 could not be downloaded" >&2; exit 1; }
+    curl -fsSL --retry 5 "$3" -o "$1.part" || { rm -f "$1.part"; echo "$3 could not be downloaded" >&2; exit 1; }
     has_hash "$1.part" "$2" || { rm -f "$1.part"; echo "$3 has a wrong hash, so it was deleted" >&2; exit 1; }
     mv "$1.part" "$1"
 }

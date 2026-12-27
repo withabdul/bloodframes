@@ -13,7 +13,7 @@ if has_own_files "$own"; then
 fi
 fetch() {
     if [ -f "$folder/$1" ] && echo "$2  $folder/$1" | sha256sum -c - >/dev/null 2>&1; then return; fi
-    curl -fsSL "https://raw.githubusercontent.com/stackgl/headless-gl/v10.0.0-rc.4/deps/windows/dll/$1" -o "$folder/$1.part"
+    curl -fsSL --retry 5 "https://raw.githubusercontent.com/stackgl/headless-gl/v10.0.0-rc.4/deps/windows/dll/$1" -o "$folder/$1.part"
     if ! echo "$2  $folder/$1.part" | sha256sum -c - >/dev/null 2>&1; then
         rm -f "$folder/$1.part"
         echo "$1 has a wrong hash, so it was deleted" >&2
