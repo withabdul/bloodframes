@@ -30,3 +30,20 @@ test "a missing encoder is known before the render" {
         assert lacks_encoder("libopus").contains("no `libopus` encoder")
     }
 }
+
+fn args_of(width: u64, height: u64, fps: u64, format: Format, quality: Quality, codec: str) -> str {
+    let track = media.sound.Track { path: "a.wav", start: 0.0, duration: 1.0 }
+    " ${std.text.join(encoder_command(Encode { width, height, fps, frames: fps, output: "a.out", tracks: [track], format, quality }, codec).args, " ")} "
+}
+
+test "each quality has its own encoder settings" {
+    let draft = args_of(1920, 1080, 60, .Mp4, .Draft, "libx264")
+    assert draft.contains(" ultrafast -crf 28 ") && draft.contains(" 192k ") && !draft.contains("maxrate")
+    assert args_of(1920, 1080, 60, .Mp4, .Draft, "h264_qsv").contains(" -global_quality 30 ")
+    assert args_of(1920, 1080, 60, .Mp4, .Full, "libx264").contains(" veryfast -crf 18 ") && args_of(1920, 1080, 60, .Mp4, .Full, "h264_qsv").contains(" -global_quality 20 ")
+    let publish = args_of(1920, 1080, 60, .Mp4, .Publish, "libx264")
+    assert publish.contains(" -crf 16 ") && publish.contains(" -maxrate 20M -bufsize 40M -g 120 -flags +cgop ") && publish.contains(" 320k -ar 48000 ") && publish.contains(" +faststart ")
+    assert args_of(1080, 1920, 30, .Mp4, .Publish, "libx264").contains(" -maxrate 12M ") && args_of(3840, 2160, 60, .Mp4, .Publish, "libx264").contains(" -maxrate 68M ")
+    assert args_of(1920, 1080, 30, .Webm, .Draft, "").contains(" -crf 36 ") && args_of(1920, 1080, 30, .Webm, .Publish, "").contains(" -deadline good -cpu-used 2 ")
+    assert quality_of("draft") == Option.Some(.Draft) && quality_of("Draft").is_none() && quality_of("").is_none()
+}

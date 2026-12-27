@@ -203,7 +203,7 @@ Use `font-weight` for variable fonts. Other axes cannot be set.
 | `filter-origin` | `none` | |
 | `offset-path` | `none` | `path("M0 0 L10 10")` |
 
-Elements in one `preserve-3d` space are sorted by the depth of their centre. Two planes that cut through each other are not split.
+Elements in one `preserve-3d` space are sorted from back to front. Elements in the same plane keep the order of the document. Two planes that cut through each other are not split.
 
 ### Animation
 
