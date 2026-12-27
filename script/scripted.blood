@@ -214,11 +214,11 @@ pub fn Scripted.at(mut s: Scripted, t: f64) -> Shot needs { std.sys.Fs, std.sys.
     Shot { page: s.page.still(), styles, shelf, frames: [] }
 }
 
-pub fn Scripted.shoot(mut s: Scripted, t: f64) -> Shot needs { std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } {
+pub fn Scripted.shoot(mut s: Scripted, t: f64, hidden: bool = true) -> Shot needs { std.sys.Fs, std.sys.Process, text.Shaper, ScriptHost } {
     let shot = s.at(t)
     if s.engine.stopped || (s.boards.is_empty() && ScriptHost.canvas_bytes(s.engine.handle) == 0) { return shot }
     for node in shot.page.order {
-        if shot.page.document.tag(node) != "canvas" || shot.styles[node].display == .None { continue }
+        if shot.page.document.tag(node) != "canvas" || shot.styles[node].display == .None || !(hidden || shot.styles[node].visible) { continue }
         let drawn = s.board_frame(node)
         let frame = if drawn != 0 { drawn } else { ScriptHost.shoot(s.engine.handle, node) }
         if frame == 0 { continue }
@@ -228,6 +228,18 @@ pub fn Scripted.shoot(mut s: Scripted, t: f64) -> Shot needs { std.sys.Fs, std.s
         shot.frames.push(frame)
     }
     shot
+}
+
+pub fn Shot.canvas_bytes(shot: Shot) -> u64 {
+    let total: u64 = 0
+    for node in shot.page.order {
+        if shot.page.document.tag(node) != "canvas" { continue }
+        if shot.shelf.nodes.lookup(node) is .Some(index) {
+            let size = shot.shelf.sizes[index]
+            total += (size.width * size.height).to_u64() * 4
+        }
+    }
+    total
 }
 
 pub fn Scripted.settle(mut s: Scripted) needs { ScriptHost } {

@@ -334,6 +334,22 @@ test "a frame without new drawing shares the last canvas picture" {
     }
 }
 
+test "a render does not keep the picture of a canvas that cannot be seen" {
+    provide { std.sys.Host, text.Shaper, script.ScriptHost } {
+        let film = film_of("c.canvas.style.visibility = t < 1 ? 'hidden' : 'visible'; c.reset(); c.fillStyle = 'red'; c.fillRect(0, 0, 9, 9);")
+        defer film.close()
+        for s in mut film.scripted {
+            let hidden = s.shoot(0.5, false)
+            assert hidden.frames.is_empty() && hidden.canvas_bytes() == 0
+            let checked = s.shoot(0.5)
+            assert checked.frames.len() == 1
+            let seen = s.shoot(1.5, false)
+            assert seen.frames.len() == 1 && seen.canvas_bytes() == 80 * 40 * 4
+            s.release([move hidden, move checked, move seen])
+        }
+    }
+}
+
 test "canvases that a script no longer uses give their memory back" {
     provide { std.sys.Host, text.Shaper, script.ScriptHost } {
         let film = film_of("const o = new OffscreenCanvas(2000, 2000), k = o.getContext('2d'); k.fillStyle = 'red'; k.fillRect(0, 0, 50, 50); c.drawImage(o, 0, 0); c.fillStyle = c.createPattern(o, 'repeat');")
