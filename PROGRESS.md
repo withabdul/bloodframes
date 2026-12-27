@@ -30,6 +30,7 @@ Terakhir diperbarui: 27 Desember 2026. Branch utama: `main`. Belum ada rilis.
 - Render 1080p, 240 frame, di laptop ini: `angin` 2,3 detik, `mercusuar` 4,4 detik, `candi` 9,4 detik.
 - Film `angin` per format: MP4 2,3 detik, WebM 3,8 detik, MOV 3,3 detik, GIF 7,8 detik.
 - `lint` film WebGPU dengan bloom: dari sekitar 15 detik menjadi 1 sampai 2 detik.
+- `snapshot` film 60 detik yang menyimpan nilai lama di elemen tersembunyi: dari 99,7 detik menjadi 43,3 detik. Persiapan halaman masih berjalan dua kali.
 - Dibanding `npx hyperframes` di 12 film: lebih cepat di semuanya.
 - Grain SVG 1080p, 120 frame: 2,8 detik dengan `opacity`, 5,6 detik dengan `mix-blend-mode: overlay`. Tanpa grain 2,0 detik.
 - Color grading video 1080p dengan semua core: 7,1 ms per frame. Tanpa grading 2,8 ms.
