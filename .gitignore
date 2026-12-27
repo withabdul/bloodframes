@@ -8,3 +8,4 @@
 *.obj
 out/
 gl/vendor/win-x64/
+/HANDOFF.md
