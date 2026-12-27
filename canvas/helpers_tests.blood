@@ -1,0 +1,22 @@
+namespace ease
+
+test "easing holds its ends and meets in the middle" {
+    assert ease.unit(-2.0) == 0.0
+    assert ease.unit(3.0) == 1.0
+    for t in [1.0f64, 2.0] { assert ease.ramp(t, 1.0, 2.0) == t - 1.0 }
+    for t in [0.0f64, 1.0] { assert ease.glide(t, 1.0, 2.0) == 0.0 }
+    for t in [2.0f64, 9.0] { assert ease.glide(t, 1.0, 2.0) == 1.0 }
+    assert ease.glide(1.5, 1.0, 2.0) == 0.5
+}
+
+test "noise repeats for a seed and stays in range" {
+    let a = noise.Rng.new(9)
+    let b = noise.Rng.new(9)
+    for i in 0..200u64 {
+        let v = a.next()
+        assert v == b.next()
+        assert v >= 0.0 && v < 1.0
+        let h = noise.hash(i.to_f64())
+        assert h >= 0.0 && h < 1.0
+    }
+}

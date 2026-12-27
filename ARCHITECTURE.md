@@ -4,7 +4,7 @@ bloodframes reads one HTML file and writes one MP4, WebM, MOV or GIF file. It do
 
 ## Folders
 
-A namespace has the same name as its folder. Large folders under `web/` have their own namespace, for example `web.css`. A single file in `web/`, `media/` or `films/art/` can also have its own namespace, for example `media.sound`.
+A namespace has the same name as its folder. Large folders under `web/` have their own namespace, for example `web.css`. A single file in `web/`, `media/` or `canvas/` can also have its own namespace, for example `media.sound` or `ease`.
 
 | Folder | Work |
 | --- | --- |
@@ -20,7 +20,7 @@ A namespace has the same name as its folder. Large folders under `web/` have the
 | `canvas/` | Pixels: paths, coverage, blur, images and NV12 |
 | `media/` | Asset rules and cache, images, video frames, sound mix, ffmpeg calls |
 | `pipeline/` | Output formats, codec choice, the ffmpeg encoder, and the frame loops for films written in Blood |
-| `films/` | Films written in Blood. `films/art/` has drawing helpers for them only |
+| `films/` | The built-in `intro` film, written in Blood |
 | `samples/` | HTML films |
 | `bench/` | Speed measurement of the painter |
 | `release/` | Package for Windows: build script, check script, README and sample film |
