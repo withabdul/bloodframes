@@ -6,7 +6,7 @@ Terakhir diperbarui: 27 Desember 2026. Status umum ada di [PROGRESS.md](PROGRESS
 
 - Repo public: https://github.com/withabdul/bloodframes. Branch tetap hanya `main`. Setiap pekerjaan memakai branch pendek, dan tag menandai rilis. Lihat [CONTRIBUTING.md](CONTRIBUTING.md).
 - 439 tes lulus.
-- History di GitHub tidak memuat film lama `sawah` dan `ziarah`. History asli hanya ada di laptop pemilik, di branch `stage-2` dan `tidy-public`. Jangan push branch itu.
+- Branch lokal `stage-2`, `tidy-public` dan `worktree-agent-…` memakai history lama. Jangan push branch itu.
 - Paket di `out/release` dan program di `out/bin` dibuat sebelum gambar SVG, efek audio dan color grading masuk. Buat ulang sebelum dipakai.
 
 ## Belum diverifikasi
