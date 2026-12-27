@@ -75,6 +75,15 @@ fn Bow.place(b: Bow, x: f64) -> f64 {
     if half > 0.0 { x / (half + root) } else { (root - half) / rest }
 }
 
+pub fn progress(curve: f64, via: Option<(f64, f64)>, x: f64) -> f64 {
+    if x <= 0.0 || x >= 1.0 { return std.f64.clamp(x, 0.0, 1.0) }
+    if via is .Some(point) {
+        let bow = Bow.through(point)
+        return bow.along(bow.y, bow.place(x))
+    }
+    if curve == 0.0 { x } else { std.f64.pow(x, std.f64.pow(2.0, 2.0 * curve)) }
+}
+
 fn Bow.step(b: Bow, growth: f64, z: f64) -> f64 {
     let q = std.f64.exp(z)
     let whole = 1.0 + 2.0 * b.weight * q + q * q

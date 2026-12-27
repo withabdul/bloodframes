@@ -1,0 +1,67 @@
+namespace web.film
+
+fn heard(dir: std.r#test.TempDir, name: str) -> Vec<f64> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, media.Failure } {
+    make(["-i", dir.join(name)?, "-vn", "-ac", "1", "-ar", "48000", "-f", "f32le", dir.join("$name.pcm")?])?
+    let bytes = std.sys.Fs.read(dir.join("$name.pcm")?)?
+    [std.f32.from_bits(std.bytes.load_u32_le(bytes, i * 4)).to_f64() for i in 0..bytes.len() / 4]
+}
+
+fn strength(sound: [f64], from: f64) -> f64 {
+    let first = (from * 48000.0).to_u64()
+    let sum: f64 = 0.0
+    for i in first..first + 4800 { sum += sound[i] * sound[i] }
+    std.f64.sqrt(sum / 4800.0)
+}
+
+fn agrees(got: f64, want: f64, room: f64) -> bool {
+    if std.f64.abs(got - want) <= room { return true }
+    dbg((got, want))
+    false
+}
+
+const DIP: str = "data-automation='{\"version\":1,\"lanes\":[{\"target\":\"volume\",\"points\":[{\"t\":0.5,\"v\":1},{\"t\":0.6,\"v\":0.25},{\"t\":1.4,\"v\":0.25},{\"t\":1.5,\"v\":2}]}]}'"
+
+test "a volume lane counts from its clip and multiplies data-volume and the fades" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfvolume")?
+        defer dir.close_quiet()
+        make(["-f", "lavfi", "-i", "aevalsrc='0.2*sin(2*PI*500*t)':s=48000:d=4", "-c:a", "pcm_f32le", dir.join("a.wav")?])?
+        let part = "<template><div data-composition-id=\"part\" data-width=\"80\" data-height=\"80\" data-duration=\"3\" data-no-timeline><audio id=\"n\" src=\"a.wav\" data-start=\"0\" data-duration=\"3\" $DIP></audio></div></template>"
+        let film = Film.open(write_all(dir, [("part.html", part.clone())], "<audio id=\"a\" src=\"a.wav\" data-start=\"1\" data-duration=\"2\" data-volume=\"0.5\" data-fade-out=\"0.4\" $DIP></audio>", "")?, Options { fps: 10 })?
+        assert web.advice.as_text(film.findings) == "0 errors, 0 warnings"
+        assert film.render(dir.join("film.mp4")?)?.is_empty()
+        let sound = heard(dir, "film.mp4")?
+        let whole = 0.2 / std.f64.sqrt(2.0)
+        for (from, want) in [(0.5f64, 0.0f64), (1.2, 0.5), (1.8, 0.125), (2.2, 0.125), (2.51, 1.0), (2.75, 0.5)] { assert agrees(strength(sound, from) / whole, want, 0.02) }
+        let nested = Film.open(write_all(dir, [("part.html", part)], "<div id=\"h\" data-composition-id=\"part\" data-composition-src=\"part.html\" data-start=\"1\" data-duration=\"1.5\" data-playback-start=\"0.4\" data-playback-rate=\"2\"></div>", "")?, Options { fps: 10 })?
+        assert web.advice.as_text(nested.findings) == "0 errors, 0 warnings"
+        assert nested.render(dir.join("nested.mp4")?)?.is_empty()
+        let inner = heard(dir, "nested.mp4")?
+        for (from, want) in [(1.15f64, 0.25f64), (1.38, 0.25), (1.6, 2.0), (2.1, 2.0)] { assert agrees(strength(inner, from) / whole, want, 0.05) }
+    }
+}
+
+const WRONG_LANES: [(str, str, bool); 9] = [
+    ("[{\"target\":\"volume\"}]", "has a lane without", true)
+    ("[{\"target\":\"volume\",\"points\":[]}]", "The `volume` lane has no usable point, so only `data-volume` is used", false)
+    ("[{\"target\":\"volume\",\"points\":[{\"t\":0,\"v\":\"x\"},{\"t\":1,\"v\":1}]}]", "`volume` lane has no number in `t` or `v`", false)
+    ("[{\"target\":\"volume\",\"points\":[{\"t\":0,\"v\":4}]}]", "the volume 4.0. It must be from 0 to 3.98", false)
+    ("[{\"target\":\"volume\",\"points\":[{\"t\":0,\"v\":-1}]}]", "the volume -1.0", false)
+    ("[{\"target\":\"volume\",\"points\":[{\"t\":-2,\"v\":1}]}]", "from 0 to 1000000", false)
+    ("[{\"target\":\"volume\",\"points\":[{\"t\":2,\"v\":1},{\"t\":1,\"v\":1}]}]", "not in the order of `t`", false)
+    ("[{\"target\":\"volume\",\"points\":[{\"t\":2,\"v\":1},{\"t\":2,\"v\":0}]}]", "the same `t`", false)
+    ("[{\"target\":\"volume\",\"points\":[{\"t\":0,\"v\":1}]},{\"target\":\"volume\",\"points\":[{\"t\":0,\"v\":0}]}]", "two `volume` lanes", false)
+]
+
+test "wrong volume lanes give a clear finding" {
+    for (lanes, message, is_error) in WRONG_LANES {
+        let report = web.sources.Report { file: "film.html", findings: [] }
+        let parsed = web.markup.parse("<audio id=\"a\" data-automation='{\"version\":1,\"lanes\":$lanes}'></audio>", "film.html")
+        for node in parsed.document.in_order() {
+            if parsed.document.tag(node) != "audio" { continue }
+            let level = web.automation.read(parsed.document, node, mut report).level.clone()
+            for knot in level.knots { assert knot.value >= 0.0 && knot.value <= 4.0 && knot.at >= 0.0 }
+        }
+        std.r#test.assert_eq(lanes, [(f.message.contains(message), f.severity == .Error) for f in report.findings], [(true, is_error)])
+    }
+}

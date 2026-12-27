@@ -1,0 +1,83 @@
+namespace media.shape
+
+struct Sound { left: Vec<f64>, right: Vec<f64> }
+
+fn make(args: [str]) needs { std.sys.Process } fails { media.Failure } {
+    let all: Vec<str> = ["-y", "-loglevel", "error", "-nostdin"]
+    for a in args { all.push(a.clone()) }
+    let _ = media.run_tool("ffmpeg", all, 60, "test media")?
+}
+
+fn tone(path: str, formula: str, seconds: f64) needs { std.sys.Process } fails { media.Failure } {
+    make(["-f", "lavfi", "-i", "aevalsrc='$formula':s=48000:d=$seconds", "-c:a", "pcm_f32le", path.clone()])?
+}
+
+fn shaped(t: media.sound.Track, base: str) -> Sound needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, media.Failure } {
+    let paths = media.stretch.paths_for([t.clone()], base)
+    defer media.stretch.discard(paths)
+    let out = media.stretch.flatten([t.clone()], base)?
+    let bytes = std.sys.Fs.read(out[0].path)?
+    Sound {
+        left: [std.f32.from_bits(std.bytes.load_u32_le(bytes, i * 8)).to_f64() for i in 0..bytes.len() / 8]
+        right: [std.f32.from_bits(std.bytes.load_u32_le(bytes, i * 8 + 4)).to_f64() for i in 0..bytes.len() / 8]
+    }
+}
+
+fn power(sound: [f64], from: f64, seconds: f64) -> f64 {
+    let first = (from * RATE).to_u64()
+    let count = (seconds * RATE).to_u64()
+    let sum: f64 = 0.0
+    for i in first..first + count { sum += sound[i] * sound[i] }
+    std.f64.sqrt(sum / count.to_f64())
+}
+
+fn decibels(ratio: f64) -> f64 { 20.0 * std.f64.log10(std.f64.max(ratio, 1.0e-9)) }
+
+fn close(got: f64, want: f64, room: f64) -> bool {
+    if std.f64.abs(got - want) <= room { return true }
+    dbg((got, want))
+    false
+}
+
+fn lane(points: [(f64, f64)]) -> media.envelope.Envelope { media.envelope.Envelope { knots: [media.envelope.Knot { at: p.0, value: p.1 } for p in points] } }
+
+const STEADY: str = "0.1*sin(2*PI*1000*t)|0.05*sin(2*PI*1000*t)"
+
+test "an envelope holds its ends and bends like the points say" {
+    let e = media.envelope.Envelope { knots: [
+        media.envelope.Knot { at: 1.0, value: 2.0 }, media.envelope.Knot { at: 2.0, value: 4.0, curve: 0.5 }
+        media.envelope.Knot { at: 3.0, value: 0.0, via: .Some((0.8, 0.3)) }, media.envelope.Knot { at: 5.0, value: 1.0 }
+    ] }
+    let near: u64 = 0
+    for (t, want) in [(0.0f64, 2.0f64), (1.0, 2.0), (1.25, 2.5), (2.0, 4.0), (2.5, 3.0), (3.0, 0.0), (4.6, 0.3), (5.0, 1.0), (99.0, 1.0), (1.5, 3.0)] { assert close(e.value(t, mut near), want, 0.000001) }
+    let sweep = media.envelope.Envelope { knots: [media.envelope.Knot { at: 0.0, value: 100.0 }, media.envelope.Knot { at: 1.0, value: 10000.0 }], is_log: true }
+    near = 0
+    assert close(sweep.value(0.5, mut near), 1000.0, 0.001)
+    near = 0
+    assert close(e.seen_from(1.0, 2.0).value(0.125, mut near), 2.5, 0.000001) && e.most() == 4.0
+}
+
+test "a volume lane sets the level over time" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bflevel")?
+        defer dir.close_quiet()
+        let path = dir.join("tone.wav")?
+        tone(path, STEADY, 4.0)?
+        let plain = media.sound.Track { path: path.clone(), start: 0.0, duration: 3.0, volume: 0.5, level: lane([(0.5, 1.0), (1.5, 0.2), (2.5, 6.0)]) }
+        let base = dir.join("out")?
+        let sound = shaped(plain, base)?
+        assert sound.left.len() == 144000
+        for (from, want) in [(0.2f64, 0.5f64), (0.95, 0.3), (1.35, 0.14), (2.7, 3.0)] {
+            assert close(power(sound.left, from, 0.1) * 14.142, want, 0.006 + want * 0.001)
+            assert close(power(sound.right, from, 0.1) * 28.284, want, 0.006 + want * 0.001)
+        }
+        let loud = shaped(media.sound.Track { volume: 3.0, level: lane([(0.0, 3.0)]), ..plain.clone() }, base)?
+        assert close(power(loud.left, 1.0, 0.1) * 14.142, media.sound.LOUDEST, 0.01)
+        let ramp = media.ramp.Ramp.new([media.ramp.Point { at: 0.0, speed: 0.5 }, media.ramp.Point { at: 3.0, speed: 2.0 }])
+        let ramped = shaped(media.sound.Track { ramp, volume: 1.0, level: lane([(0.999, 1.0), (1.0, 0.1), (2.0, 0.1), (2.001, 1.0)]), ..plain.clone() }, base)?
+        for (from, want) in [(0.5f64, 1.0f64), (0.9, 1.0), (1.01, 0.1), (1.88, 0.1), (2.01, 1.0), (2.8, 1.0)] { assert close(power(ramped.left, from, 0.1) * 14.142, want, want * 0.06) }
+        let looped = shaped(media.sound.Track { rate: 2.0, volume: 1.0, loop_seconds: 1.0, loop_lead: 0.25, level: lane([(1.0, 1.0), (3.0, 0.0)]), ..plain.clone() }, base)?
+        assert looped.left.len() == 144000 && close(power(looped.left, 1.95, 0.1) * 14.142, 0.5, 0.02)
+        assert !(std.sys.Fs.exists("$base.shaped-0")?)
+    }
+}

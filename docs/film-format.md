@@ -79,7 +79,7 @@ There are no tracks. `data-track-index` is accepted and has no effect. Clips can
 | --- | --- | --- |
 | `data-media-start`, `data-playback-start` | video, audio | Seconds to skip at the start of the file |
 | `data-playback-rate` | video, audio | Speed, 0.1 to 10. The pitch of the sound stays the same |
-| `data-automation` | video, audio | A speed that changes in the clip. See [Speed ramps](#speed-ramps) |
+| `data-automation` | video, audio | A speed or a volume that changes in the clip. See [Speed ramps](#speed-ramps) and [Volume over time](#volume-over-time) |
 | `data-volume` | video, audio | 0 to 3.98, normal is 1 |
 | `data-fade-in`, `data-fade-out` | video, audio | Length of the fade of the sound in seconds |
 | `muted`, `data-has-audio="false"` | video, audio | The sound is not used |
@@ -117,7 +117,22 @@ A `rate` lane in `data-automation` changes the speed of a video or a sound while
 - With `loop`, the source starts again, and the ramp goes on.
 - The sound follows the picture and keeps its pitch. Very slow sound is a little blurred. `data-volume` and the fades use the time of the film.
 - Slow motion repeats frames of the source. The program does not calculate new frames between them, so use a source with a high frame rate.
-- Lanes with other targets, such as `volume` and `fx.n1.freq`, give an error.
+
+### Volume over time
+
+A `volume` lane in `data-automation` changes the volume while the sound plays. This music goes down under a voice from 2 to 5 s:
+
+```html
+<audio id="music" src="music.m4a" data-start="0" data-duration="8" data-volume="0.8"
+       data-automation='{"version": 1, "lanes": [{"target": "volume", "points": [{"t": 1.7, "v": 1}, {"t": 2, "v": 0.25}, {"t": 5, "v": 0.25}, {"t": 5.5, "v": 1}]}]}'></audio>
+```
+
+- `t`, `curve`, `viaX` and `viaY` are the same as in a [speed ramp](#speed-ramps). `v` is the volume, 0 to 3.98, normal is 1. It is not in decibels.
+- Between two points the volume changes in a straight line. Before the first point and after the last point, it stays the same.
+- The lane, `data-volume` and the fades multiply. `data-volume` and the lane together stop at 3.98.
+- `t` counts the seconds that you hear. A `rate` lane or `data-playback-rate` of the same element does not move the points.
+- One element can have a `rate` lane and a `volume` lane.
+- Lanes with other targets, such as `fx.n1.gain`, give an error.
 
 ## Nested compositions
 

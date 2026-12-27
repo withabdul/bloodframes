@@ -12,7 +12,7 @@ If `lint` gives no findings, look at some snapshots before the render. The pictu
 
 ## What works
 
-- The attributes `data-composition-id`, `data-composition-src`, `data-width`, `data-height`, `data-start`, `data-duration`, `data-end`, `data-media-start`, `data-playback-start`, `data-playback-rate`, `data-automation` (only the `rate` lane, a [speed ramp](film-format.md#speed-ramps)), `data-volume`, `data-fade-in`, `data-fade-out`, `data-has-audio`, `data-no-timeline`.
+- The attributes `data-composition-id`, `data-composition-src`, `data-width`, `data-height`, `data-start`, `data-duration`, `data-end`, `data-media-start`, `data-playback-start`, `data-playback-rate`, `data-automation` (the lanes `rate`, a [speed ramp](film-format.md#speed-ramps), and [`volume`](film-format.md#volume-over-time)), `data-volume`, `data-fade-in`, `data-fade-out`, `data-has-audio`, `data-no-timeline`.
 - References in `data-start`, such as `intro + 0.5`.
 - Nested files with `<template>`, and variables with `data-composition-variables`, `data-variable-values`, `data-var-text` and `data-var-src`.
 - `window.__timelines` with paused GSAP timelines.
@@ -37,7 +37,7 @@ If `lint` gives no findings, look at some snapshots before the render. The pictu
 
 ## What does not work
 
-- `data-color-grading`, `data-hf-audio-fx`, and the lanes `volume` and `fx.*` in `data-automation`. `lint` gives `unsupported-attribute`.
+- `data-color-grading`, `data-hf-audio-fx`, and the lanes `fx.*` in `data-automation`. `lint` gives `unsupported-attribute`.
 - CSS such as `@container`, `@layer`, `position: sticky`, vertical text, and SVG `<pattern>` and `<textPath>`. In an SVG `<filter>`, `feImage`, `feTile`, `feConvolveMatrix` and lighting do not work. See [css.md](css.md).
 - Browser parts such as web workers, WebAssembly and `Intl.DateTimeFormat`. See [scripts.md](scripts.md#what-is-not-there).
 - The outputs `png-sequence` and `hls`, HDR, and the options for quality, such as `--crf`, `--quality` and `--prores-profile`.

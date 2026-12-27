@@ -1,6 +1,6 @@
 namespace web.sources
 
-pub struct Media { node: u64, path: str, info: media.video.Info, offset: f64, rate: f64, loops: bool, ramp: media.ramp.Ramp = media.ramp.Ramp {} }
+pub struct Media { node: u64, path: str, info: media.video.Info, offset: f64, rate: f64, loops: bool, ramp: media.ramp.Ramp = media.ramp.Ramp {}, level: media.envelope.Envelope = media.envelope.Envelope {} }
 
 pub struct Take { skipped: f64, rate: f64, ramp: media.ramp.Ramp }
 
@@ -239,7 +239,8 @@ pub fn media_files(store: media.assets.Store, document: web.dom.Document, mut re
         if !document.has_attr(node, "data-start") { report.add(.Warning, "missing-start", "`<$tag>` has no `data-start`, so it starts with its parent clip", file, line) }
         let offset = number(document, node, if document.has_attr(node, "data-media-start") { "data-media-start" } else { "data-playback-start" }, 0.0, 0.0, 1000000.0, mut report)
         let rate = number(document, node, "data-playback-rate", 1.0, 0.1, 10.0, mut report)
-        let ramp = web.automation.read_ramp(document, node, mut report)
+        let curves = web.automation.read(document, node, mut report)
+        let ramp = curves.ramp.clone()
         if ramp.steady() is .Some(speed) {
             rate = speed
             ramp = media.ramp.Ramp {}
@@ -248,7 +249,7 @@ pub fn media_files(store: media.assets.Store, document: web.dom.Document, mut re
             .Ok(found) => {
                 if tag == "video" && !found.1.has_picture { report.add(.Error, "asset", "`$url` has no video", file, line) }
                 if tag == "audio" && !found.1.has_sound { report.add(.Error, "asset", "`$url` has no sound", file, line) }
-                out.push(Media { node, path: found.0.clone(), info: found.1.clone(), offset, rate, loops: document.has_attr(node, "loop") && document.has_attr(node, "data-duration"), ramp })
+                out.push(Media { node, path: found.0.clone(), info: found.1.clone(), offset, rate, loops: document.has_attr(node, "loop") && document.has_attr(node, "data-duration"), ramp, level: curves.level.clone() })
             }
             .Err(failure) => report.failed(failure, url, file, line)
         }
@@ -266,6 +267,11 @@ pub fn Media.take(m: Media, clock: web.clock.Clock, from: f64) -> Take {
     if m.ramp.is_none() { return Take { skipped: since * m.rate * scale, rate: m.rate * scale, ramp: media.ramp.Ramp {} } }
     let ramp = m.ramp.seen_from(since * scale, scale)
     Take { skipped: ramp.skipped, rate: 1.0, ramp }
+}
+
+pub fn Media.own_view(m: Media, lane: media.envelope.Envelope, clock: web.clock.Clock, from: f64) -> media.envelope.Envelope {
+    let scale = clock.rate_around(m.node)
+    lane.seen_from((from - clock.start_of(m.node)) * scale, scale)
 }
 
 pub fn Take.travelled(t: Take, seconds: f64) -> f64 { if t.ramp.is_none() { seconds * t.rate } else { t.ramp.travelled(seconds) } }

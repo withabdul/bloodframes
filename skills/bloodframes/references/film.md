@@ -33,6 +33,7 @@
   ```
 
 - `data-volume` is 0 to 3.98, normal is 1.
+- Volume over time, for example music under a voice: a `volume` lane, with `t` in seconds from the start of the clip and `v` the volume, 0 to 3.98 and not in decibels. It multiplies `data-volume` and the fades. The first and the last value stay outside the points. Example: `data-automation='{"version": 1, "lanes": [{"target": "volume", "points": [{"t": 1.7, "v": 1}, {"t": 2, "v": 0.25}]}]}'`. A `rate` lane can be in the same `lanes` list.
 - Pictures: PNG, JPEG, WebP, GIF (first frame). An SVG **file** does not work: put the `<svg>` in the HTML.
 - Scripts cannot play or move media.
 

@@ -49,7 +49,7 @@ fn sound_track(page: web.cascade.Page, m: web.sources.Media, film_end: f64, mut 
     let fade_in = web.sources.number(d, m.node, "data-fade-in", 0.0, 0.0, 100000.0, mut report)
     let fade_out = web.sources.number(d, m.node, "data-fade-out", 0.0, 0.0, 100000.0, mut report)
     if duration <= 0.0 || volume <= 0.0 { return .None }
-    .Some(media.sound.Track { path: m.path.clone(), start: window.start, duration, media_start: if loops { m.offset } else { m.offset + take.skipped }, rate: take.rate, ramp: take.ramp.clone(), volume, fade_in, fade_out, loop_seconds: if loops { source } else { 0.0 }, loop_lead: if loops { take.skipped } else { 0.0 } })
+    .Some(media.sound.Track { path: m.path.clone(), start: window.start, duration, media_start: if loops { m.offset } else { m.offset + take.skipped }, rate: take.rate, ramp: take.ramp.clone(), level: m.own_view(m.level, page.clock, window.start), volume, fade_in, fade_out, loop_seconds: if loops { source } else { 0.0 }, loop_lead: if loops { take.skipped } else { 0.0 } })
 }
 
 fn even(v: f64) -> u64 { std.num.max((std.f64.round(v * 0.5) * 2.0).to_u64(), 2) }
