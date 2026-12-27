@@ -1,0 +1,29 @@
+namespace media.envelope
+
+@derive(Copy)
+pub struct Knot { at: f64, value: f64, curve: f64 = 0.0, via: Option<(f64, f64)> = .None }
+
+pub struct Envelope { knots: Vec<Knot> = [], is_log: bool = false, lead: f64 = 0.0, scale: f64 = 1.0 }
+
+pub fn Envelope.is_none(e: Envelope) -> bool { e.knots.is_empty() }
+
+pub fn Envelope.seen_from(e: Envelope, lead: f64, scale: f64) -> Envelope { Envelope { lead, scale, ..e.clone() } }
+
+pub fn Envelope.most(e: Envelope) -> f64 {
+    let most = -std.f64.INFINITY
+    for knot in e.knots { most = std.f64.max(most, knot.value) }
+    most
+}
+
+pub fn Envelope.value(e: Envelope, seconds: f64, mut near: u64) -> f64 {
+    let t = e.lead + seconds * e.scale
+    let last = e.knots.len() - 1
+    if t <= e.knots[0].at { return e.knots[0].value }
+    if t >= e.knots[last].at { return e.knots[last].value }
+    if e.knots[near].at > t { near = 0 }
+    while e.knots[near + 1].at <= t { near += 1 }
+    let (a, b) = (e.knots[near], e.knots[near + 1])
+    if a.value == b.value { return a.value }
+    let x = media.ramp.progress(a.curve, a.via, (t - a.at) / (b.at - a.at))
+    if e.is_log { a.value * std.f64.pow(b.value / a.value, x) } else { a.value + (b.value - a.value) * x }
+}

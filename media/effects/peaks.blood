@@ -1,0 +1,140 @@
+namespace media.effects
+
+pub const CURVES: [str; 9] = ["tanh", "atan", "cubic", "exp", "alg", "quintic", "sin", "erf", "hard"]
+const WING: u64 = 16
+const TAPS: u64 = 33
+const FINE: u64 = 4
+const ROUNDNESS: f64 = 6.0
+
+struct Bender { shape: str, threshold: f64, factor: u64, up: Vec<f64>, down: Vec<f64>, old: Vec<f64>, fine: Vec<f64>, slots: [u64; 2] = [0, 0] }
+
+struct Peaks { ceiling: f64, look: u64, release: f64, taps: Vec<f64>, old: Vec<f64>, slot: u64 = 0, left: Vec<f32>, right: Vec<f32>, at: u64 = 0, needs: Vec<f64>, lowest: f64 = 1.0, steps: Vec<f64>, turn: u64 = 0, sum: f64, gain: f64 = 1.0 }
+
+fn bessel(x: f64) -> f64 {
+    let sum: f64 = 1.0
+    let term: f64 = 1.0
+    for k in 1..40u64 {
+        term *= x * x / (4.0 * (k * k).to_f64())
+        sum += term
+    }
+    sum
+}
+
+fn between(t: f64) -> f64 {
+    let edge = t / (WING + 1).to_f64()
+    let turn = std.f64.PI * t
+    let wave = if std.f64.abs(t) < 1.0e-9 { 1.0 } else { std.f64.sin(turn) / turn }
+    wave * bessel(ROUNDNESS * std.f64.sqrt(std.f64.max(1.0 - edge * edge, 0.0)))
+}
+
+fn balanced(move taps: Vec<f64>) -> Vec<f64> {
+    let sum: f64 = 0.0
+    for tap in taps { sum += tap }
+    [tap / sum for tap in taps]
+}
+
+fn finer(factor: u64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for part in 0..factor {
+        let taps = balanced([between(j.to_f64() - WING.to_f64() + part.to_f64() / factor.to_f64()) for j in 0..TAPS])
+        for tap in taps { out.push(tap) }
+    }
+    out
+}
+
+fn picked(taps: [f64], part: u64, old: [f64], first: u64, slot: u64) -> f64 {
+    let sum: f64 = 0.0
+    for j in 0..TAPS { sum += taps[part * TAPS + j] * old[first + (if slot >= j { slot - j } else { slot + TAPS - j })] }
+    sum
+}
+
+fn curved(shape: str, x: f64) -> f64 {
+    let size = std.f64.abs(x)
+    let y = match shape {
+        "atan" => std.f64.atan(std.f64.PI * 0.5 * size) * 2.0 / std.f64.PI
+        "cubic" => if size >= 1.0 { 1.0 } else { size - size * size * size / 3.0 }
+        "exp" => 1.0 - std.f64.exp(-size)
+        "alg" => size / std.f64.sqrt(1.0 + size * size)
+        "quintic" => if size >= 1.0 { 1.0 } else { size - std.f64.pow(size, 5.0) / 5.0 }
+        "sin" => if size >= 1.0 { 1.0 } else { std.f64.sin(std.f64.PI * 0.5 * size) }
+        "erf" => std.f64.tanh(1.20211 * size)
+        "hard" => std.f64.min(size, 1.0)
+        _ => std.f64.tanh(size)
+    }
+    if x < 0.0 { -y } else { y }
+}
+
+fn Bender.new(shape: str, threshold: f64, oversample: f64) -> Bender {
+    let factor: u64 = if oversample >= 4.0 { 4 } else if oversample >= 2.0 { 2 } else { 1 }
+    let reach = 2 * WING * factor
+    let down = balanced([between(m.to_f64() / factor.to_f64() - WING.to_f64()) for m in 0..reach + 1])
+    Bender { shape: shape.clone(), threshold, factor, up: finer(factor), down, old: Vec.filled<f64>(TAPS * 2, 0.0), fine: Vec.filled<f64>(TAPS * factor * 2, 0.0) }
+}
+
+fn Bender.lag(b: Bender) -> u64 { if b.factor == 1 { 0 } else { WING * 2 } }
+
+fn Bender.curve(b: Bender, x: f64) -> f64 { curved(b.shape, std.f64.clamp(x, -1.0, 1.0) / b.threshold) * b.threshold }
+
+fn Bender.bend(mut b: Bender, side: u64, x: f64) -> f64 {
+    if b.factor == 1 { return b.curve(x) }
+    let slot = (b.slots[side] + 1) % TAPS
+    b.slots[side] = slot
+    b.old[side * TAPS + slot] = x
+    let size = TAPS * b.factor
+    for part in 0..b.factor { b.fine[side * size + slot * b.factor + part] = b.curve(picked(b.up, part, b.old, side * TAPS, slot)) }
+    let sum: f64 = 0.0
+    let at = slot * b.factor
+    for tap in b.down {
+        sum += tap * b.fine[side * size + at]
+        at = if at == 0 { size - 1 } else { at - 1 }
+    }
+    sum
+}
+
+fn Peaks.new(ceiling: f64, lookahead: f64, release: f64) -> Peaks {
+    let look = std.num.max(std.f64.round(lookahead * RATE / 1000.0).to_u64(), 1)
+    Peaks {
+        ceiling, look, release: 1.0 - slowness(release), taps: finer(FINE), old: Vec.filled<f64>(TAPS * 2, 0.0)
+        left: Vec.filled<f32>(look + WING, 0.0), right: Vec.filled<f32>(look + WING, 0.0)
+        needs: Vec.filled<f64>(look + 1, 1.0), steps: Vec.filled<f64>(look + 1, 1.0), sum: (look + 1).to_f64()
+    }
+}
+
+fn Peaks.lag(p: Peaks) -> u64 { p.look + WING }
+
+fn Peaks.highest(mut p: Peaks, left: f64, right: f64) -> f64 {
+    p.slot = (p.slot + 1) % TAPS
+    p.old[p.slot] = left
+    p.old[TAPS + p.slot] = right
+    let most: f64 = 0.0
+    for part in 0..FINE { for side in 0..2u64 { most = std.f64.max(most, std.f64.abs(picked(p.taps, part, p.old, side * TAPS, p.slot))) } }
+    most
+}
+
+fn Peaks.next(mut p: Peaks, peak: f64) -> f64 {
+    let need = if peak > p.ceiling { p.ceiling / peak } else { 1.0 }
+    let gone = p.needs[p.turn]
+    p.needs[p.turn] = need
+    if need <= p.lowest { p.lowest = need } else if gone <= p.lowest {
+        p.lowest = 1.0
+        for v in p.needs { p.lowest = std.f64.min(p.lowest, v) }
+    }
+    p.sum += p.lowest - p.steps[p.turn]
+    p.steps[p.turn] = p.lowest
+    p.turn = (p.turn + 1) % p.needs.len()
+    let wanted = std.f64.min(p.sum / p.needs.len().to_f64(), 1.0)
+    p.gain = std.f64.min(p.gain + (1.0 - p.gain) * p.release, wanted)
+    p.gain
+}
+
+fn Peaks.run(mut p: Peaks, mut sound: media.stretch.Slice) {
+    for i in 0..sound.left.len() {
+        let gain = p.next(p.highest(sound.left[i].to_f64(), sound.right[i].to_f64())).to_f32()
+        let (x, y) = (p.left[p.at], p.right[p.at])
+        p.left[p.at] = sound.left[i]
+        p.right[p.at] = sound.right[i]
+        p.at = (p.at + 1) % p.left.len()
+        sound.left[i] = x * gain
+        sound.right[i] = y * gain
+    }
+}

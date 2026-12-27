@@ -11,15 +11,19 @@ const MOST_DRIFT: f64 = 720.0
 const COARSE: u64 = 4
 const SPARE_SECONDS: f64 = 0.2
 
-struct Source { child: Vec<std.sys.IoChild>, path: str, bytes: std.bytes.Bytes, base: u64, ended: bool }
+pub struct Source { child: Vec<std.sys.IoChild>, path: str, bytes: std.bytes.Bytes, base: u64, ended: bool }
 
-struct Slice { left: Vec<f32>, right: Vec<f32>, both: Vec<f32> }
+pub struct Slice { left: Vec<f32>, right: Vec<f32>, both: Vec<f32> }
 
 fn Source.open(t: media.sound.Track) -> Source needs { std.sys.Process } fails { media.Failure } {
     let filter = "asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=flt:channel_layouts=stereo${media.sound.repeated(t)}"
     let length = if t.loop_seconds > 0.0 { t.loop_seconds } else { t.ramp.travelled(t.duration) + SPARE_SECONDS }
     let args: Vec<str> = ["-loglevel", "error", "-nostdin", "-protocol_whitelist", "file", "-format_whitelist", media.SAFE_FORMATS.clone(), "-ss", "${t.media_start}", "-t", "$length", "-i", t.path.clone(), "-map", "0:a:0", "-vn", "-sn", "-dn", "-af", filter, "-f", "f32le", "-"]
-    Source { child: [media.spawn_reader(args, t.path)?], path: t.path.clone(), bytes: std.bytes.Bytes.new(), base: 0, ended: false }
+    Source.start(args, t.path)?
+}
+
+pub fn Source.start(args: [str], path: str) -> Source needs { std.sys.Process } fails { media.Failure } {
+    Source { child: [media.spawn_reader(args, path)?], path: path.clone(), bytes: std.bytes.Bytes.new(), base: 0, ended: false }
 }
 
 fn Source.finish(mut s: Source) needs { std.sys.Process } fails { media.Failure } {
@@ -30,7 +34,7 @@ fn Source.finish(mut s: Source) needs { std.sys.Process } fails { media.Failure 
     if failed { fail media.Failure { source: s.path.clone(), reason: "ffmpeg stopped with an error while it read the sound, so the file is probably damaged" } }
 }
 
-fn Source.close(move s: Source) needs { std.sys.Process } {
+pub fn Source.close(move s: Source) needs { std.sys.Process } {
     let Source { child, .. } = move s
     child.drain_with { move c => c.abort() }
 }
@@ -44,7 +48,7 @@ fn Source.read_to(mut s: Source, end: u64) needs { std.sys.Process } fails { med
     }
 }
 
-fn Source.forget(mut s: Source, before: u64) {
+pub fn Source.forget(mut s: Source, before: u64) {
     let cut = std.num.min(std.num.max(before, s.base) - s.base, s.bytes.len() / FRAME_BYTES)
     if cut * FRAME_BYTES < KEPT_BYTES { return }
     let rest = std.bytes.Bytes.new()
@@ -53,7 +57,7 @@ fn Source.forget(mut s: Source, before: u64) {
     s.base += cut
 }
 
-fn Source.slice(mut s: Source, from: i64, count: u64) -> Slice needs { std.sys.Process } fails { media.Failure } {
+pub fn Source.slice(mut s: Source, from: i64, count: u64) -> Slice needs { std.sys.Process } fails { media.Failure } {
     s.read_to(std.num.max(from + count.to_i64(), 0).to_u64())?
     let out = Slice { left: Vec.filled<f32>(count, 0.0), right: Vec.filled<f32>(count, 0.0), both: Vec.filled<f32>(count, 0.0) }
     let held = s.bytes.len() / FRAME_BYTES
@@ -113,8 +117,8 @@ fn reach_at(ramp: media.ramp.Ramp, seconds: f64) -> u64 {
 
 fn fade_curve() -> Vec<f32> { [(0.5 - 0.5 * std.f64.cos(std.f64.PI * (i.to_f64() + 0.5) / HOP.to_f64())).to_f32() for i in 0..HOP] }
 
-fn save(fd: std.os.Fd, bytes: [u8], source: str) needs { std.sys.Fs } fails { media.Failure } {
-    std.sys.Fs.write_all(fd, bytes) catch { _ => fail media.Failure { source: source.clone(), reason: "the sound for the speed ramp could not be written in the output folder" } }
+pub fn save(fd: std.os.Fd, bytes: [u8], source: str) needs { std.sys.Fs } fails { media.Failure } {
+    std.sys.Fs.write_all(fd, bytes) catch { _ => fail media.Failure { source: source.clone(), reason: "the sound could not be written in the output folder" } }
 }
 
 fn stretch(mut source: Source, t: media.sound.Track, fd: std.os.Fd) needs { std.sys.Fs, std.sys.Process } fails { media.Failure } {
@@ -166,7 +170,11 @@ fn write_track(t: media.sound.Track, path: str) needs { std.sys.Fs, std.sys.Proc
     result?
 }
 
-pub fn paths_for(tracks: [media.sound.Track], base: str) -> Vec<str> { ["$base.sound-$i" for i in 0..tracks.len() if !tracks[i].ramp.is_none()] }
+pub fn paths_for(tracks: [media.sound.Track], base: str) -> Vec<str> {
+    let out = ["$base.sound-$i" for i in 0..tracks.len() if !tracks[i].ramp.is_none()]
+    for i in 0..tracks.len() { if media.shape.is_needed(tracks[i]) { out.push("$base.shaped-$i") } }
+    out
+}
 
 pub fn discard(paths: [str]) needs { std.sys.Fs } { for path in paths { let _ = try std.sys.Fs.remove(path) } }
 
@@ -176,6 +184,12 @@ pub fn flatten(move tracks: Vec<media.sound.Track>, base: str) -> Vec<media.soun
         let path = "$base.sound-$i"
         write_track(tracks[i], path)?
         tracks[i] = media.sound.Track { path, media_start: 0.0, loop_seconds: 0.0, loop_lead: 0.0, ramp: media.ramp.Ramp {}, is_plain: true, ..tracks[i].clone() }
+    }
+    for i in 0..tracks.len() {
+        if !media.shape.is_needed(tracks[i]) { continue }
+        let path = "$base.shaped-$i"
+        media.shape.write_track(tracks[i], path)?
+        tracks[i] = media.shape.finished(tracks[i], path)
     }
     tracks
 }

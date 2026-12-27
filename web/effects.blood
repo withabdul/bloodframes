@@ -1,0 +1,102 @@
+namespace web.effects
+
+const NAME: str = "data-fx-chain"
+const OLD_NAME: str = "data-hf-audio-fx"
+const MOST_NODES: u64 = 64
+const GROUP_PARTS: [str; 4] = ["data-fx-chain", "data-automation", "data-volume", "data-hidden"]
+
+fn text_in(value: std.json.Value, name: str) -> str { if web.automation.member(value, name) is .Some(.Str { value: text }) { text } else { "" } }
+
+fn setting(n: web.automation.Lanes, given: Option<std.json.Value>, effect: str, knob: media.effects.Knob, mut report: web.sources.Report) -> media.effects.Setting {
+    let .Some(value) = given else { return media.effects.Setting { value: knob.normal } }
+    let .Some(number) = web.automation.number_of(value) else {
+        n.warn("`${knob.name}` of `$effect` must be a number, so ${knob.normal} is used", mut report)
+        return media.effects.Setting { value: knob.normal }
+    }
+    let used = std.f64.clamp(number, knob.low, knob.high)
+    if used != number { n.warn("`${knob.name}` of `$effect` is $number. It must be from ${knob.low} to ${knob.high}, so $used is used", mut report) }
+    media.effects.Setting { value: used }
+}
+
+fn option(n: web.automation.Lanes, params: std.json.Value, known: media.effects.Effect, mut report: web.sources.Report) -> u64 {
+    if known.choice.is_empty() || web.automation.member(params, known.choice).is_none() { return known.usual }
+    let given = text_in(params, known.choice)
+    for i in 0..known.options.len() { if known.options[i] == given { return i } }
+    n.warn("`${known.choice}` of `${known.name}` must be one of these texts: ${std.text.join(known.options, ", ")}. `${known.options[known.usual]}` is used", mut report)
+    known.usual
+}
+
+fn check_names(n: web.automation.Lanes, params: std.json.Value, known: media.effects.Effect, mut report: web.sources.Report) {
+    let .Object { keys, .. } = params else {
+        n.warn("`params` of `${known.name}` is not a JSON object, so the normal values are used", mut report)
+        return
+    }
+    for i in 0..keys.len() {
+        if keys[i] != known.choice && known.place(keys[i]).is_none() { n.warn("`${known.name}` has no parameter `${keys[i]}`, so it is not used", mut report) }
+    }
+}
+
+fn read_node(n: web.automation.Lanes, value: std.json.Value, known: media.effects.Effect, mut report: web.sources.Report) -> media.effects.Node {
+    let node = media.effects.Node.usual(known)
+    node.id = text_in(value, "id")
+    node.preset = text_in(value, "fromPreset")
+    node.is_off = web.automation.member(value, "enabled") is .Some(.Bool { value: false })
+    if web.automation.member(value, "presetAmount") is .Some(amount) {
+        node.amount = setting(n, .Some(amount), known.name, media.effects.Knob { name: "presetAmount", low: 0.0, high: 1.0, normal: 1.0 }, mut report)
+    }
+    let .Some(params) = web.automation.member(value, "params") else { return node }
+    check_names(n, params, known, mut report)
+    node.option = option(n, params, known, mut report)
+    node.settings = [setting(n, web.automation.member(params, knob.name), known.name, knob, mut report) for knob in known.knobs]
+    node
+}
+
+pub fn read(document: web.dom.Document, node: u64, mut report: web.sources.Report) -> media.effects.Chain {
+    if document.has_attr(node, OLD_NAME) { report.add(.Error, "unsupported-attribute", "`$OLD_NAME` is not supported. Sound effects are in `$NAME`", report.file.clone(), document.nodes[node].line) }
+    let none = media.effects.Chain {}
+    if (document.attr(node, NAME) ?? "").is_empty() { return none }
+    let n = web.automation.lanes_of(document, node, report.file, NAME, "invalid-effects")
+    let .Some(items) = n.list(document.attr(node, NAME) ?? "", "nodes", mut report) else { return none }
+    if items.len() > MOST_NODES {
+        n.refuse("has ${items.len()} effects. The limit is $MOST_NODES", mut report)
+        return none
+    }
+    let out = media.effects.Chain {}
+    for i in 0..items.len() {
+        let name = text_in(items[i], "type")
+        let .Some(known) = media.effects.effect(name) else {
+            n.refuse("has the unknown effect type `$name`. Use one of these: ${std.text.join(media.effects.NAMES.to_vec(), ", ")}", mut report)
+            return none
+        }
+        let next = read_node(n, items[i], known, mut report)
+        if !next.id.is_empty() && out.nodes.any({ old => old.id == next.id }) { n.warn("Two effects have the `id` `${next.id}`. A lane changes only the last one", mut report) }
+        out.nodes.push(move next)
+    }
+    out
+}
+
+fn is_inside_film(document: web.dom.Document, node: u64) -> bool {
+    let above = document.nodes[node].parent
+    while above is .Some(i) {
+        if document.has_attr(i, "data-composition-id") { return true }
+        above = document.nodes[i].parent
+    }
+    false
+}
+
+pub fn check_elsewhere(document: web.dom.Document, node: u64, mut report: web.sources.Report) {
+    let line = document.nodes[node].line
+    let file = report.file.clone()
+    if document.tag(node) == "hf-audio-group" {
+        for name in GROUP_PARTS {
+            if !document.has_attr(node, name) || name == "data-volume" && web.css.number((document.attr(node, name) ?? "").trim()) == .Some(1.0) { continue }
+            report.add(.Error, "unsupported-attribute", "`$name` on `<hf-audio-group>` is not supported. Put it on each `<audio>` and `<video>` of the group", file, line)
+        }
+        return
+    }
+    web.automation.check_unused(document, node, mut report)
+    if !document.has_attr(node, NAME) { return }
+    if document.has_attr(node, "data-composition-id") && !is_inside_film(document, node) {
+        report.add(.Error, "unsupported-attribute", "`$NAME` on the root of the film is not supported. Put it on each `<audio>` and `<video>`", file, line)
+    } else { report.add(.Warning, "no-effect", "`$NAME` works only on `<video>` and `<audio>`", file, line) }
+}

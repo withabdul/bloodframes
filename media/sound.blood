@@ -1,6 +1,7 @@
 namespace media.sound
 
 const MAX_VOLUME: f64 = 3.98
+pub const LOUDEST: f64 = 3.9810717055349722
 const SAMPLE_RATE: f64 = 48000.0
 const LIMITER: str = "alimiter=level_in=1:limit=0.84:attack=5:release=50:level=disabled:latency=1"
 
@@ -16,7 +17,10 @@ pub struct Track {
     loop_seconds: f64 = 0.0
     loop_lead: f64 = 0.0
     ramp: media.ramp.Ramp = media.ramp.Ramp {}
+    level: media.envelope.Envelope = media.envelope.Envelope {}
+    effects: media.effects.Chain = media.effects.Chain {}
     is_plain: bool = false
+    is_mono: bool = false
 }
 
 pub fn audible(move tracks: Vec<Track>, seconds: f64) -> Vec<Track> needs { std.sys.Process } fails { media.Failure } {
@@ -74,6 +78,11 @@ fn fades(t: Track) -> str {
     out
 }
 
+pub fn prepared(t: Track) -> str {
+    let loops_first = t.loop_seconds > 0.0
+    "asetpts=PTS-STARTPTS,${if loops_first { "" } else { tempo(t.rate) }}aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo${loops(t)}${if loops_first && t.rate != 1.0 { ",${tempo(t.rate)}anull" } else { "" }}"
+}
+
 pub fn mix_filter(tracks: [Track], first_input: u64) -> str {
     let out = ""
     let names = ""
@@ -81,7 +90,7 @@ pub fn mix_filter(tracks: [Track], first_input: u64) -> str {
         let t = tracks[i]
         let volume = std.f64.clamp(t.volume, 0.0, MAX_VOLUME)
         let wait = std.f64.round(t.start * SAMPLE_RATE).to_u64()
-        out.push("[${first_input + i}:a:0]asetpts=PTS-STARTPTS,${if t.loop_seconds > 0.0 { "" } else { tempo(t.rate) }}aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo${loops(t)}${if t.loop_seconds > 0.0 && t.rate != 1.0 { ",${tempo(t.rate)}anull" } else { "" }},volume=$volume${fades(t)},adelay=${wait}S:all=1[a$i];")
+        out.push("[${first_input + i}:a:0]${prepared(t)},volume=$volume${fades(t)},adelay=${wait}S:all=1[a$i];")
         names.push("[a$i]")
     }
     out.push("${names}amix=inputs=${tracks.len()}:duration=longest:normalize=0:dropout_transition=0,$LIMITER,apad[mix]")

@@ -62,7 +62,7 @@ SVG shapes have one source: `web.compose.shape_steps`. The painter uses it, and 
 
 ## Speed ramps
 
-- `web/automation.blood` reads the `rate` lane of `data-automation`. `media/ramp.blood` calculates the time in the source: the exact integral of the speed, segment by segment. A segment with `viaX` and `viaY` has no simple formula, so it uses Gauss integration with a fixed number of steps.
+- `web/automation.blood` reads the lanes of `data-automation`. `media/ramp.blood` calculates the time in the source: the exact integral of the speed, segment by segment. A segment with `viaX` and `viaY` has no simple formula, so it uses Gauss integration with a fixed number of steps.
 - Picture, sound, clip length and `currentTime` in scripts all use this one function. It depends only on the time, not on earlier frames.
 - For a ramped video, ffmpeg gets the source times of the next 256 film frames and gives each source picture its film frame. After 256 frames the reader starts again with a seek. Times are absolute (`-copyts`), so a snapshot and a render select the same picture.
 - For ramped sound, `media/stretch.blood` reads the source as a stream and joins pieces of 40 ms, each placed so that the wave continues. The result goes to a `.sound-NUMBER` file beside the `.part-NUMBER` file, and is deleted after the render. A ramp with one speed is a usual constant speed.
@@ -75,6 +75,14 @@ SVG shapes have one source: `web.compose.shape_steps`. The painter uses it, and 
 - Colours and the vignette change the pixels of the source. Blur, pixelate, bloom and grain need the size on the film, so the picture is first drawn at this size (`needs_canvas`).
 - `web/paint/toner.blood` keeps tables and graded stills in the `Store`, shared by all frames without a copy, 512 MB at most. A still with grain or with a grade that a script moves is not kept. The painter holds 3 kept stills at a time without a copy. More stills in one frame are copied.
 - The numbers in `web/grading/grading_tests.blood` come from the formulas of HyperFrames, not from this program.
+
+## Sound that changes over time
+
+- `media/envelope.blood` gives the value of a lane at a time. It uses the curves of `media/ramp.blood`.
+- `media/shape.blood` calculates the effects of `data-fx-chain`, then multiplies each sample with the `volume` lane. It reads the clip from ffmpeg after speed and loop, and writes a `.shaped-NUMBER` file beside the output. The file is deleted after the render. The fades and the mix stay in ffmpeg. A sound without a lane or an effect does not take this step.
+- `media/effects` has the effects. `registry.blood` has the names, limits and tails, `rack.blood` runs a chain in blocks of 4096 samples, `peaks.blood` has oversampling, `saturate` and `truepeak`, and `room.blood` has the reverb, a convolution with an FFT. Each effect uses only sample numbers from the start of the clip, so the result is always the same.
+- `saturate` and `truepeak` make the sound late. `Rack.lag` counts these samples and `shape.blood` cuts them.
+- `web/effects.blood` reads `data-fx-chain`. `web/automation.blood` puts each `fx.*` lane in its effect.
 
 ## CSS, layout and paint
 

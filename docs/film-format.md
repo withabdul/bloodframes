@@ -79,7 +79,8 @@ There are no tracks. `data-track-index` is accepted and has no effect. Clips can
 | --- | --- | --- |
 | `data-media-start`, `data-playback-start` | video, audio | Seconds to skip at the start of the file |
 | `data-playback-rate` | video, audio | Speed, 0.1 to 10. The pitch of the sound stays the same |
-| `data-automation` | video, audio | A speed that changes in the clip. See [Speed ramps](#speed-ramps) |
+| `data-automation` | video, audio | A speed, a volume or an effect that changes in the clip. See [Speed ramps](#speed-ramps), [Volume over time](#volume-over-time) and [Sound effects](#sound-effects) |
+| `data-fx-chain` | video, audio | Effects on the sound. See [Sound effects](#sound-effects) |
 | `data-color-grading`, `data-color-group` | video, img, canvas | Changes the colours. See [Colour grading](#colour-grading) |
 | `data-volume` | video, audio | 0 to 3.98, normal is 1 |
 | `data-fade-in`, `data-fade-out` | video, audio | Length of the fade of the sound in seconds |
@@ -90,7 +91,7 @@ There are no tracks. `data-track-index` is accepted and has no effect. Clips can
 - Video and sound: MP4, MOV, M4A, 3GP, MKV, WebM, MP3, OGG, WAV, FLAC and AAC, if your ffmpeg can read them. VP8 and VP9 with transparency work.
 - A video that is shorter than its clip keeps its last picture.
 - Scripts cannot control media. `play()` has no effect, and setting `currentTime` is an error. Reading `currentTime` gives the time in the source file, with `data-media-start`, speed and `loop`.
-- `data-hf-audio-fx` gives an error.
+- `data-hf-audio-fx` gives an error. Use `data-fx-chain`.
 
 Paths are relative to the HTML file. A film can use only files in its own folder. If you render a folder, its `index.html` is the film, and this folder is the limit. See [network.md](network.md).
 
@@ -118,7 +119,68 @@ A `rate` lane in `data-automation` changes the speed of a video or a sound while
 - With `loop`, the source starts again, and the ramp goes on.
 - The sound follows the picture and keeps its pitch. Very slow sound is a little blurred. `data-volume` and the fades use the time of the film.
 - Slow motion repeats frames of the source. The program does not calculate new frames between them, so use a source with a high frame rate.
-- Lanes with other targets, such as `volume` and `fx.n1.freq`, give an error.
+
+### Volume over time
+
+A `volume` lane in `data-automation` changes the volume while the sound plays. This music goes down under a voice from 2 to 5 s:
+
+```html
+<audio id="music" src="music.m4a" data-start="0" data-duration="8" data-volume="0.8"
+       data-automation='{"version": 1, "lanes": [{"target": "volume", "points": [{"t": 1.7, "v": 1}, {"t": 2, "v": 0.25}, {"t": 5, "v": 0.25}, {"t": 5.5, "v": 1}]}]}'></audio>
+```
+
+- `t`, `curve`, `viaX` and `viaY` are the same as in a [speed ramp](#speed-ramps). `v` is the volume, 0 to 3.98, normal is 1. It is not in decibels.
+- Between two points the volume changes in a straight line. Before the first point and after the last point, it stays the same.
+- The lane, `data-volume` and the fades multiply. `data-volume` and the lane together stop at 3.98.
+- `t` counts the seconds that you hear. A `rate` lane or `data-playback-rate` of the same element does not move the points.
+- One element can have a `rate` lane and a `volume` lane.
+
+### Sound effects
+
+`data-fx-chain` is a JSON list of effects, in the order of the signal. The form is the one of HyperFrames. This music loses its low rumble, and has an echo only at the end:
+
+```html
+<audio id="tune" src="music.m4a" data-start="0" data-duration="4"
+       data-fx-chain='{"version": 1, "nodes": [{"type": "highpass", "id": "n1", "params": {"frequency": 120}}, {"type": "delay", "id": "n2", "params": {"time": 300, "mix": 0}}]}'
+       data-automation='{"version": 1, "lanes": [{"target": "fx.n2.mix", "points": [{"t": 3, "v": 0}, {"t": 3.2, "v": 0.5}]}]}'></audio>
+```
+
+| Field of an effect | Meaning |
+| --- | --- |
+| `type` | The name of the effect, from the table below |
+| `params` | Its values. A value that is not there is the normal one. A value outside the limits is moved to the limit |
+| `id` | A name for lanes |
+| `enabled` | `false` switches the effect off |
+| `fromPreset`, `presetAmount` | Effects in a row with the same `fromPreset` are one unit. `presetAmount`, 0 to 1, mixes the unit with the sound before it |
+
+The table gives the limits, and the normal value in parentheses. A lane can change the values with a star.
+
+| Effect | Values |
+| --- | --- |
+| `gain` | `gain`* -60 to 12 dB (0) |
+| `highpass` | `frequency`* 20 to 20000 Hz (300), `q`* 0.1 to 20 (0.707), `poles` `"1"` or `"2"` (`"2"`) |
+| `lowpass` | `frequency`* 100 to 20000 Hz (8000), `q`* 0.1 to 20 (0.707), `poles` `"1"` or `"2"` (`"2"`) |
+| `peaking` | `frequency`* 20 to 20000 Hz (1000), `gain`* -40 to 40 dB (0), `q`* 0.1 to 20 (1) |
+| `lowshelf` | `frequency`* 20 to 2000 Hz (200), `gain`* -40 to 40 dB (0) |
+| `highshelf` | `frequency`* 500 to 20000 Hz (4000), `gain`* -40 to 40 dB (0) |
+| `compressor` | `threshold` -60 to 0 dB (-24), `ratio` 1 to 20 (4), `attack` 0.01 to 2000 ms (20), `release` 0.01 to 9000 ms (250), `knee` 1 to 8 (2.83), `makeup` 0 to 36 dB (0), `mix` 0 to 1 (1) |
+| `limiter` | `limit` -24 to 0 dB (-1), `attack` 0.1 to 80 ms (5), `release` 1 to 8000 ms (50), `level_out` -24 to 24 dB (0) |
+| `truepeak` | `ceiling` -24 to 0 dB (-1), `lookahead` 0.5 to 10 ms (3), `release` 10 to 2000 ms (80) |
+| `gate` | `threshold` -80 to 0 dB (-35), `range` -80 to 0 dB (-24), `ratio` 1 to 20 (10), `attack` 0.01 to 9000 ms (1), `release` 0.01 to 9000 ms (100), `knee` (no effect, as in HyperFrames) |
+| `saturate` | `type` `tanh`, `atan`, `cubic`, `exp`, `alg`, `quintic`, `sin`, `erf` or `hard` (`tanh`), `threshold` -40 to 0 dB (-6), `output`* -24 to 24 dB (0), `oversample` 1 to 8 (4) |
+| `bitcrush` | `bits` 1 to 32 (8), `samples` 1 to 250 (1), `mix` 0 to 1 (1) |
+| `pitchshift` | `semitones` -12 to 12 (0), `mix` 0 to 1 (1). The sound is about 50 ms later |
+| `delay` | `time`* 1 to 5000 ms (250), `feedback`* 0.01 to 0.95 (0.35), `mix`* 0 to 1 (0.4) |
+| `chorus` | `delay`* 1 to 100 ms (7), `depth`* 0 to 10 ms (2), `speed`* 0.01 to 10 Hz (1), `mix`* 0 to 1 (0.5) |
+| `phaser` | `in_gain`* 0 to 1 (0.4), `out_gain`* 0 to 2 (0.74), `delay` 0.1 to 5 ms (3), `decay` 0 to 0.99 (0.4), `speed`* 0.1 to 2 Hz (0.5), `type` `"0"` triangle or `"1"` sine (`"0"`) |
+| `reverb` | `size` 0.05 to 1 (0.7), `damping` 0 to 1 (0.5), `wet`* 0 to 1 (0.35), `dry`* 0 to 1 (0.7) |
+
+- The order is: speed, `data-volume`, the effects, then the `volume` lane and the fades. So `data-volume` changes how hard a compressor works, and the `volume` lane does not.
+- The target of a lane is `fx.ID.VALUE`, for example `fx.n2.mix`, with `v` in the unit of the value. `fx.preset.NAME` changes `presetAmount`. Frequency, `q` and the `time` of a delay change on a logarithmic scale.
+- A lane that has no effect gives a warning. An effect that is not in the table, or JSON that is not correct, gives an error.
+- `reverb`, `delay`, `chorus` and `pitchshift` go on for up to 5 s after the end of the clip. With `data-fade-out`, the sound stops at the end of the clip.
+- A list can have 64 effects.
+- Effects on `<hf-audio-group>` and on the root of the film do not work and give an error. Put them on each sound.
 
 ### Colour grading
 
@@ -150,7 +212,7 @@ A `rate` lane in `data-automation` changes the speed of a video or a sound while
 - One grade for many elements: write `<hf-color-group id="look" data-color-grading='...'></hf-color-group>`, and `data-color-group="look"` on each element. An own `data-color-grading` on the element replaces the one of the group.
 - A value can be a [variable](#variables): `data-color-grading="$look"`, or `"${warmth}"` in the JSON.
 - The path of a LUT is relative to the main HTML file, also in a nested file.
-- A script can move these CSS variables of the element, for example with GSAP: `--hf-color-grading-intensity`, `-lut-intensity`, `-exposure`, `-blur`, `-bloom` and `-pixelate`. `gsap.to("#shot", {"--hf-color-grading-exposure": 1, duration: 2})`. They replace the value in the JSON.
+- A script can move these CSS variables of the element, for example with GSAP: `--hf-color-grading-intensity`, `-lut-intensity`, `-exposure`, `-blur`, `-bloom` and `-pixelate`. `gsap.to("#shot", {"--hf-color-grading-exposure": 1, duration: 2})`. They replace the value in the JSON. Other variables of this kind do nothing.
 - A grade on a picture is calculated one time. A grade on a video, a moving grade and grain are calculated for every frame. Blur is the slowest.
 
 ## Nested compositions
