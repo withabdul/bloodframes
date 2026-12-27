@@ -128,13 +128,13 @@ A test compares this table with the codes in the source.
 | `canvas-format` | warning | `toDataURL` and `toBlob` always give PNG | Ask for PNG |
 | `canvas-size` | error | The canvas is too large | Use a smaller canvas |
 | `canvas-memory` | error | All 2D canvases and their pictures use more than 512 MB | Use fewer or smaller canvases |
-| `webgl-missing` | error | `libEGL.dll` and `libGLESv2.dll` are not beside the program | Put them there. They are in the release package. If you build from source, `README.md` tells you how to get them |
+| `webgl-missing` | error | The ANGLE files are not beside the program, for example `libEGL.dll` and `libGLESv2.dll` on Windows. On Linux, `libX11` can also be missing. The message gives the names | Put them there. The release package for Windows has them. If you build from source, `README.md` tells you how to get them |
 | `webgl-slow` | warning | No GPU is available. The processor draws, which is slower | Update the graphics driver, or ignore the message |
 | `webgl-shader` | error | A shader does not compile. The message gives the shader line | Correct the GLSL |
 | `webgl-error` | error or warning | A WebGL call is wrong, and it does nothing | Correct the call |
 | `webgl-lost` | error | The GPU stopped | Make the scene lighter, then render again |
-| `webgpu-missing` | error | `wgpu_native.dll` is not beside the program | Put it there. It is in the release package. If you build from source, `README.md` tells you how to get it |
+| `webgpu-missing` | error | The wgpu-native file is not beside the program: `wgpu_native.dll` on Windows, `libwgpu_native.so` on Linux, `libwgpu_native.dylib` on macOS | Put it there. The release package for Windows has it. If you build from source, `README.md` tells you how to get it |
 | `webgpu-slow` | warning | No GPU is available. The processor draws, which is slower | Update the graphics driver, or ignore the message |
 | `webgpu-shader` | error | A WGSL shader does not compile. The message gives the shader line | Correct the WGSL |
-| `webgpu-error` | error or warning | A WebGPU call is wrong and does nothing, or the film uses too much GPU memory | Correct the call. Call `destroy()` on textures and buffers that you do not use |
+| `webgpu-error` | error or warning | A WebGPU call is wrong and does nothing, the film uses too much GPU memory, or the film runs on macOS, where [WebGPU is off](limits.md) | Correct the call. Call `destroy()` on textures and buffers that you do not use |
 | `webgpu-lost` | error | The GPU stopped, or one shader ran for more than 20 seconds | Look for a loop without an end, make the scene lighter, then render again |

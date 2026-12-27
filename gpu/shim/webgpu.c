@@ -4,7 +4,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#if defined(_WIN32)
 enum { MOST_CANVASES = 16, LARGEST_SIDE = 8192, MOST_PIXELS = 16777216, MOST_IDS = 1 << 20, MOST_DEPTH = 3 };
 static const size_t MOST_CELLS = 1u << 26;
 
@@ -473,22 +472,3 @@ void bfgpu_copy_frame(uint64_t frame, uint8_t *out, size_t length) {
 }
 
 void bfgpu_prefer(const uint8_t *folder, size_t length, uint32_t warp) { lane_prefer(folder, length, (int)warp); }
-#else
-static JSValue no_webgpu(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) { return JS_ThrowPlainError(ctx, "WebGPU works only on Windows now"); }
-BfGpuHost *bfgpu_open(JSContext *ctx, JSValueConst bf) {
-    JSValue gpu = JS_NewObject(ctx);
-    static const char *const NAMES[] = {"start", "token", "run", "read", "pixels", "canvas", "texels"};
-    for (int i = 0; i < 7; i++) JS_SetPropertyStr(ctx, gpu, NAMES[i], JS_NewCFunction(ctx, no_webgpu, NAMES[i], 0));
-    JS_SetPropertyStr(ctx, bf, "gpu", gpu);
-    return NULL;
-}
-void bfgpu_stop(BfGpuHost *h) {}
-void bfgpu_close(BfGpuHost *h) {}
-uint64_t bfgpu_shoot(BfGpuHost *h, uint64_t node) { return 0; }
-uint32_t bfgpu_settle(BfGpuHost *h) { return 1; }
-uint64_t bfgpu_frame_bytes(BfGpuHost *h) { return 0; }
-void bfgpu_release(uint64_t frame) {}
-uint64_t bfgpu_frame_size(uint64_t frame) { return 0; }
-void bfgpu_copy_frame(uint64_t frame, uint8_t *out, size_t length) {}
-void bfgpu_prefer(const uint8_t *folder, size_t length, uint32_t warp) {}
-#endif

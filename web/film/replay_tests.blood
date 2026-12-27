@@ -1,7 +1,7 @@
 namespace web.film
 
 fn write_film(dir: std.r#test.TempDir, body: str, code: str) -> str needs { std.sys.Fs, script.ScriptHost } {
-    script.ScriptHost.prefer_gl(std.bytes.of_str(std.path.resolve("gl/vendor/win-x64") ?? "").view_of(), 0)
+    script.use_vendor_libraries()
     let path = dir.join("film.html") ?? "film.html"
     let html = "<html><body style=\"margin:0\"><div id=\"r\" data-composition-id=\"r\" data-no-timeline data-width=\"64\" data-height=\"64\" data-duration=\"2\" style=\"width:64px;height:64px;background:#000\">$body</div>\n<script>const paint = (v) => { document.getElementById('r').style.background = 'rgb(' + [v, v, v].join() + ')'; };\n$code</script></body></html>"
     let _ = try std.sys.write_text(path, html)
@@ -84,9 +84,8 @@ test "films that depend only on time are not stepped" {
             film.close()
         }
         for name in ["mercusuar", "angin", "candi"] {
-            if name == "candi" && !(std.os.target() is .Windows) { continue }
             let film = Film.open("samples/$name/film.html", Options {})?
-            assert !film.pace.steps && film.findings.is_empty()
+            assert !film.pace.steps && [f.code.clone() for f in film.findings if f.code != "webgl-slow"].is_empty()
             film.close()
         }
     }
@@ -143,7 +142,6 @@ test "a video that moves one step for each frame makes a film step" {
 
 test "a WebGL picture that a later frame changes is right again at an early time" {
     provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
-        if !(std.os.target() is .Windows) { std.r#test.skip("WebGL works only on Windows now"); return }
         let dir = std.r#test.TempDir.with_prefix("bfglstate")?
         defer dir.close_quiet()
         let code = "const gl = document.getElementById('c').getContext('webgl2'); const fill = (r, b) => { gl.clearColor(r, 0, b, 1); gl.clear(gl.COLOR_BUFFER_BIT); };\nfill(1, 0); addEventListener('hf-seek', (e) => { if (e.detail.time >= 1) fill(0, 1); });"

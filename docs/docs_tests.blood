@@ -77,14 +77,11 @@ fn stock(dir: std.r#test.TempDir) needs { std.sys.Env, std.sys.Fs, std.sys.Proce
     let _ = media.run_tool("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=d=9", dir.join("music.m4a")?], 60, "test media")?
 }
 
-fn needs_windows(f: web.dom.Finding) -> bool { !(std.os.target() is .Windows) && (f.message.contains("works only on Windows now") || f.message.contains("WebGPU is not available")) }
-
 fn problems(html: str, name: str, dir: std.r#test.TempDir) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper, script.ScriptHost } fails { std.sys.IoError } {
-    script.ScriptHost.prefer_gl(std.bytes.of_str(std.path.resolve("gl/vendor/win-x64") ?? "").view_of(), 0)
-    script.ScriptHost.prefer_gpu(std.bytes.of_str(std.path.resolve("gpu/vendor/win-x64") ?? "").view_of(), 0)
+    script.use_vendor_libraries()
     let store = media.assets.Store { folder: std.path.resolve(dir.join("logo.json")?)?.replace("logo.json", ""), cache: dir.join("cache")?, rules: media.assets.Rules { offline: true } }
     let film = web.film.Film.from_text(html.replace(CDN, "cdn/"), "film.html", store, 30)
-    let real = [f.clone() for f in film.findings if f.code != "webgpu-slow" && !needs_windows(f)]
+    let real = [f.clone() for f in film.findings if f.code != "webgpu-slow" && f.code != "webgl-slow"]
     let found = if real.is_empty() { "" } else { "$name\n${web.advice.as_text(real)}\n" }
     film.close()
     found

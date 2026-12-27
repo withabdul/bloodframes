@@ -3,7 +3,7 @@ namespace web.film
 const CARD: str = "<!doctype html><html><head><meta charset=\"utf-8\"></head><body><template id=\"card-template\">\n<div id=\"card\" data-composition-id=\"card\" data-width=\"80\" data-height=\"80\" data-duration=\"1\" data-composition-variables='[{\"id\":\"tone\",\"type\":\"color\",\"default\":\"rgb(0, 255, 0)\"},{\"id\":\"low\",\"type\":\"boolean\",\"default\":false}]'>\n<div id=\"box\" class=\"box\"></div>\n<style>#card { background: rgb(40, 40, 40) }\n.box { position: absolute; left: 0; top: 0; width: 20px; height: 20px; background: var(--tone) }</style>\n<script src=\"../gsap.js\"></script>\n<script>const tl = gsap.timeline({ paused: true });\ntl.to(\"#box\", { x: 60, duration: 1, ease: \"none\" }, 0);\nif (window.__hyperframes.getVariables().low) document.getElementById(\"box\").style.top = \"60px\";\nwindow.__timelines = window.__timelines || {}; window.__timelines[\"card\"] = tl;</script></div></template></body></html>"
 
 fn write_all(dir: std.r#test.TempDir, files: [(str, str)], body: str, code: str) -> str needs { std.sys.Fs, script.ScriptHost } fails { std.sys.IoError } {
-    script.ScriptHost.prefer_gl(std.bytes.of_str(std.path.resolve("gl/vendor/win-x64") ?? "").view_of(), 0)
+    script.use_vendor_libraries()
     std.sys.write_text(dir.join("gsap.js")?, std.sys.Fs.read_text("script/vendor/gsap/gsap.min.js") ?? "")?
     for each in files { std.sys.write_text(dir.join(each.0)?, each.1)? }
     let path = dir.join("film.html")?

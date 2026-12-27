@@ -12,7 +12,11 @@ fn needed() -> Vec<str> {
 }
 
 fn libraries() -> Vec<str> {
-    if std.os.target() is .Windows { ["gl/vendor/win-x64/libEGL.dll", "gl/vendor/win-x64/libGLESv2.dll", "gpu/vendor/win-x64/wgpu_native.dll"] } else { [] }
+    match std.os.target() {
+        .Windows => ["gl/vendor/win-x64/libEGL.dll", "gl/vendor/win-x64/libGLESv2.dll", "gpu/vendor/win-x64/wgpu_native.dll"]
+        .MacOs => ["gl/vendor/mac/libEGL.dylib", "gl/vendor/mac/libGLESv2.dylib", "gpu/vendor/mac/libwgpu_native.dylib"]
+        _ => ["gl/vendor/linux/libEGL.so", "gl/vendor/linux/libGLESv2.so", "gl/vendor/linux/libvulkan.so.1", "gl/vendor/linux/libvk_swiftshader.so", "gl/vendor/linux/vk_swiftshader_icd.json", "gpu/vendor/linux/libwgpu_native.so"]
+    }
 }
 
 test "all downloaded test files are here" {

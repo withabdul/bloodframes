@@ -1,3 +1,5 @@
 vendor/win-x64/
+vendor/linux/
+vendor/mac/
 vendor/three/
 vendor/models/

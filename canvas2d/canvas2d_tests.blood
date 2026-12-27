@@ -10,10 +10,12 @@ const refused = (run) => { try { run(); return 'no'; } catch (e) { return e.name
 "
 
 fn open(body: str, code: str) -> web.film.Film needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper, script.ScriptHost } {
-    script.ScriptHost.prefer_gl(std.bytes.of_str(std.path.resolve("gl/vendor/win-x64") ?? "").view_of(), 0)
+    script.use_vendor_libraries()
     let store = media.assets.Store { folder: std.path.resolve("gl") ?? "gl", cache: "out/gl-cache", rules: media.assets.Rules { offline: true } }
     let html = "<html><body style=\"margin:0;background:#0000ff\">\n<div id=\"r\" data-composition-id=\"r\" data-no-timeline data-start=\"0\" data-width=\"80\" data-height=\"40\" data-duration=\"2\" style=\"position:relative;width:80px;height:40px\">$body</div>\n<script>$code</script></body></html>"
-    web.film.Film.from_text(html, "film.html", store, 30)
+    let film = web.film.Film.from_text(html, "film.html", store, 30)
+    film.findings = [f.clone() for f in film.findings if f.code != "webgl-slow"]
+    film
 }
 
 fn heard(code: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper, script.ScriptHost } {
@@ -209,7 +211,6 @@ c.font = 'bold 40px serif'; say(c.font); c.font = '12px/2 \"JetBrains Mono\", mo
 
 test "images, canvases, bitmaps and pixels go in and out" {
     provide { std.sys.Host, text.Shaper, script.ScriptHost } {
-        if !(std.os.target() is .Windows) { std.r#test.skip("WebGL works only on Windows now"); return }
         let code = "$TOOLS
 const s = board(4, 2); s.fillStyle = '#f00'; s.fillRect(0, 0, 2, 2); s.fillStyle = '#0f0'; s.fillRect(2, 0, 2, 2);
 c.drawImage(s.canvas, 1, 1); say(px(1, 1), px(3, 2), px(5, 1)); c.imageSmoothingEnabled = false; c.drawImage(s.canvas, 10, 10, 16, 8); say(px(10, 10), px(17, 17), px(18, 10)); c.drawImage(s.canvas, 2, 0, 2, 2, 30, 30, 5, 5); say(px(30, 30), px(34, 34)); c.imageSmoothingEnabled = true; fresh(); c.drawImage(s.canvas, 0, 0, 40, 20); say(px(2, 5), px(37, 5), px(20, 5).split(',').slice(0, 2).every((v) => v > 90 && v < 165)); fresh(); c.drawImage(s.canvas, -2, 0, 4, 2, 0, 0, 8, 4); say(px(2, 1), px(5, 1));
