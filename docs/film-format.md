@@ -85,7 +85,7 @@ There are no tracks. `data-track-index` is accepted and has no effect. Clips can
 | `muted`, `data-has-audio="false"` | video, audio | The sound is not used |
 | `loop` | video, audio | Repeats the file. Works only with `data-duration` |
 
-- Pictures: PNG, JPEG, WebP and GIF (first frame only). SVG files do not work: put the `<svg>` in the HTML.
+- Pictures: PNG, JPEG, WebP, GIF (first frame only) and [SVG](css.md#svg-images).
 - Video and sound: MP4, MOV, M4A, 3GP, MKV, WebM, MP3, OGG, WAV, FLAC and AAC, if your ffmpeg can read them. VP8 and VP9 with transparency work.
 - A video that is shorter than its clip keeps its last picture.
 - Scripts cannot control media. `play()` has no effect, and setting `currentTime` is an error. Reading `currentTime` gives the time in the source file, with `data-media-start`, speed and `loop`.

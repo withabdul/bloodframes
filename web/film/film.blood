@@ -20,6 +20,7 @@ pub struct Film {
     shapes: web.layout.Shapes
     shelf: web.compose.Shelf
     stills: Vec<web.paint.Source>
+    drawings: Map<u64, web.drawing.Drawing>
     clips: Vec<media.video.Clip>
     tracks: Vec<media.sound.Track>
     scripted: Vec<script.Scripted>
@@ -101,7 +102,7 @@ pub fn Film.from_text(html: str, path: str, store: media.assets.Store, fps: u64)
     shelves.add_video_sizes(page, found)
     web.layout.settle_containers(mut page, fonts, shelves.shelf.naturals)
     let shapes = web.layout.Shapes.new(page, page.at(0.0), fonts, shelves.shelf.naturals)
-    let film = Film { page: move page, files: nested.files.clone(), findings: [], fonts: move fonts, shapes: move shapes, shelf: shelves.shelf.clone(), stills: shelves.stills.clone(), clips: [], tracks: [], scripted: [], pace: Pace {}, width: 0, height: 0, fps, frames: 0 }
+    let film = Film { page: move page, files: nested.files.clone(), findings: [], fonts: move fonts, shapes: move shapes, shelf: shelves.shelf.clone(), stills: shelves.stills.clone(), drawings: shelves.drawings.clone(), clips: [], tracks: [], scripted: [], pace: Pace {}, width: 0, height: 0, fps, frames: 0 }
     film.finish(found, mut report)
     film
 }
@@ -112,8 +113,9 @@ fn Film.with_scripts(move s: script.Scripted, files: [str], fps: u64, mut report
     let found = s.assets.media.clone()
     let shelf = s.assets.shelves.shelf.clone()
     let stills = std.mem.take(mut s.assets.shelves.stills)
+    let drawings = s.assets.shelves.drawings.clone()
     let shapes = web.layout.Shapes.new(page, page.at(0.0), fonts, shelf.naturals)
-    let film = Film { page: move page, files: files.to_vec(), findings: [], fonts: move fonts, shapes: move shapes, shelf: move shelf, stills: move stills, clips: [], tracks: [], scripted: [move s], pace: Pace {}, width: 0, height: 0, fps, frames: 0 }
+    let film = Film { page: move page, files: files.to_vec(), findings: [], fonts: move fonts, shapes: move shapes, shelf: move shelf, stills: move stills, drawings: move drawings, clips: [], tracks: [], scripted: [move s], pace: Pace {}, width: 0, height: 0, fps, frames: 0 }
     film.finish(found, mut report)
     film
 }
@@ -339,7 +341,17 @@ fn Film.paint_shot(film: Film, shot: script.Shot, batch: media.video.Batch, fram
     film.paint_picture(picture, batch, frame, drawn, store)
 }
 
-fn Film.paint_picture(film: Film, picture: web.picture.Picture, batch: media.video.Batch, frame: u64, drawn: Vec<web.paint.Source>, store: std.sync.Mutex<web.paint.Store>) -> canvas.Image {
+fn Film.paint_plates(film: Film, plates: [web.paint.Plate], store: std.sync.Mutex<web.paint.Store>) -> Vec<web.paint.Source> needs { text.Shaper } {
+    let out: Vec<web.paint.Source> = []
+    for plate in plates {
+        if plate.size.0 > 0 && film.drawings.get_view(plate.art.still) is .Some(drawing) {
+            out.push(web.paint.Source.art(drawing.paint(plate.art, plate.size, film.fonts, store)))
+        } else { out.push(web.paint.Source { levels: [] }) }
+    }
+    out
+}
+
+fn Film.paint_picture(film: Film, picture: web.picture.Picture, batch: media.video.Batch, frame: u64, drawn: Vec<web.paint.Source>, store: std.sync.Mutex<web.paint.Store>) -> canvas.Image needs { text.Shaper } {
     let live: Vec<web.paint.Source> = []
     for i in 0..film.clips.len() {
         live.push(if batch.image(i, frame) is .Some(img) { web.paint.Source.flat(img.to_owned()) } else { web.paint.Source { levels: [] } })
@@ -356,6 +368,17 @@ fn Film.paint_picture(film: Film, picture: web.picture.Picture, batch: media.vid
     for i in 0..drawn.len() {
         let canvas_view: view web.paint.Source = drawn[i]
         shown.push(canvas_view)
+    }
+    let plates = web.paint.plates_of(picture)
+    let arts = film.paint_plates(plates.all, store)
+    let nothing = web.paint.Source { levels: [] }
+    while shown.len() < picture.first_art {
+        let gap: view web.paint.Source = nothing
+        shown.push(gap)
+    }
+    for i in plates.picks {
+        let art: view web.paint.Source = arts[i]
+        shown.push(art)
     }
     web.paint.paint_views(picture, shown, store)
 }

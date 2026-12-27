@@ -132,13 +132,15 @@ fn fitting(room: f64, size: f64) -> f64 { room / std.f64.max(std.f64.round(room 
 
 fn laid(tile: web.style.Tile, room: web.picture.Rect, natural: Option<web.box.Natural>) -> Option<Laid> {
     if is_empty(room) { return .None }
-    let ratio: Option<f64> = if natural is .Some(n) { if n.width <= 0.0 || n.height <= 0.0 { return .None } else { .Some(n.width / n.height) } } else { .None }
-    let own = natural ?? web.box.Natural { width: room.w, height: room.h }
-    let w = own.width
-    let h = own.height
+    let ratio: Option<f64> = if natural is .Some(n) { if n.width <= 0.0 || n.height <= 0.0 { return .None } else if n.has_ratio { .Some(n.width / n.height) } else { .None } } else { .None }
+    let (w, h) = if natural is .Some(n) { n.in_room(room.w, room.h) } else { (room.w, room.h) }
     match tile.size {
         .Natural => {}
         .Cover | .Contain => {
+            if ratio.is_none() {
+                w = room.w
+                h = room.h
+            }
             let covers = tile.size is .Cover
             let kx = room.w / w
             let ky = room.h / h
@@ -228,18 +230,17 @@ fn tile_range(repeats: bool, from: f64, step: f64, low: f64, high: f64, size: f6
 }
 
 fn paint_tiles(s: Scene, mut w: Work, source: u64, place: Laid, clip: web.picture.Rect, move shape: Vec<web.picture.Step>) {
-    let size = s.shelf.sizes[source]
-    let from = web.picture.Rect { x: 0.0, y: 0.0, w: size.width, h: size.height }
+    let (shown, from) = w.source_for(s, source, place.r)
     let (left, right) = tile_range(place.across, place.r.x, place.step_x, clip.x, clip.x + clip.w, place.r.w)
     let (top, low) = tile_range(place.down, place.r.y, place.step_y, clip.y, clip.y + clip.h, place.r.h)
     if (right - left) * (low - top) > MOST_TILES {
-        w.marks.push(.Tiles { source, from, to: place.r, path: move shape })
+        w.marks.push(.Tiles { source: shown, from, to: place.r, path: move shape })
         return
     }
     w.open(web.picture.Layer { clip: move shape })
     for row in 0..(low - top).to_u64() {
         for column in 0..(right - left).to_u64() {
-            w.marks.push(.Image { source, from, to: moved(place.r, (left + column.to_f64()) * place.step_x, (top + row.to_f64()) * place.step_y) })
+            w.marks.push(.Image { source: shown, from, to: moved(place.r, (left + column.to_f64()) * place.step_x, (top + row.to_f64()) * place.step_y) })
         }
     }
     w.close()

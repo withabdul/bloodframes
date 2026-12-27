@@ -93,7 +93,7 @@ fn Work.natural(mut w: Work, scene: Scene, node: u64) -> web.box.Natural {
 
 fn Work.own_natural(mut w: Work, scene: Scene, node: u64) -> web.box.Natural {
     if scene.page.document.tag(node) == "canvas" { return web.box.canvas_size(scene.page.document, node) }
-    if scene.naturals.get_view(node) is .Some(found) { return web.box.Natural { width: found.width, height: found.height } }
+    if scene.naturals.lookup(node) is .Some(found) { return found }
     let tag = scene.page.document.tag(node)
     if tag == "img" {
         w.note(scene, node, .Warning, "unknown-size", "The size of this image is not known, so it takes no space without a CSS width and height")
@@ -139,6 +139,8 @@ fn picture_size(n: web.box.Natural, k: Known) -> (f64, f64) {
     }
 }
 
+fn Scene.fills_room(scene: Scene, node: u64) -> bool { scene.naturals.get_view(node) is .Some(found) && !found.has_width && !found.has_height && found.has_ratio }
+
 @inline(never)
 fn Work.picture_box(mut w: Work, scene: Scene, node: u64, sp: Space) -> (f64, f64) {
     let s = scene.style(node)
@@ -153,6 +155,7 @@ fn Work.picture_box(mut w: Work, scene: Scene, node: u64, sp: Space) -> (f64, f6
         wide: content_limits(limits(s, s.min_width, s.max_width, .Some(sp.cb_w), ew), ew)
         tall: content_limits(limits(s, s.min_height, s.max_height, sp.cb_h, eh), eh)
     }
+    if known.width.is_none() && known.height.is_none() && scene.fills_room(node) { known.width = .Some(more(sp.cb_w - across(sides(s.margin, sp.cb_w)) - ew, 0.0)) }
     let (a, b) = picture_size(w.natural(scene, node), known)
     let width = if sp.w is .Some(v) { v } else { a + ew }
     let tall = if sp.h is .Some(v) { v } else { b + eh }

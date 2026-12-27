@@ -16,7 +16,7 @@ pub struct Scene {
     clear: bool = false
 }
 
-struct Work { children: Vec<Vec<u64>>, roots: Vec<u64>, marks: Vec<web.picture.Mark>, outlines: text.Outlines, blends: bool, glass: bool, backdrop: Option<u64>, names: Map<str, u64>, has_names: bool, steady: f64, clipping: bool, depth: u64 }
+struct Work { children: Vec<Vec<u64>>, roots: Vec<u64>, marks: Vec<web.picture.Mark>, outlines: text.Outlines, blends: bool, glass: bool, backdrop: Option<u64>, names: Map<str, u64>, has_names: bool, steady: f64, clipping: bool, depth: u64, arts: Vec<web.picture.Art> = [] }
 
 @derive(Copy)
 struct Lifted { at: u64, z: i64 }
@@ -279,14 +279,21 @@ fn paint_content(s: Scene, mut w: Work, at: u64) needs { text.Shaper } {
     let natural = s.shelf.naturals.lookup(b.node) ?? size
     if natural.width <= 0.0 || natural.height <= 0.0 { return }
     let to = fitted(s.style(at).object_fit, area, natural, s.style(at).object_x, s.style(at).object_y)
-    let from = web.picture.Rect { x: 0.0, y: 0.0, w: size.width, h: size.height }
+    let (shown, from) = w.source_for(s, source, to)
     let inner = web.box.Sides { top: b.border.top + b.padding.top, right: b.border.right + b.padding.right, bottom: b.border.bottom + b.padding.bottom, left: b.border.left + b.padding.left }
     let corners = s.radii(at).inside(inner)
     let spills = to.w > area.w + 0.01 || to.h > area.h + 0.01
     let cut = spills || !corners.is_sharp()
     if cut { w.open(web.picture.Layer { clip: rounded(area, corners) }) }
-    w.marks.push(.Image { source, from, to })
+    w.marks.push(.Image { source: shown, from, to })
     if cut { w.close() }
+}
+
+fn Work.source_for(mut w: Work, s: Scene, source: u64, to: web.picture.Rect) -> (u64, web.picture.Rect) {
+    let size = s.shelf.sizes[source]
+    if !size.drawn { return (source, web.picture.Rect { x: 0.0, y: 0.0, w: size.width, h: size.height }) }
+    w.arts.push(web.picture.Art { still: source, w: to.w, h: to.h })
+    (s.shelf.sizes.len() + w.arts.len() - 1, web.picture.Rect { x: 0.0, y: 0.0, w: to.w, h: to.h })
 }
 
 fn background_owner(s: Scene) -> Option<u64> {
@@ -322,7 +329,7 @@ pub fn compose(s: Scene, width: u64, height: u64, mut outlines: text.Outlines) -
     if w.backdrop is .Some(at) && s.style(at).visible { paint_fills(s, mut w, s.style(at).background, film_rooms(film), []) }
     let roots = w.roots.clone()
     for root in roots { paint_context(s, mut w, root) }
-    let Work { marks, outlines: used, .. } = move w
+    let Work { marks, arts, outlines: used, .. } = move w
     outlines = move used
-    web.picture.Picture { width, height, marks: move marks }
+    web.picture.Picture { width, height, marks: move marks, arts: move arts, first_art: s.shelf.sizes.len() }
 }

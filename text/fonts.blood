@@ -107,6 +107,8 @@ pub fn FontSet.add(mut set: FontSet, source: FaceSource, bytes: [u8]) needs { Sh
     set.faces.push(move face)
 }
 
+pub fn FontSet.without_supplied(set: FontSet) -> FontSet { FontSet { faces: [face.clone() for face in set.faces if !face.supplied], held: 0 } }
+
 pub fn FontSet.close(move set: FontSet) needs { Shaper } {
     for face in set.faces { Shaper.close(face.handle) }
 }

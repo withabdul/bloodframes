@@ -17,7 +17,14 @@ pub struct TextRun { node: u64, x: f64, baseline: f64, part: text.Part }
 pub struct Tree { boxes: Vec<Box>, findings: Vec<web.dom.Finding> }
 
 @derive(Copy)
-pub struct Natural { width: f64, height: f64 }
+pub struct Natural { width: f64, height: f64, has_width: bool = true, has_height: bool = true, has_ratio: bool = true, drawn: bool = false }
+
+pub fn Natural.in_room(n: Natural, w: f64, h: f64) -> (f64, f64) {
+    if !n.has_ratio { return (if n.has_width { n.width } else { w }, if n.has_height { n.height } else { h }) }
+    if n.has_width || n.has_height { return (n.width, n.height) }
+    let k = std.f64.min(w / n.width, h / n.height)
+    (n.width * k, n.height * k)
+}
 
 fn canvas_side(document: web.dom.Document, node: u64, name: str, normal: f64) -> f64 {
     let given = (document.attr(node, name) ?? "").trim()

@@ -1,0 +1,52 @@
+namespace web.drawing
+
+const OPEN: str = "<svg xmlns='http://www.w3.org/2000/svg'"
+
+fn size_of(attrs: str) -> str {
+    let .Some(d) = parse("$OPEN $attrs><rect width='9' height='9'/></svg>") else { return "none" }
+    "${d.size.width.to_u64()} ${d.size.height.to_u64()} ${d.size.has_width} ${d.size.has_height} ${d.size.has_ratio}"
+}
+
+fn codes(text: str) -> str {
+    let .Some(d) = parse(text) else { return "none" }
+    std.text.join([f.code.clone() for f in d.findings], " ")
+}
+
+test "an SVG image takes its size from its attributes, then its view box, then the browser defaults" {
+    assert size_of("width='40' height='20px'") == "40 20 true true true"
+    assert size_of("width='40' viewBox='0 0 10 20'") == "40 80 true true true"
+    assert size_of("height='40' viewBox='0 0 10 20'") == "20 40 true true true"
+    assert size_of("viewBox='0 0 24 24'") == "150 150 false false true"
+    assert size_of("width='100%' height='100%' viewBox='0 0 400 100'") == "300 75 false false true"
+    assert size_of("width='40'") == "40 150 true false false"
+    assert size_of("") == "300 150 false false false"
+}
+
+test "only a file with an svg element at its start is an SVG image" {
+    assert codes("$OPEN/>") == ""
+    assert codes("\u{feff}<?xml version='1.0'?>\n<!-- a > b --><!DOCTYPE svg [ <!ENTITY a 'b'> ]>\n$OPEN><style><![CDATA[ rect > g { fill: red } ]]></style></svg>") == ""
+    for text in ["", "<", "<?xml", "<!--", "<!DOCTYPE svg [ <", "<html>$OPEN/></html>", "svg"] { assert codes(text) == "none" }
+}
+
+test "an SVG image reports what it cannot use" {
+    assert codes("$OPEN><script>x()</script></svg>") == "svg-image"
+    assert codes("<svg/>") == "svg-image"
+    assert codes("$OPEN><style>@import url(a.css); @font-face { font-family: A; src: url(a.woff) } rect { mask-image: url(a.png) }</style><rect/></svg>") == "svg-image svg-image svg-image"
+    assert codes("$OPEN><style>@keyframes a { to { opacity: 0 } } rect { animation: a 1s }</style><rect/></svg>") == "svg-image"
+    assert codes("$OPEN><pattern/><filter id='a'><feImage/></filter><metadata><rdf:RDF/></metadata></svg>") == "unsupported-tag unsupported-filter"
+}
+
+test "broken SVG images never trap" (seed: u64) {
+    provide { text.Shaper } {
+        let fonts = text.FontSet.bundled()
+        let r = noise.Rng.new(seed.to_u32() + 3)
+        let whole = "$OPEN width='30' height='20' viewBox='0 0 30 20'><style>rect { fill: red }</style><filter id='n'><feTurbulence baseFrequency='.9' numOctaves='2'/></filter><g transform='scale(2)'><rect width='100%' height='9' filter='url(#n)'/><path d='M0 0L9 9z'/><text x='1' y='9'>ab</text><use href='#n'/></g></svg>"
+        for _ in 0..16u64 {
+            let from = (r.next() * whole.len().to_f64()).to_u64()
+            let to = std.num.min(from + (r.next() * 12.0).to_u64(), whole.len())
+            let broken = "${whole[0..from]}${["", "9", "-1e30", "<", "'", ">", "%"][(r.next() * 7.0).to_u64()]}${whole[to..whole.len()]}"
+            if parse(broken) is .Some(d) { assert d.flat(fonts).px.len() > 0 }
+        }
+        fonts.close()
+    }
+}

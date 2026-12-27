@@ -1,0 +1,101 @@
+namespace web.paint
+
+const MOST_ART_AREA: f64 = 16000000.0
+const MOST_AREA_TOGETHER: f64 = 64000000.0
+const LONGEST_ART: f64 = 16384.0
+const STEPS_FOR_DOUBLE: f64 = 4.0
+
+fn steady_scale(v: f64) -> f64 {
+    if std.f64.abs(v - 1.0) < 0.0005 { return 1.0 }
+    let held = std.f64.clamp(v, 0.0625, 16.0)
+    std.f64.pow(2.0, std.f64.ceil(std.f64.ln(held) / std.f64.ln(2.0) * STEPS_FOR_DOUBLE - 0.001) / STEPS_FOR_DOUBLE)
+}
+
+pub fn art_size(art: web.picture.Art, kx: f64, ky: f64) -> (u64, u64) {
+    let w = art.w * kx
+    let h = art.h * ky
+    if !(w > 0.0 && h > 0.0) { return (0, 0) }
+    let k = std.f64.min(1.0, std.f64.sqrt(MOST_ART_AREA / (w * h)))
+    (std.f64.clamp(std.f64.round(w * k), 1.0, LONGEST_ART).to_u64(), std.f64.clamp(std.f64.round(h * k), 1.0, LONGEST_ART).to_u64())
+}
+
+fn find_scales(marks: [web.picture.Mark], base: canvas.Affine, first: u64, mut scales: [(f64, f64)]) {
+    let stack: Vec<canvas.Affine> = [base]
+    for mark in marks {
+        let m = stack[stack.len() - 1]
+        match mark {
+            .Open(layer) => {
+                let inner = if warp_of(layer).is_some() { canvas.Affine {} } else { m.then(layer.transform) }
+                for effect in layer.effects { if effect is .Mask { veils, .. } { for veil in veils { find_scales(veil.marks, inner, first, mut scales) } } }
+                stack.push(inner)
+            }
+            .Close => if stack.len() > 1 { stack.truncate(stack.len() - 1) }
+            .Image { source, .. } | .Tiles { source, .. } => {
+                if source < first || source - first >= scales.len() { continue }
+                let known = scales[source - first]
+                scales[source - first] = (std.f64.max(known.0, length(m.a, m.b)), std.f64.max(known.1, length(m.c, m.d)))
+            }
+            _ => {}
+        }
+    }
+}
+
+@derive(Copy)
+pub struct Plate { art: web.picture.Art, size: (u64, u64) }
+
+pub struct Plates { all: Vec<Plate>, picks: Vec<u64> }
+
+fn Plates.find(plates: Plates, wanted: Plate) -> Option<u64> {
+    for i in 0..plates.all.len() {
+        let known = plates.all[i]
+        if known.art.still == wanted.art.still && known.art.w == wanted.art.w && known.art.h == wanted.art.h && known.size == wanted.size { return .Some(i) }
+    }
+    .None
+}
+
+fn Plates.limit(mut plates: Plates) {
+    let total: f64 = 0.0
+    for plate in plates.all { total += plate.size.0.to_f64() * plate.size.1.to_f64() }
+    if total <= MOST_AREA_TOGETHER { return }
+    let k = std.f64.sqrt(MOST_AREA_TOGETHER / total)
+    for i in 0..plates.all.len() {
+        let (w, h) = plates.all[i].size
+        plates.all[i].size = (std.num.max((w.to_f64() * k).to_u64(), 1), std.num.max((h.to_f64() * k).to_u64(), 1))
+    }
+}
+
+pub fn plates_of(picture: web.picture.Picture) -> Plates {
+    let out = Plates { all: [], picks: [] }
+    let sizes = art_sizes(picture)
+    for i in 0..sizes.len() {
+        let wanted = Plate { art: picture.arts[i], size: sizes[i] }
+        if out.find(wanted) is .Some(known) {
+            out.picks.push(known)
+            continue
+        }
+        out.picks.push(out.all.len())
+        out.all.push(wanted)
+    }
+    out.limit()
+    out
+}
+
+fn art_sizes(picture: web.picture.Picture) -> Vec<(u64, u64)> {
+    if picture.arts.is_empty() { return [] }
+    let scales = Vec.filled<(f64, f64)>(picture.arts.len(), (0.0, 0.0))
+    find_scales(picture.marks, canvas.Affine {}, picture.first_art, mut scales)
+    [if scales[i].0 > 0.0 && scales[i].1 > 0.0 { art_size(picture.arts[i], steady_scale(scales[i].0), steady_scale(scales[i].1)) } else { (0, 0) } for i in 0..scales.len()]
+}
+
+pub fn paint_art(marks: Vec<web.picture.Mark>, art: web.picture.Art, size: (u64, u64), store: std.sync.Mutex<Store>) -> canvas.Image {
+    let all: Vec<web.picture.Mark> = [.Open(web.picture.Layer { transform: canvas.Affine { a: size.0.to_f64() / art.w, d: size.1.to_f64() / art.h } })]
+    for mark in marks { all.push(mark.clone()) }
+    all.push(.Close)
+    paint_views(web.picture.Picture { width: size.0, height: size.1, marks: move all }, [], store)
+}
+
+pub fn Source.art(move img: canvas.Image) -> Source {
+    let out = Source.flat(move img)
+    out.is_art = true
+    out
+}

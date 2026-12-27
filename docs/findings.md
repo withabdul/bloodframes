@@ -75,6 +75,7 @@ A test compares this table with the codes in the source.
 | Code | Level | Meaning | Fix |
 | --- | --- | --- | --- |
 | `asset` | error | A file could not be read or downloaded, or a rule does not allow it. The message gives the reason | Correct the path. See [network.md](network.md) |
+| `svg-image` | warning | An SVG image uses something that does not work in an image: a script, an animation, a font or a file outside of it. Or it has no `xmlns`, so a browser does not show it | Correct the SVG, or put the `<svg>` in the HTML |
 | `unknown-size` | warning | A picture has no known size, so it uses no space | Correct the picture, or set `width` and `height` in CSS |
 | `missing-font` | warning | A font family is not loaded. A different font is used | Add `@font-face`, or use a [bundled font](fonts.md) |
 | `missing-glyph` | warning | No font has these characters | Add the `@font-face` from the hint |

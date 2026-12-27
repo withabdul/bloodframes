@@ -1,0 +1,79 @@
+namespace web.film
+
+const DIAMOND: str = "<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'><rect width='10' height='20' fill='#0f0'/></svg>"
+const SQUARE: str = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'><rect width='100%' height='100%' fill='#00f'/></svg>"
+const GRAIN: str = "<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  1 0 0 0 0'/></filter><rect width='100%' height='100%' filter='url(#n)'/></svg>"
+
+fn percent_url(svg: str) -> str { "data:image/svg+xml;utf8,${svg.replace("%", "%25").replace("#", "%23").replace("<", "%3C").replace(">", "%3E").replace("'", "%27")}" }
+
+fn base64_url(svg: str) -> str { "data:image/svg+xml;base64,${std.enc.base64_str(std.bytes.of_str(svg), .Standard)}" }
+
+fn placed(left: u64, top: u64, size: str, css: str) -> str { "<div style=\"position:absolute;left:${left}px;top:${top}px;$size;$css\"></div>" }
+
+test "SVG images work in data addresses and files, with size, repeat, position, mask and object-fit" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfsvg")?
+        defer dir.close_quiet()
+        let body = "<style>rect { fill: red } svg { opacity: 0.2 }</style>"
+        body.push(placed(0, 0, "width:40px;height:20px", "background:url(${base64_url(DIAMOND)})"))
+        body.push(placed(40, 0, "width:40px;height:20px", "background:url(&quot;${percent_url(DIAMOND)}&quot;) no-repeat 20px 0"))
+        body.push(placed(80, 0, "width:40px;height:20px", "background:url(half.svg) 0 0/100% 100%"))
+        body.push(placed(120, 0, "width:40px;height:20px", "background:url(${base64_url(SQUARE)}) no-repeat center"))
+        body.push(placed(0, 40, "width:40px;height:20px", "background:#ff0;mask-image:url(${base64_url(DIAMOND)})"))
+        body.push("<img src=\"${base64_url(SQUARE)}\" style=\"position:absolute;left:40px;top:40px;width:40px;height:20px\">")
+        body.push("<div style=\"position:absolute;left:80px;top:40px;width:30px\"><img src=\"${base64_url(SQUARE)}\" style=\"display:block\"></div>")
+        body.push("<canvas id=\"c\" width=\"30\" height=\"20\" style=\"position:absolute;left:120px;top:40px\"></canvas><canvas id=\"d\" width=\"30\" height=\"20\" style=\"position:absolute;left:120px;top:60px\"></canvas>")
+        let code = "const i = new Image(); i.onload = () => document.getElementById('c').getContext('2d').drawImage(i, 0, 0); i.src = 'half.svg'; i.decode().then(() => createImageBitmap(i)).then((b) => document.getElementById('d').getContext('2d').drawImage(b, 0, 0));"
+        let film = Film.open(write_all(dir, [("half.svg", DIAMOND)], body, code)?, Options { fps: 10 })?
+        assert web.advice.as_text(film.findings) == "0 errors, 0 warnings"
+        let img = film.draw_at(0.5)?
+        let green = (0u64, 255u64, 0u64)
+        let blue = (0u64, 0u64, 255u64)
+        let black = (0u64, 0u64, 0u64)
+        for (x, y, want) in [
+            (5u64, 10u64, green), (15, 10, black), (25, 10, green), (35, 10, black)
+            (45, 10, black), (65, 10, green), (75, 10, black)
+            (85, 10, green), (97, 10, green), (103, 10, black)
+            (125, 10, black), (140, 10, blue), (155, 10, black)
+            (5, 50, (255, 255, 0)), (15, 50, black), (25, 50, (255, 255, 0))
+            (45, 50, black), (60, 50, blue), (75, 50, black)
+            (82, 68, blue), (108, 42, blue), (112, 50, black)
+            (125, 50, green), (135, 50, black), (125, 70, green), (135, 70, black)
+        ] { if !paint_is(img, x, y, want) { std.r#test.assert_eq("$x $y", "${want.0} ${want.1} ${want.2}", "${level(img, x, y).0} ${level(img, x, y).1} ${level(img, x, y).2}") } }
+        film.close()
+    }
+}
+
+test "film grain from an SVG image repeats, and is the same in snapshots and the render" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfgrain")?
+        defer dir.close_quiet()
+        let body = "<div id=\"g\" style=\"position:absolute;inset:0;background-image:url(&quot;${percent_url(GRAIN)}&quot;);opacity:0.5;mix-blend-mode:screen\"></div>"
+        let film = Film.open(write_all(dir, [], body, "main.to('#g', { x: 20, duration: 3, ease: 'steps(3)' }, 0);")?, Options { fps: 10 })?
+        assert web.advice.as_text(film.findings) == "0 errors, 0 warnings"
+        let img = film.draw_at(0.0)?
+        let seen = Set.new<u8>()
+        for y in 0..40u64 { for x in 0..120u64 {
+            assert level(img, x, y) == level(img, x + 32, y) && level(img, x, y) == level(img, x, y + 32)
+            let _ = seen.insert(level(img, x, y).0)
+        } }
+        assert seen.len() > 30
+        assert wrong_shuffled(move film, dir)? == []
+    }
+}
+
+test "an SVG image that cannot be drawn gives a finding" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfsvg")?
+        defer dir.close_quiet()
+        let huge = "<svg xmlns='http://www.w3.org/2000/svg' width='1e9' height='1e9'><rect width='100%' height='100%' fill='#0f0'/></svg>"
+        let body = "<img src=\"data:image/svg+xml,hello\" style=\"width:9px\"><img src=\"data:image/svg+xml,%3Chtml%3E\" style=\"width:9px\"><img src=\"${base64_url("<svg xmlns='http://www.w3.org/2000/svg'><script>1</script><pattern/></svg>")}\"><img src=\"${base64_url(huge)}\" style=\"position:absolute;left:0;top:0\">"
+        let film = Film.open(write_all(dir, [], body, "")?, Options { fps: 10 })?
+        let shown = web.advice.as_text(film.findings)
+        assert shown.contains("this image format is not supported; use PNG, JPEG, WebP, GIF or SVG")
+        assert shown.contains("A script in an SVG image does not run") && shown.contains("line 1: `<pattern>` is not supported")
+        assert shown.contains("3 errors, 2 warnings")
+        assert paint_is(film.draw_at(0.0)?, 80, 40, (0, 255, 0))
+        film.close()
+    }
+}

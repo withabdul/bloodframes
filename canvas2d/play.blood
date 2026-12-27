@@ -438,6 +438,14 @@ pub fn Boards.contains(b: Boards, id: u64, p: canvas.Pt, odd: bool, stroke: bool
     false
 }
 
+pub fn straight_bytes(img: canvas.Image) -> Vec<u8> {
+    let out = Vec.filled<u8>(8 + img.w * img.h * 4, 0)
+    out.put_u32_le(0, img.w.to_u32())
+    out.put_u32_le(4, img.h.to_u32())
+    for i in 0..img.w * img.h { out.put_u32_le(8 + i * 4, straight(std.bytes.load_u32_le(img.px, i * 4))) }
+    out
+}
+
 fn straight(p: u32) -> u32 {
     let turned = media.images.bgra(p)
     let a = p >> 24

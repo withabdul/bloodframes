@@ -81,13 +81,21 @@ fn Scripted.draw(mut s: Scripted) needs { text.Shaper, ScriptHost } fails { medi
     }
 }
 
-fn Scripted.show_picture(mut s: Scripted, id: u64, url: str) needs { std.sys.Fs, std.sys.Process } fails { media.Failure } {
+fn Scripted.show_picture(mut s: Scripted, id: u64, url: str) needs { std.sys.Fs, std.sys.Process, text.Shaper } fails { media.Failure } {
     let index = s.assets.shelves.shelf.urls.lookup(url)
-    if index is .Some(i) && i < s.assets.shelves.stills.len() {
+    if index is .Some(i) && i < s.assets.shelves.stills.len() && !s.assets.shelves.drawings.contains(i) {
         s.boards.add_picture(id, s.assets.shelves.stills[i].clone())
         return
     }
+    if index is .Some(i) && s.assets.shelves.drawings.get_view(i) is .Some(drawing) {
+        s.boards.add_picture(id, web.paint.Source.flat(drawing.flat(s.assets.fonts)))
+        return
+    }
     let .Some(path) = s.assets.paths.lookup(url) else { fail too_late(url) }
+    if web.drawing.read(path)? is .Some(drawing) {
+        s.boards.add_picture(id, web.paint.Source.flat(drawing.flat(s.assets.fonts)))
+        return
+    }
     s.boards.add_picture(id, web.paint.Source.flat(media.images.decode(path)?))
 }
 

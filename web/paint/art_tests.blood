@@ -1,0 +1,33 @@
+namespace web.paint
+
+fn plates_for(scale: f64, arts: [web.picture.Art]) -> Plates {
+    let box = web.picture.Rect { x: 0.0, y: 0.0, w: 10.0, h: 10.0 }
+    let marks: Vec<web.picture.Mark> = [.Open(web.picture.Layer { transform: canvas.Affine { a: scale, d: scale, e: 5.5 } })]
+    for i in 0..arts.len() { marks.push(.Image { source: 2 + i, from: box, to: box }) }
+    marks.push(.Close)
+    plates_of(web.picture.Picture { width: 20, height: 20, marks: move marks, arts: arts.to_vec(), first_art: 2 })
+}
+
+test "an SVG image is drawn at its exact size, in steps for a scale, and one time for equal uses" {
+    let one = web.picture.Art { still: 0, w: 100.0, h: 50.0 }
+    let same = plates_for(1.0, [one, one, web.picture.Art { still: 1, ..one }])
+    assert same.all.len() == 2 && same.picks == [0u64, 0, 1] && same.all[0].size == (100u64, 50u64)
+    assert plates_for(2.0, [one]).all[0].size == (200u64, 100u64)
+    let sizes = Set.new<u64>()
+    for i in 0..100u64 {
+        let size = plates_for(1.0 + i.to_f64() * 0.01, [one]).all[0].size
+        assert size.0.to_f64() > 99.0 + i.to_f64()
+        let _ = sizes.insert(size.0)
+    }
+    assert sizes.len() == 5
+}
+
+test "SVG images have a limit for their pixels" {
+    let huge = web.picture.Art { still: 0, w: 1.0e9, h: 1.0e9 }
+    let size = plates_for(1.0, [huge]).all[0].size
+    assert size == (4000u64, 4000u64)
+    let total: u64 = 0
+    for plate in plates_for(1.0, [web.picture.Art { still: i, ..huge } for i in 0..9u64]).all { total += plate.size.0 * plate.size.1 }
+    assert total <= 64000000
+    assert plates_for(1.0, [web.picture.Art { still: 0, w: 1.0e9, h: 0.5 }]).all[0].size == (16384u64, 1u64)
+}

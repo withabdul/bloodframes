@@ -78,7 +78,8 @@ SVG shapes have one source: `web.compose.shape_steps`. The painter uses it, and 
 - An element with a 3D transform becomes a `Warp` layer: the painter draws it flat, then casts it with a 3×3 matrix. Elements in one `preserve-3d` space are sorted by the depth of their center. Planes that cut each other are not split.
 - Masks, backdrop filters and warps are effects of a layer. A layer without effects takes the old path and costs nothing more.
 - An SVG `<filter>` becomes a `web.picture.Graph` in its layer. `web/filter.blood` connects the inputs and checks the limits. `web/compose/filter.blood` reads the attributes in each frame. `web/paint/graph.blood` runs the steps on 8-bit pictures. In `linearRGB`, a picture keeps premultiplied linear light in the sRGB curve, so opaque pixels are the same in both colour spaces.
-- `web.paint.Store` keeps noise, and the steps that use only noise, between frames. All paint workers use it. The key is the text of all values that change the picture. It has a limit of 256 MB, and the oldest pictures go first.
+- An SVG image is a `web.drawing.Drawing`: its own document and styles, with nothing from the page. `web.compose` puts an `Art` in the picture for each use, with its CSS size. `web/paint/art.blood` finds the pixels that it needs, and the usual SVG code draws it one time for `web.paint.Store`. The size in pixels is exact without a `scale`. With one, it goes up in steps, so a moving scale does not draw it for each frame.
+- `web.paint.Store` keeps SVG images, noise, and the steps that use only noise, between frames. All paint workers use it. The key is the text of all values that change the picture. It has a limit of 256 MB, and the oldest pictures go first.
 
 What the engine does not know stays a finding. Examples are `@container`, `@property`, `<pattern>`, `<textPath>`, `zoom`, `ch`, `text-indent` and subgrid.
 
