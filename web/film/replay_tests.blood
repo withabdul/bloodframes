@@ -91,13 +91,62 @@ test "films that depend only on time are not stepped" {
     }
 }
 
+const SCENE: str = "<svg width=\"64\" height=\"64\"><g id=\"scene\"><path id=\"mark\" fill=\"#fff\" d=\"M0 0H64V64H0Z\"/></g></svg>"
+
+fn leaves_traces(hide: str) -> str {
+    "const scene = document.getElementById('scene'), mark = document.getElementById('mark'); let on; addEventListener('hf-seek', (e) => { const t = e.detail.time, now = t > 0.5 && t < 1.5; if (now) { mark.setAttribute('d', 'M0 0H' + t * 30 + 'V64H0Z'); scene.style.$hide = ''; } else if (on !== false) scene.style.$hide = '${if hide == "display" { "none" } else { "hidden" }}'; if (!now && on) mark.setAttribute('transform', 'scale(2)'); if (now) mark.removeAttribute('transform'); on = now; });"
+}
+
+test "old values in hidden elements do not make a film step" {
+    provide { std.sys.Host, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfhidden")?
+        defer dir.close_quiet()
+        for hide in ["display", "visibility"] {
+            let film = Film.open(write_film(dir, SCENE.replace("<g id", "<g style=\"$hide:${if hide == "display" { "none" } else { "hidden" }}\" id"), leaves_traces(hide)), Options { fps: 10 })?
+            assert !film.pace.steps && film.findings.is_empty()
+            film.close()
+        }
+        let counted = "let n = 0; const scene = document.getElementById('scene'); scene.style.display = 'none'; addEventListener('hf-seek', (e) => { n += 1; const t = e.detail.time; scene.style.display = t > 0.3 && t < 0.7 ? '' : 'none'; document.getElementById('mark').setAttribute('d', 'M0 0H' + n + 'V64H0Z'); });"
+        let film = Film.open(write_film(dir, SCENE, counted), Options { fps: 10 })?
+        assert film.pace.steps
+        film.close()
+    }
+}
+
+test "a script can remember the last color that it wrote" {
+    provide { std.sys.Host, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfremember")?
+        defer dir.close_quiet()
+        let code = "let was = ''; const box = document.getElementById('box'); addEventListener('hf-seek', (e) => { const t = e.detail.time; box.style.display = t < 0.5 ? 'none' : ''; if (t < 0.5) return; const color = t < 1 ? '#ff0000' : '#00ff00'; if (color !== was) { was = color; box.style.background = color; } });"
+        let film = Film.open(write_film(dir, "<div id=\"box\" style=\"width:64px;height:64px;background:#0000ff\"></div>", code), Options { fps: 10 })?
+        defer film.close()
+        assert !film.pace.steps && film.findings.is_empty()
+        for t in [1.5f64, 0.7, 1.8, 1.2] {
+            let seen = level(film.draw_at(t)?, 32, 32)
+            assert if t < 1.0 { seen.0 > 250 && seen.1 < 5 } else { seen.0 < 5 && seen.1 > 250 }
+        }
+    }
+}
+
+test "a video that moves one step for each frame makes a film step" {
+    provide { std.sys.Host, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfvideostate")?
+        defer dir.close_quiet()
+        make(["-f", "lavfi", "-i", "testsrc=s=64x64:r=10:d=2", "-pix_fmt", "yuv420p", dir.join("clip.mp4")?])?
+        let video = "<video id=\"v\" src=\"clip.mp4\" muted data-start=\"0\" data-duration=\"2\" style=\"position:absolute;left:0;top:0;width:64px;height:64px;object-fit:none\"></video>"
+        let film = Film.open(write_film(dir, video, "let n = 0; addEventListener('hf-seek', () => { n += 1; document.getElementById('v').style.objectPosition = -n + 'px 0px'; });"), Options { fps: 10 })?
+        defer film.close()
+        assert film.pace.steps
+    }
+}
+
 test "a WebGL picture that a later frame changes is right again at an early time" {
     provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
         let dir = std.r#test.TempDir.with_prefix("bfglstate")?
         defer dir.close_quiet()
         let code = "const gl = document.getElementById('c').getContext('webgl2'); const fill = (r, b) => { gl.clearColor(r, 0, b, 1); gl.clear(gl.COLOR_BUFFER_BIT); };\nfill(1, 0); addEventListener('hf-seek', (e) => { if (e.detail.time >= 1) fill(0, 1); });"
         let film = Film.open(write_film(dir, "<canvas id=\"c\" width=\"64\" height=\"64\"></canvas>", code), Options { fps: 10 })?
-        assert film.pace.steps
+        assert film.pace.forward
         for t in [0.0f64, 1.5, 0.5] {
             let seen = level(film.draw_at(t)?, 32, 32)
             assert if t < 1.0 { seen.0 > 250 && seen.2 < 5 } else { seen.0 < 5 && seen.2 > 250 }

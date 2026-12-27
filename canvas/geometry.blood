@@ -1,9 +1,9 @@
 namespace canvas
 
-@derive(Copy)
+@derive(Copy, Eq)
 pub struct Pt { x: f64, y: f64 }
 
-@derive(Copy)
+@derive(Copy, Eq)
 pub struct Affine { a: f64 = 1.0, b: f64 = 0.0, c: f64 = 0.0, d: f64 = 1.0, e: f64 = 0.0, f: f64 = 0.0 }
 
 @derive(Copy)

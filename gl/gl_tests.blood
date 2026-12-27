@@ -108,6 +108,21 @@ const results = [raw(false, false, two), raw(true, false, two), raw(false, true,
     }
 }
 
+test "an image can become a texture for the first time after the page starts" {
+    provide { std.sys.Host, text.Shaper, script.ScriptHost } {
+        let picture = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAACCAYAAACZgbYnAAAAEklEQVR4nGM4kcLwn+FEipExABUPA73evyyjAAAAAElFTkSuQmCC"
+        let film = drawn("<canvas id=\"a\" width=\"40\" height=\"40\" style=\"position:absolute;left:0\"></canvas><canvas id=\"b\" width=\"40\" height=\"40\" style=\"position:absolute;left:40px\"></canvas>", "$GL
+const show = (id, image) => { const gl = make(id, { alpha: false, antialias: false }); const texture = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, texture); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image); gl.bindFramebuffer(gl.READ_FRAMEBUFFER, gl.createFramebuffer()); gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0); gl.blitFramebuffer(0, 0, 1, 1, 0, 0, 40, 40, gl.COLOR_BUFFER_BIT, gl.NEAREST); };
+const plain = new Image(); plain.src = '$picture'; const blobbed = new Image();
+(async () => { await plain.decode(); const url = URL.createObjectURL(await (await fetch(plain.src)).blob()); blobbed.src = url; await blobbed.decode(); URL.revokeObjectURL(url); })();
+addEventListener('hf-seek', (e) => { if (e.detail.time >= 1) { show('a', plain); show('b', blobbed); } });")
+        defer film.close()
+        assert listing(film) == "0 errors, 0 warnings"
+        let img = film.draw_at(1.2)?
+        assert is_near(img, 20, 20, 200, 100, 0) && is_near(img, 60, 20, 200, 100, 0)
+    }
+}
+
 test "WebGL problems become findings with their line" {
     provide { std.sys.Host, text.Shaper, script.ScriptHost } {
         let shader = "const gl = document.getElementById('a').getContext('webgl2');\nconst s = gl.createShader(gl.VERTEX_SHADER); gl.shaderSource(s, `#version 300 es\nvoid main() {\n  gl_Position = vec4(nothing, 1.0);\n}`);\ngl.compileShader(s);"

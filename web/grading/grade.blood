@@ -17,12 +17,13 @@ const TINT: u64 = 7
 const VIBRANCE: u64 = 8
 const SATURATION: u64 = 9
 
-@derive(Copy)
+@derive(Copy, Eq)
 pub struct Wheel { hue: f64 = 0.0, amount: f64 = 0.0, level: f64 = 0.0 }
 
-@derive(Copy)
+@derive(Copy, Eq)
 pub struct Span { low: f64 = 0.0, high: f64 = 1.0, soft: f64 = 0.05 }
 
+@derive(Eq)
 pub struct Pick {
     hue: f64
     range: f64
@@ -36,12 +37,13 @@ pub struct Pick {
     tint: f64
 }
 
-@derive(Copy)
+@derive(Copy, Eq)
 pub struct Vignette { amount: f64 = 0.0, midpoint: f64 = 0.5, roundness: f64 = 0.0, feather: f64 = 0.65 }
 
-@derive(Copy)
+@derive(Copy, Eq)
 pub struct Grain { amount: f64 = 0.0, size: f64 = 0.25, roughness: f64 = 0.5 }
 
+@derive(Eq)
 pub struct Grade {
     text: str
     share: f64 = 1.0

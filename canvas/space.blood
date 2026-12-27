@@ -3,7 +3,7 @@ namespace canvas
 @derive(Copy)
 pub struct Space { m: [f64; 16] }
 
-@derive(Copy)
+@derive(Copy, Eq)
 pub struct Plane { m: [f64; 9] }
 
 pub fn Space.flat() -> Space { Space { m: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0] } }
