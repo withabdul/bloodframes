@@ -19,8 +19,8 @@ For a code that is not here, the hint is enough.
 | `counts-frames` | A script adds a step in each frame, so the speed changes with `--fps`. Write `x = speed * time`. `lint` cannot find this if the same canvas also shows the time |
 | `unsupported-value`, `unsupported-property` | See [css.md](css.md) |
 | `animation-jumps` | Write the same functions in each keyframe: `translateY(40px) scale(1)` to `translateY(0) scale(1)` |
-| `webgl-missing` | `libEGL.dll` and `libGLESv2.dll` must be beside `bloodframes.exe`. This is an installation problem, so tell the user |
-| `webgpu-missing` | `wgpu_native.dll` must be beside `bloodframes.exe`. This is an installation problem, so tell the user |
+| `webgl-missing` | The files `libEGL` and `libGLESv2` (`.dll`, `.so` or `.dylib`) must be beside the program. This is an installation problem, so tell the user |
+| `webgpu-missing` | `wgpu_native.dll`, `libwgpu_native.so` or `libwgpu_native.dylib` must be beside the program. This is an installation problem, so tell the user |
 | `webgpu-shader`, `webgpu-error` | Correct the WGSL code or the call at that line |
 | `webgpu-lost` | The GPU stopped. Look for a shader loop without an end, and make the scene lighter |
 | `webgpu-slow`, `webgl-slow`, `no-effect`, `console` | Harmless for the picture in most films. Read the message one time |

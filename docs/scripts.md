@@ -118,7 +118,7 @@ Use `lottie-web` with the `svg` renderer. The time starts at the start of the ne
 - `window.__hfThreeTime` has the time in seconds too.
 - Models and textures must be loaded before the first frame. Use `await loader.loadAsync("model.glb")` in the module.
 - A canvas can be transparent (`alpha: true`) and mixes with the HTML.
-- WebGL needs `libEGL.dll` and `libGLESv2.dll` beside the program.
+- WebGL needs the ANGLE files beside the program: `libEGL.dll` and `libGLESv2.dll` on Windows, or the files for [Linux and macOS](../README.md#linux-and-macos).
 
 ## WebGPU
 
@@ -155,8 +155,8 @@ Use `lottie-web` with the `svg` renderer. The time starts at the start of the ne
 
 - Call `await renderer.init()` in the module, before the first frame.
 - Calculate particles from the time if you can. If a compute shader adds a step for each frame, the frames are still correct and in order, but the speed changes with `--fps`, and `lint` gives `counts-frames`.
-- WebGPU needs `wgpu_native.dll` beside the program, and Direct3D 12.
-- The first run of a film compiles its shaders. With noise or bloom this can take some seconds. The results are kept in `%LOCALAPPDATA%\bloodframes\shaders`, so the next commands start faster. You can delete this folder.
+- WebGPU needs `wgpu_native.dll`, `libwgpu_native.so` or `libwgpu_native.dylib` beside the program. It uses Direct3D 12 on Windows, Vulkan on Linux and Metal on macOS.
+- The first run of a film compiles its shaders. With noise or bloom this can take some seconds. On Windows, the results are kept in `%LOCALAPPDATA%\bloodframes\shaders`, so the next commands start faster. You can delete this folder. Other systems do not keep them.
 - `timestamp-query`, `shader-f16`, subgroups and external textures are not available. For a video, use `copyExternalImageToTexture`.
 - Write a value to `var<workgroup>` variables before you read them. They do not always start at zero, as they do in a browser.
 - An error in a render bundle can come later, when a pass uses the bundle.

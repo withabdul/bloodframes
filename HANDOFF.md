@@ -16,6 +16,7 @@ Terakhir diperbarui: 27 Desember 2026. Status umum ada di [PROGRESS.md](PROGRESS
 - Suara speed ramp, lane `volume` dan efek audio sudah diukur, belum didengar.
 - Color grading dicek dengan kode CPU HyperFrames, belum dengan browser. Gambar SVG belum dibandingkan dengan browser.
 - WebGPU hanya diuji di GPU Intel laptop ini dan mode software.
+- WebGL dan WebGPU di Linux hanya diuji dengan driver software (SwiftShader, dan lavapipe untuk WebGPU), dan di macOS hanya dengan GPU virtual di CI. Belum pernah diuji di GPU asli.
 
 ## Berikutnya, urutan saran
 

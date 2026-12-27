@@ -129,10 +129,20 @@ jobs:
         timeout-minutes: 10
         run: |
           blood build --release -o out/bloodframes
+          sh gl/fetch-angle.sh out
+          sh gpu/fetch-wgpu.sh out
           out/bloodframes --version
           out/bloodframes lint samples/angin/film.html
+
+      - name: Render WebGL and WebGPU films
+        timeout-minutes: 5
+        run: |
+          for film in three-scene webgpu-dust; do
+            out/bloodframes lint "skills/bloodframes/examples/$film.html"
+            out/bloodframes render "skills/bloodframes/examples/$film.html" --fps 2 -o "out/$film.mp4"
+          done
 
       - name: Test
         timeout-minutes: 25
         run: |
-          git ls-files -- ':!gl' ':!gpu' | grep '_tests\.blood$' | xargs blood test --timeout=120 --slowest 5
+          blood test --timeout=120 --slowest 5

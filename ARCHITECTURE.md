@@ -13,7 +13,7 @@ A namespace has the same name as its folder. Large folders under `web/` have the
 | `web/` | HTML parser, CSS cascade, clip times, layout, and the change from boxes to paint marks |
 | `web/film/` | One HTML film: open, check, snapshot and render. `stage.blood` has the frame loop |
 | `script/` | JavaScript. Blood side in `*.blood`, browser objects in `js/`, QuickJS connection in `shim/host.c` |
-| `gl/` | WebGL 1 and WebGL 2 for scripts. Browser objects in `js/`, ANGLE connection in `shim/webgl.c` |
+| `gl/` | WebGL 1 and WebGL 2 for scripts. Browser objects in `js/`, ANGLE connection in `shim/webgl.c`. `shim/platform.h` has the locks, folders and libraries of each system, for `gl/` and `gpu/` |
 | `gpu/` | WebGPU for scripts. Browser objects in `js/gpu.js`, GPU thread in `shim/lane.c`, connection to scripts in `shim/webgpu.c` |
 | `canvas2d/` | The 2D canvas for scripts. Browser objects in `js/`, call recorder in `shim/recorder.c`, drawing in `*.blood` |
 | `text/` | Fonts, fallback, text direction, line breaks, shaping, glyph outlines and color glyphs |
@@ -134,7 +134,8 @@ What the engine does not know stays a finding. Examples are `@container`, `@prop
 - `gl/shim/webgl.c` owns the ANGLE display, the contexts, the GPU memory count and the canvas frames. `host.c` uses it only through `webgl.h`.
 - `gpu/shim/lane.c` owns the wgpu objects. Scripts have only an index and a count for each object, and the lane checks both, with each size, offset and enum, before a call.
 - wgpu-native can stop with a Rust panic, for example after an internal error. The lane catches a panic, a stack overflow and a job of more than 20 seconds, and does not use that thread again. The film gets `webgpu-lost`, and the process continues. After three such threads, WebGPU does not start again in this process.
-- `gpu/shim/compiled.c` keeps the results of `D3DCompile` in memory (64 MB) and in `%LOCALAPPDATA%\bloodframes\shaders` (256 MB), so a restarted page and the next command do not compile the same shaders again. A file is used only if its source, its hash and the version of the compiler are the same.
+- On Windows, an exception handler catches the panic and the stack overflow. On Linux and macOS, signal handlers do it: `SIGABRT`, which a Rust panic gives at the end, and `SIGSEGV` or `SIGBUS` in the 1 MB guard below the stack of the lane. The handler only sets a flag and stops the thread, and the script sees the flag in 0.5 seconds or less. It catches each `abort` on the lane thread, also one of the graphics driver. A crash in a different thread of the driver ends the process on all systems. The handlers stay in the process, and give all other signals to the handler that was there before.
+- `gpu/shim/compiled.c` keeps the results of `D3DCompile` in memory (64 MB) and in `%LOCALAPPDATA%\bloodframes\shaders` (256 MB), so a restarted page and the next command do not compile the same shaders again. A file is used only if its source, its hash and the version of the compiler are the same. Vulkan and Metal have no such cache here.
 - ANGLE keeps compiled programs in memory, so a restarted page does not compile its shaders again.
 - Blood must release each canvas frame that it gets. `script.Scripted.release` does this.
 
@@ -159,6 +160,7 @@ What the engine does not know stays a finding. Examples are `@container`, `@prop
 - The `gpu` target runs `bench/gpu_fuzz.js` with a new seed in each case: random WebGPU calls with wrong values. Use `bench/gpu_fuzz.js` as the file.
 - `bench/filters.blood` measures each filter step at 1920x1080. Build it with `blood build bench.filters.main -o OUT`.
 - The program looks for the ANGLE files beside the executable. Without them, WebGL films give a finding. ANGLE compiles shaders with `d3dcompiler_47.dll`. Windows 10 and 11 have this file, and the program loads it only from the Windows system folder. WebGPU uses the same file, and `wgpu_native.dll` also comes only from the folder of the executable.
+- On Linux, WebGL asks the Vulkan loader for a graphics card first. Without one, it sets `VK_ICD_FILENAMES` for the process to `vk_swiftshader_icd.json` beside the program, and SwiftShader draws. WebGPU uses the Vulkan driver of the system, also one that draws with the processor, and SwiftShader only without a driver. On macOS, both use Metal, and there is no replacement for it.
 
 ## Tests
 
@@ -171,7 +173,7 @@ blood lint
 blood test
 ```
 
-`setup-tests.sh` downloads GSAP, anime.js, Lottie, three.js, a test model, ANGLE and wgpu-native, and checks their hashes. It also makes the sample assets with ffmpeg. These files are not in git. If a file is missing, the test "all downloaded test files are here" gives its name.
+`setup-tests.sh` downloads GSAP, anime.js, Lottie, three.js, a test model, ANGLE and wgpu-native for the current system, and checks their hashes. It also makes the sample assets with ffmpeg. These files are not in git. If a file is missing, the test "all downloaded test files are here" gives its name.
 
 To test one part, use `blood test -k TEXT`.
 
@@ -186,11 +188,15 @@ To test one part, use `blood test -k TEXT`.
 
 Without this build, `setup-tests.sh` uses the ANGLE files of headless-gl. They are good for development, but not for a release. `gl/vendor/SOURCES.md` tells you more.
 
+`gl/angle/build.sh` is only for Windows. Linux and macOS always use the files of headless-gl. `gl/angle/files.sh` has their hashes.
+
 ## wgpu-native
 
 `wgpu_native.dll` gives WebGPU on Direct3D 12. On a PC without a suitable GPU, it uses WARP, the software renderer of Windows. `sh gpu/fetch-wgpu.sh` gets the official file and checks its hash. That file needs `vcruntime140.dll`, which a clean PC does not have, so it is for development only.
 
 `sh gpu/wgpu/link.sh` links the official static library of the same release again, with the static C runtime and with only the functions that `lane.c` uses. It needs LLVM, the Visual Studio C++ tools and a Windows SDK, but not Rust. `gpu/wgpu/pins.sh` has the version and the hashes. The same tools give the same bytes. If you change the version, also change `gpu/vendor/include` and part 3 of `THIRD_PARTY_NOTICES`.
+
+On Linux and macOS, `gpu/fetch-wgpu.sh` gets the official shared library. `gpu/wgpu/files.sh` has the hashes. On Linux it also gets SwiftShader and the Vulkan loader from headless-gl.
 
 ## Release
 
