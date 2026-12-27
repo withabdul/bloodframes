@@ -27,6 +27,7 @@ The film is an HTML file or a folder. For a folder, the program uses the `index.
 | `-o`, `--output` | `snapshot`, `render` | Output file. For `render`, the end of the name selects the format. Without it, the name of the film with `.png` or `.mp4`, beside the film. For the folder `intro`, this is `intro/index.mp4` |
 | `--at` | `snapshot` | Time in seconds. Write it again for more frames |
 | `--fps` | all | Frames per second, a whole number from 1 to 240. The default is 30 |
+| `--quality` | `render` | `draft`, `full` or `publish`. The default is `full`. See [Quality](#quality) |
 | `--json` | `lint` | Prints the findings as JSON |
 | `--offline` | all | Uses only files that were downloaded before. See [network.md](network.md) |
 | `--allow-outside` | all | Allows local files outside the folder of the film |
@@ -95,11 +96,32 @@ The end of the `-o` name selects the format. Another end, such as `.mkv`, is a w
 | `.mov` | ProRes 422 HQ, or ProRes 4444 if the film is transparent | PCM, 24 bits | yes | Video editors. The files are 20 to 40 times larger than MP4 |
 | `.gif` | 256 colours, made from the full film | none | no | Short loops, for example in a README |
 
-MP4, WebM and MOV use the same BT.709 colours in video range. There are no options for quality. If your ffmpeg does not have the encoder for a format, the command stops before the render, with exit code 3.
+MP4, WebM and MOV use the same BT.709 colours in video range. If your ffmpeg does not have the encoder for a format, the command stops before the render, with exit code 3.
+
+### Quality
+
+`--quality` changes MP4 and WebM. MOV and GIF are the same with each quality.
+
+| Quality | Use | MP4 | WebM |
+| --- | --- | --- | --- |
+| `draft` | To check your work. The file is small | Encoder of the graphics card at quality 30, or `libx264` `ultrafast` CRF 28. AAC 192 kbit/s | CRF 36, `realtime`, speed 8 |
+| `full` | The default | Encoder of the graphics card at quality 20, or `libx264` `veryfast` CRF 18. AAC 192 kbit/s | CRF 20, `realtime`, speed 5 |
+| `publish` | YouTube, Instagram and TikTok | Always `libx264` `fast` CRF 16, High profile, a key frame each 2 seconds, and a limit for the bitrate. AAC 320 kbit/s, 48 kHz | CRF 16, `good`, speed 2 |
+
+The limit of `publish` is 20 Mbit/s for 1080p at 60 fps. It changes with the size and the fps, from 12 to 68 Mbit/s.
+
+Measured one time on a laptop with Quick Sync, 1080p at 60 fps:
+
+| Film | `draft` | `full` | `publish` |
+| --- | --- | --- | --- |
+| `samples/teaser`, 28 s | 36.8 s, 8.5 Mbit/s, 30 MB | 36.6 s, 19.1 Mbit/s, 68 MB | 46.9 s, 6.6 Mbit/s, 24 MB |
+| A film of 60 s with SVG, filters and WebGL | 144 s, 5.9 Mbit/s, 44 MB | 142 s, 15.7 Mbit/s, 117 MB | 177 s, 5.6 Mbit/s, 42 MB |
+
+With an encoder on the graphics card, `draft` is not faster than `full`, because the time goes to painting the frames. Use a smaller `--fps` for a faster check.
 
 ### MP4
 
- It uses the encoder of the graphics card if ffmpeg has one that works: NVENC, Quick Sync or AMF. If not, it uses `libx264`. The choice is kept in `%LOCALAPPDATA%\bloodframes\codec`, or in `~/.cache/bloodframes/codec` on Linux and macOS. If `XDG_CACHE_HOME` is set, that folder replaces `~/.cache`. To choose, set the environment variable `BLOODFRAMES_CODEC` to `libx264`, `h264_nvenc`, `h264_qsv` or `h264_amf`.
+For `draft` and `full`, it uses the encoder of the graphics card if ffmpeg has one that works: NVENC, Quick Sync or AMF. If not, it uses `libx264`. The choice is kept in `%LOCALAPPDATA%\bloodframes\codec`, or in `~/.cache/bloodframes/codec` on Linux and macOS. If `XDG_CACHE_HOME` is set, that folder replaces `~/.cache`. To choose, set the environment variable `BLOODFRAMES_CODEC` to `libx264`, `h264_nvenc`, `h264_qsv` or `h264_amf`.
 
 ### Transparent video
 

@@ -113,7 +113,7 @@ The body has a margin of 8 pixels, and headings, paragraphs and lists have margi
 | `font-stretch` `font-width` | `normal` | `condensed` |
 | `line-height` | `1.1` `normal` `60px` `120%` | |
 | `letter-spacing` | `-0.02em` `4px` `normal` | |
-| `word-spacing` | `normal` | `4px` |
+| `word-spacing` | `4px` `0.2em` `normal` | |
 | `text-align` | `left` `center` `right` `justify` `start` `end` | |
 | `text-transform` | `uppercase` `lowercase` `capitalize` `none` | |
 | `text-decoration` | `underline` `line-through` `underline red 3px` `none` | `underline wavy` |
@@ -203,7 +203,7 @@ Use `font-weight` for variable fonts. Other axes cannot be set.
 | `filter-origin` | `none` | |
 | `offset-path` | `none` | `path("M0 0 L10 10")` |
 
-Elements in one `preserve-3d` space are sorted by the depth of their centre. Two planes that cut through each other are not split.
+Elements in one `preserve-3d` space are sorted from back to front. Elements in the same plane keep the normal paint order, with `z-index`. Two planes that cut through each other are not split.
 
 ### Animation
 

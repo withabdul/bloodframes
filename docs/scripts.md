@@ -28,6 +28,8 @@ There are three good ways to draw a frame:
 
 Rules:
 
+- A length needs a unit. A script that gives `6.6` and not `6.6px` changes nothing, as in a browser, and gives the warning `missing-unit`. GSAP makes such values if one side of a tween has `0` and not `0px`.
+- An element with `data-start` that a script hides with `visibility: hidden` before the first frame shows in its own time.
 - Calculate each picture from the time only. Do not write `x += speed` in a frame: write `x = speed * time`. A counter gives the warning `counts-frames`, but only if the element or canvas that it changes shows nothing that follows the time.
 - `Math.random()` gives the same numbers in each render, but new numbers in each frame. For a fixed random layout, call it while the page starts and keep the results.
 - All loading must end before the first frame. Module scripts, `await` and promises are ready before it.

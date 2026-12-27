@@ -256,6 +256,7 @@ pub struct Style {
     italic: bool = false
     line_height: Option<f64> = .None
     letter_spacing: f64 = 0.0
+    word_spacing: f64 = 0.0
     text_align: TextAlign = .Start
     backward: bool = false
     white_space: WhiteSpace = .Normal

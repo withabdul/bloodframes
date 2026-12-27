@@ -116,6 +116,7 @@ A test compares this table with the codes in the source.
 | `invalid-import-map` | error | The import map is not valid JSON | Correct it |
 | `unsupported-import-map` | error | The import map uses `scopes` | Use only `imports` |
 | `unsupported-media-query` | warning | `matchMedia` got a query that it cannot read, so the answer is false | Use `min-width`, `max-width`, `min-height` or `max-height` |
+| `missing-unit` | warning | A script gives a length without a unit, for example `6.6`. The old value stays, as in a browser | Add a unit. In a GSAP tween, write `0px` and not `0` |
 | `unsupported-computed-style` | warning | `getComputedStyle` cannot give this property | Keep the value in your script |
 
 ## Canvas, WebGL and WebGPU

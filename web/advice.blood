@@ -30,6 +30,7 @@ pub fn hint(code: str) -> str {
         "webgpu-lost" => "Make the scene or its shaders lighter, and look for a shader loop without an end. Then render again"
         "unsupported-canvas" => "Use `2d`, `webgl`, `webgl2` or `webgpu`, and only the canvas parts that this engine supports"
         "canvas-value" => "Correct the value. The canvas keeps the value that it had before"
+        "missing-unit" => "Add a unit, for example `px`. In a GSAP tween, write `0px` and not `0`"
         "canvas-format" => "Use PNG, or ignore this message"
         "canvas-size" => "Use a smaller canvas. Make it as large as its place in the film"
         "canvas-memory" => "Use fewer or smaller canvases, and use one canvas again for each frame"

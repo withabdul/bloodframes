@@ -89,7 +89,7 @@ bloodframes snapshot film.html --at 2 -o frame.png
 bloodframes render film.html -o film.mp4
 ```
 
-`lint` finds problems and writes nothing. `snapshot` writes one picture. `render` writes the film: end the name with `.webm`, `.mov` or `.gif` for another format. All options are in the [CLI reference](docs/cli.md).
+`lint` finds problems and writes nothing. `snapshot` writes one picture. `render` writes the film: end the name with `.webm`, `.mov` or `.gif` for another format. `--quality draft` makes a small file to check your work, and `--quality publish` is for YouTube, Instagram and TikTok. All options are in the [CLI reference](docs/cli.md).
 
 More films are in [`skills/bloodframes/examples`](skills/bloodframes/examples) and [`samples`](samples).
 

@@ -237,6 +237,17 @@ setTimeout(() => { window.__timelines = { root: { pause() {}, duration: () => 4,
     }
 }
 
+test "a length without a unit keeps the old value and a clip that a script hides shows in its time" {
+    provide { std.sys.Host, text.Shaper, script.ScriptHost } {
+        let s = open_film("<html><body>\n<div id=\"root\" data-composition-id=\"root\" data-no-timeline data-width=\"400\" data-height=\"200\" data-duration=\"4\"><p id=\"p\">-</p><p id=\"q\">-</p><div id=\"c\" class=\"clip\" data-start=\"1\" data-duration=\"2\"><b id=\"b\">b</b></div></div>\n<script>const p = document.getElementById('p'), q = document.getElementById('q'); p.style.boxShadow = '0 2px 0 rgba(0, 0, 0, 0.5)'; p.style.boxShadow = '0 6.6 0 1px #fff'; p.style.width = 12; p.style.lineHeight = 2; p.style.width = 'calc(10px * 3)'; q.textContent = p.style.boxShadow + '|' + p.style.width + '|' + p.style.lineHeight; document.getElementById('c').style.visibility = 'hidden';</script></body></html>")
+        defer s.close()
+        assert has(s, "missing-unit", 3) && list(s).contains("0 errors")
+        let shot = s.at(2.0)
+        assert content(shot, "q") == "0 2px 0 rgba(0, 0, 0, 0.5)|calc(10px * 3)|2"
+        assert shot.styles[node_of(shot, "b")].visible && !s.at(3.5).styles[node_of(shot, "b")].visible && !s.at(0.5).styles[node_of(shot, "b")].visible
+    }
+}
+
 fn save_copy(store: media.assets.Store, url: str, address: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let path = store.copy_path(url)
     let bytes = std.bytes.of_str(text)

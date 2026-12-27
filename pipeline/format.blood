@@ -46,25 +46,30 @@ fn input_args(o: Encode) -> Vec<str> {
     args
 }
 
-fn sound_codec(format: Format) -> Vec<str> {
-    match format {
+fn sound_codec(o: Encode) -> Vec<str> {
+    match o.format {
         .Webm => ["-c:a", "libopus", "-b:a", "128k"]
         .Mov => ["-c:a", "pcm_s24le"]
-        _ => ["-c:a", "aac", "-b:a", "192k"]
+        _ => if o.quality == .Publish { ["-c:a", "aac", "-b:a", "320k", "-ar", "48000"] } else { ["-c:a", "aac", "-b:a", "192k"] }
     }
 }
 
 fn picture_codec(o: Encode, codec: str) -> Vec<str> {
     match o.format {
         .Webm => {
-            let args: Vec<str> = ["-c:v", "libvpx-vp9", "-crf", "20", "-b:v", "0", "-deadline", "realtime", "-cpu-used", "5", "-row-mt", "1", "-tile-columns", "2"]
+            let (crf, deadline, speed) = match o.quality {
+                .Draft => ("36", "realtime", "8")
+                .Full => ("20", "realtime", "5")
+                .Publish => ("16", "good", "2")
+            }
+            let args: Vec<str> = ["-c:v", "libvpx-vp9", "-crf", crf, "-b:v", "0", "-deadline", deadline, "-cpu-used", speed, "-row-mt", "1", "-tile-columns", "2"]
             if o.clear { for a in ["-auto-alt-ref", "0", "-vf", "$TO_VIDEO,format=yuva420p"] { args.push(a.clone()) } } else { for a in ["-pix_fmt", "yuv420p"] { args.push(a.clone()) } }
             args
         }
         .Mov => ["-c:v", "prores_ks", "-profile:v", if o.clear { "4444" } else { "hq" }, "-vendor", "apl0", "-qscale:v", "2", "-vf", "$TO_VIDEO,format=${if o.clear { "yuva444p10le" } else { "yuv422p10le" }},setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709"]
         _ => {
             let args: Vec<str> = ["-c:v", codec.clone()]
-            for a in codec_args(codec) { args.push(a.clone()) }
+            for a in codec_args(o, codec) { args.push(a.clone()) }
             args
         }
     }

@@ -505,7 +505,7 @@ pub layer FilmPainter(move film: Film): Painter needs { text.Shaper, script.Scri
 
 fn close_all(scripted: Vec<script.Scripted>) needs { script.ScriptHost } { for s in scripted { s.close() } }
 
-pub fn Film.render(move film: Film, output: str) -> Vec<web.dom.Finding> needs { std.sys.Dns, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, text.Shaper, script.ScriptHost } fails { std.sys.IoError, pipeline.RenderError, media.Failure } {
+pub fn Film.render(move film: Film, output: str, quality: pipeline.Quality = .Full) -> Vec<web.dom.Finding> needs { std.sys.Dns, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, text.Shaper, script.ScriptHost } fails { std.sys.IoError, pipeline.RenderError, media.Failure } {
     if film.pace.spent || film.pace.next > 0 { film.restart(true) }
     let format = pipeline.format_of(output) ?? .Mp4
     let heard = media.sound.audible(film.tracks.clone(), film.seconds())?
@@ -516,7 +516,7 @@ pub fn Film.render(move film: Film, output: str) -> Vec<web.dom.Finding> needs {
     let temporary = media.stretch.paths_for(heard, output)
     defer media.stretch.discard(temporary)
     let tracks = media.stretch.flatten(move heard, output)?
-    let target = pipeline.Encode { width: film.width, height: film.height, fps: film.fps, frames: film.frames, output: output.clone(), tracks: move tracks, format }
+    let target = pipeline.Encode { width: film.width, height: film.height, fps: film.fps, frames: film.frames, output: output.clone(), tracks: move tracks, format, quality }
     let clips = film.clips.clone()
     let fonts = film.fonts.clone()
     defer fonts.close()

@@ -72,6 +72,10 @@ fn Draft.set_text(mut d: Draft, name: str, value: str, units: Units) -> Option<b
             let .Some(v) = pixels(if word == "normal" { "0" } else { word }, units) else { return .Some(false) }
             d.style.letter_spacing = v
         }
+        "word-spacing" => {
+            let .Some(v) = pixels(if word == "normal" { "0" } else { word }, units) else { return .Some(false) }
+            d.style.word_spacing = v
+        }
         "text-align" => {
             d.style.text_align = match word {
                 "start" => .Start

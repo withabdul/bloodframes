@@ -59,10 +59,18 @@ fn Scene.keeps_depth(s: Scene, at: u64) -> bool {
 }
 
 @derive(Copy)
-struct Leaf { at: u64, m: canvas.Space, whole: bool, depth: i64 }
+struct Leaf { at: u64, m: canvas.Space, whole: bool, depth: i64, face: Face }
+
+@derive(Copy)
+struct Point3 { x: f64, y: f64, z: f64 }
+
+@derive(Copy)
+struct Face { corners: [Point3; 4], out: Point3, seen: bool }
+
+const SAME_PLANE: f64 = 0.05
 
 fn collect_leaves(s: Scene, w: Work, at: u64, m: canvas.Space, mut out: Vec<Leaf>) {
-    let own = Leaf { at, m, whole: false, depth: depth_of(s, at, m) }
+    let own = Leaf { at, m, whole: false, depth: depth_of(s, at, m), face: face_of(s, at, m) }
     let lifts: Vec<Lifted> = []
     for child in w.children[at] { if s.is_lifted(child) { lifts.push(Lifted { at: child, z: s.z(child) }) } }
     lifts.sort_by_key { l => l.z }
@@ -75,7 +83,7 @@ fn collect_leaves(s: Scene, w: Work, at: u64, m: canvas.Space, mut out: Vec<Leaf
             shown = true
         }
         let there = base.then(s.place(item.at))
-        if s.keeps_depth(item.at) { collect_leaves(s, w, item.at, there, mut out) } else { out.push(Leaf { at: item.at, m: there, whole: true, depth: depth_of(s, item.at, there) }) }
+        if s.keeps_depth(item.at) { collect_leaves(s, w, item.at, there, mut out) } else { out.push(Leaf { at: item.at, m: there, whole: true, depth: depth_of(s, item.at, there), face: face_of(s, item.at, there) }) }
     }
     if !shown { out.push(own) }
 }
@@ -85,10 +93,74 @@ fn depth_of(s: Scene, at: u64, m: canvas.Space) -> i64 {
     (std.f64.clamp(m.depth(r.x + r.w * 0.5, r.y + r.h * 0.5), -1.0e12, 1.0e12) * 1024.0).to_i64()
 }
 
+fn spot_of(m: canvas.Space, x: f64, y: f64) -> Option<Point3> {
+    let w = m.m[3] * x + m.m[7] * y + m.m[15]
+    if !(w > 0.000001) { return .None }
+    .Some(Point3 { x: (m.m[0] * x + m.m[4] * y + m.m[12]) / w, y: (m.m[1] * x + m.m[5] * y + m.m[13]) / w, z: (m.m[2] * x + m.m[6] * y + m.m[14]) / w })
+}
+
+fn face_of(s: Scene, at: u64, m: canvas.Space) -> Face {
+    let r = s.box(at).border_box
+    let none = Point3 { x: 0.0, y: 0.0, z: 0.0 }
+    let face = Face { corners: [none, none, none, none], out: none, seen: false }
+    let places: [(f64, f64); 4] = [(r.x, r.y), (r.x + r.w, r.y), (r.x + r.w, r.y + r.h), (r.x, r.y + r.h)]
+    for i in 0..4u64 {
+        let .Some(spot) = spot_of(m, places[i].0, places[i].1) else { return face }
+        face.corners[i] = spot
+    }
+    let a = face.corners[0].to(face.corners[1])
+    let b = face.corners[0].to(face.corners[3])
+    let n = Point3 { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x }
+    let size = std.f64.sqrt(n.x * n.x + n.y * n.y + n.z * n.z)
+    if !(size > 0.000001) || std.f64.abs(n.z) < size * 0.0001 { return face }
+    let k = if n.z > 0.0 { 1.0 / size } else { -1.0 / size }
+    face.out = Point3 { x: n.x * k, y: n.y * k, z: n.z * k }
+    face.seen = true
+    face
+}
+
+fn Point3.to(a: Point3, b: Point3) -> Point3 { Point3 { x: b.x - a.x, y: b.y - a.y, z: b.z - a.z } }
+
+fn Face.sides(face: Face, other: Face) -> (bool, bool) {
+    let front = false
+    let back = false
+    for corner in other.corners {
+        let way = face.corners[0].to(corner)
+        let far = way.x * face.out.x + way.y * face.out.y + way.z * face.out.z
+        if far > SAME_PLANE { front = true }
+        if far < -SAME_PLANE { back = true }
+    }
+    (front, back)
+}
+
+fn Leaf.is_behind(late: Leaf, early: Leaf) -> bool {
+    if !late.face.seen || !early.face.seen { return late.depth < early.depth }
+    let (front, back) = early.face.sides(late.face)
+    if !back { return false }
+    if !front { return true }
+    let (early_front, early_back) = late.face.sides(early.face)
+    if early_front != early_back { return early_front }
+    late.depth < early.depth
+}
+
+fn back_to_front(found: [Leaf]) -> Vec<Leaf> {
+    let out: Vec<Leaf> = []
+    for leaf in found {
+        out.push(leaf)
+        let at = out.len() - 1
+        while at > 0 && leaf.is_behind(out[at - 1]) {
+            out[at] = out[at - 1]
+            at -= 1
+        }
+        out[at] = leaf
+    }
+    out
+}
+
 fn paint_depth(s: Scene, mut w: Work, at: u64, m: canvas.Space) needs { text.Shaper } {
-    let leaves: Vec<Leaf> = []
-    collect_leaves(s, w, at, m, mut leaves)
-    leaves.sort_by_key { leaf => leaf.depth }
+    let found: Vec<Leaf> = []
+    collect_leaves(s, w, at, m, mut found)
+    let leaves = back_to_front(found)
     for leaf in leaves {
         if s.style(leaf.at).hides_back && leaf.m.plane().det() < 0.0 { continue }
         if leaf.whole {
