@@ -49,7 +49,7 @@ static const uint64_t MOST_GPU_BYTES = 2147483648ull, OBJECT_BYTES = 8192;
     X(PFNEGLINITIALIZEPROC, eglInitialize) X(PFNEGLCHOOSECONFIGPROC, eglChooseConfig) \
     X(PFNEGLCREATECONTEXTPROC, eglCreateContext) \
     X(PFNEGLMAKECURRENTPROC, eglMakeCurrent) X(PFNEGLDESTROYCONTEXTPROC, eglDestroyContext) \
-    X(PFNEGLTERMINATEPROC, eglTerminate) X(PFNEGLGETERRORPROC, eglGetError) X(PFNEGLGETPLATFORMDISPLAYEXTPROC, eglGetPlatformDisplayEXT)
+    X(PFNEGLGETERRORPROC, eglGetError) X(PFNEGLGETPLATFORMDISPLAYEXTPROC, eglGetPlatformDisplayEXT)
 
 #define GL_LIST(X) \
     X(ActiveTexture) X(AttachShader) X(BindAttribLocation) X(BindBuffer) X(BindBufferBase) X(BindBufferRange) X(BindFramebuffer) \
@@ -1981,30 +1981,40 @@ static EGLDisplay start_display(int slow) {
     return d != EGL_NO_DISPLAY && p_eglInitialize(d, NULL, NULL) ? d : EGL_NO_DISPLAY;
 }
 #else
-static int is_drawn_by_processor(EGLDisplay d) {
-    const EGLint any[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_NONE}, version[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_NONE};
-    EGLConfig first;
-    EGLint found = 0;
-    EGLContext context = p_eglChooseConfig(d, any, &first, 1, &found) && found ? p_eglCreateContext(d, first, EGL_NO_CONTEXT, version) : EGL_NO_CONTEXT;
-    if (context == EGL_NO_CONTEXT) return 1;
-    p_eglMakeCurrent(d, EGL_NO_SURFACE, EGL_NO_SURFACE, context);
-    const char *name = (const char *)p_GetString(GL_RENDERER);
-    int answer = !name || strstr(name, "llvmpipe") || strstr(name, "SwiftShader");
-    p_eglMakeCurrent(d, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-    p_eglDestroyContext(d, context);
-    return answer;
+#if defined(__linux__)
+static int has_graphics_card(const PathChar *folder) {
+    enum { INSTANCE_WISH = 1, MOST_CARDS = 16, FIRST_CARD_TYPE = 1, LAST_CARD_TYPE = 3, TYPE_AT = 4 };
+    struct { int kind; const void *next; uint32_t flags; const void *application; uint32_t layer_count; const void *layers; uint32_t extension_count; const void *extensions; } wish = {INSTANCE_WISH};
+    void *vulkan = open_library(folder, "libvulkan.so.1"), *instance = NULL, *cards[MOST_CARDS];
+    if (!vulkan) return 0;
+    int (*create)(const void *, const void *, void **) = symbol_of(vulkan, "vkCreateInstance");
+    int (*list)(void *, uint32_t *, void **) = symbol_of(vulkan, "vkEnumeratePhysicalDevices");
+    void (*describe)(void *, uint32_t *) = symbol_of(vulkan, "vkGetPhysicalDeviceProperties");
+    void (*destroy)(void *, const void *) = symbol_of(vulkan, "vkDestroyInstance");
+    if (!create || !list || !describe || !destroy || create(&wish, NULL, &instance)) return 0;
+    uint32_t count = MOST_CARDS, facts[512];
+    int found = 0;
+    if (list(instance, &count, cards) < 0) count = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        describe(cards[i], facts);
+        found |= facts[TYPE_AT] >= FIRST_CARD_TYPE && facts[TYPE_AT] <= LAST_CARD_TYPE;
+    }
+    destroy(instance, NULL);
+    return found;
 }
+#else
+static int has_graphics_card(const PathChar *folder) { return 1; }
+#endif
 
 static EGLDisplay start_display(int slow) {
     const EGLint vulkan[] = {EGL_PLATFORM_ANGLE_TYPE_ANGLE, EGL_PLATFORM_ANGLE_TYPE_VULKAN_ANGLE, EGL_PLATFORM_ANGLE_NATIVE_PLATFORM_TYPE_ANGLE, EGL_PLATFORM_VULKAN_DISPLAY_MODE_HEADLESS_ANGLE, EGL_NONE};
     const EGLint metal[] = {EGL_PLATFORM_ANGLE_TYPE_ANGLE, EGL_PLATFORM_ANGLE_TYPE_METAL_ANGLE, EGL_NONE};
     PathChar folder[1100];
-    if (slow && find_folder(chosen_folder, folder, 1100)) use_software_driver(folder);
+    if (!find_folder(chosen_folder, folder, 1100)) return EGL_NO_DISPLAY;
+    if (slow) use_software_driver(folder);
+    else if (!has_graphics_card(folder)) return EGL_NO_DISPLAY;
     EGLDisplay d = p_eglGetPlatformDisplayEXT(EGL_PLATFORM_ANGLE_ANGLE, EGL_DEFAULT_DISPLAY, slow ? vulkan : LIBRARY_NAME(vulkan, vulkan, metal));
-    if (d == EGL_NO_DISPLAY || !p_eglInitialize(d, NULL, NULL)) return EGL_NO_DISPLAY;
-    if (slow || !is_drawn_by_processor(d)) return d;
-    p_eglTerminate(d);
-    return EGL_NO_DISPLAY;
+    return d != EGL_NO_DISPLAY && p_eglInitialize(d, NULL, NULL) ? d : EGL_NO_DISPLAY;
 }
 #endif
 
