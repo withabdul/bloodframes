@@ -50,5 +50,3 @@ Terakhir diperbarui: 27 Desember 2026. Branch utama: `main`. Belum ada rilis.
 - Preview, studio, perintah project baru
 - Batas memori proses di Linux dan macOS, dan paket rilis untuk keduanya
 - Library karakter
-
-Langkah berikutnya ada di [HANDOFF.md](HANDOFF.md).
