@@ -9,7 +9,7 @@ typedef struct { double n; Blob *blob; } Cell;
 typedef struct GpuFrame {
     uint8_t *pixels;
     int width, height, refs;
-    volatile long busy;
+    _Atomic long busy;
     struct GpuFrame *next;
 } GpuFrame;
 

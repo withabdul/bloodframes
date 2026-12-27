@@ -81,7 +81,7 @@ test "a video is a texture in both WebGL versions" {
         let dir = std.r#test.TempDir.with_prefix("bfgltex")?
         defer dir.close_quiet()
         let _ = media.run_tool("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=lime:s=64x64:r=30:d=1", "-f", "lavfi", "-i", "color=c=red:s=64x64:r=30:d=1", "-filter_complex", "concat=n=2", "-c:v", "libx264", "-pix_fmt", "yuv420p", dir.join("two.mp4")?], 30, "test media")?
-        script.ScriptHost.prefer_gl(std.bytes.of_str(std.path.resolve("gl/vendor/win-x64")?).view_of(), 0)
+        script.use_vendor_libraries()
         for kind in ["webgl", "webgl2"] {
             let path = dir.join("$kind.html")?
             let code = FIRST.replace("getContext('webgl'", "getContext('$kind'")

@@ -1,7 +1,5 @@
 #include "webgl.h"
-#if defined(_WIN32)
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
+#include "platform.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -51,7 +49,7 @@ static const uint64_t MOST_GPU_BYTES = 2147483648ull, OBJECT_BYTES = 8192;
     X(PFNEGLINITIALIZEPROC, eglInitialize) X(PFNEGLCHOOSECONFIGPROC, eglChooseConfig) \
     X(PFNEGLCREATECONTEXTPROC, eglCreateContext) \
     X(PFNEGLMAKECURRENTPROC, eglMakeCurrent) X(PFNEGLDESTROYCONTEXTPROC, eglDestroyContext) \
-    X(PFNEGLGETERRORPROC, eglGetError) X(PFNEGLGETPLATFORMDISPLAYEXTPROC, eglGetPlatformDisplayEXT)
+    X(PFNEGLTERMINATEPROC, eglTerminate) X(PFNEGLGETERRORPROC, eglGetError) X(PFNEGLGETPLATFORMDISPLAYEXTPROC, eglGetPlatformDisplayEXT)
 
 #define GL_LIST(X) \
     X(ActiveTexture) X(AttachShader) X(BindAttribLocation) X(BindBuffer) X(BindBufferBase) X(BindBufferRange) X(BindFramebuffer) \
@@ -157,15 +155,15 @@ struct BfGlHost {
     int count, holding, notes, lost, registered;
 };
 
-static SRWLOCK gpu = SRWLOCK_INIT;
+static PlatformLock gpu = PLATFORM_LOCK_INIT;
 static EGLDisplay display;
 static EGLConfig config;
 static int slow_gpu, prefer_warp, keeps_programs;
-static wchar_t chosen_folder[1024];
+static PathChar chosen_folder[1024];
 
 static void hold(BfGlHost *h) {
     if (h->holding) return;
-    AcquireSRWLockExclusive(&gpu);
+    lock_on(&gpu);
     h->holding = 1;
 }
 
@@ -181,7 +179,7 @@ void bfgl_rest(BfGlHost *h) {
     if (h->current) p_eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     h->current = NULL;
     h->holding = 0;
-    ReleaseSRWLockExclusive(&gpu);
+    lock_off(&gpu);
 }
 
 static void note(BfGlHost *h, const char *severity, const char *code, const char *message) {
@@ -1964,11 +1962,10 @@ void bfgl_copy_frame(uint64_t frame, uint8_t *restrict out, size_t length) {
 }
 
 void bfgl_prefer(const uint8_t *folder, size_t length, uint32_t warp) {
-    AcquireSRWLockExclusive(&gpu);
-    int n = MultiByteToWideChar(CP_UTF8, 0, (const char *)folder, (int)length, chosen_folder, 1000);
-    chosen_folder[n > 0 ? n : 0] = 0;
+    lock_on(&gpu);
+    choose_folder(chosen_folder, folder, length);
     prefer_warp = (int)warp;
-    ReleaseSRWLockExclusive(&gpu);
+    lock_off(&gpu);
 }
 
 static int fail(char *message, size_t capacity, const char *stage, unsigned code) {
@@ -1976,30 +1973,40 @@ static int fail(char *message, size_t capacity, const char *stage, unsigned code
     return 0;
 }
 
-static int find_folder(wchar_t *folder, DWORD capacity) {
-    if (chosen_folder[0]) {
-        wcscpy_s(folder, capacity, chosen_folder);
-        return 1;
-    }
-    DWORD n = GetModuleFileNameW(NULL, folder, capacity);
-    if (!n || n >= capacity) return 0;
-    wchar_t *end = wcsrchr(folder, L'\\');
-    if (end) *end = 0;
-    return end != NULL;
-}
-
-static HMODULE load_library(const wchar_t *folder, const wchar_t *name) {
-    wchar_t path[1200];
-    if (swprintf(path, 1200, L"%ls\\%ls", folder, name) < 0) return NULL;
-    return LoadLibraryExW(path, NULL, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
-}
-
-static EGLDisplay start_display(int warp) {
+#if defined(_WIN32)
+static EGLDisplay start_display(int slow) {
     const EGLint platform[] = {EGL_PLATFORM_ANGLE_TYPE_ANGLE, EGL_PLATFORM_ANGLE_TYPE_D3D11_ANGLE, EGL_PLATFORM_ANGLE_DEVICE_TYPE_ANGLE,
-        warp ? EGL_PLATFORM_ANGLE_DEVICE_TYPE_D3D_WARP_ANGLE : EGL_PLATFORM_ANGLE_DEVICE_TYPE_HARDWARE_ANGLE, EGL_NONE};
+        slow ? EGL_PLATFORM_ANGLE_DEVICE_TYPE_D3D_WARP_ANGLE : EGL_PLATFORM_ANGLE_DEVICE_TYPE_HARDWARE_ANGLE, EGL_NONE};
     EGLDisplay d = p_eglGetPlatformDisplayEXT(EGL_PLATFORM_ANGLE_ANGLE, EGL_DEFAULT_DISPLAY, platform);
     return d != EGL_NO_DISPLAY && p_eglInitialize(d, NULL, NULL) ? d : EGL_NO_DISPLAY;
 }
+#else
+static int is_drawn_by_processor(EGLDisplay d) {
+    const EGLint any[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_NONE}, version[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_NONE};
+    EGLConfig first;
+    EGLint found = 0;
+    EGLContext context = p_eglChooseConfig(d, any, &first, 1, &found) && found ? p_eglCreateContext(d, first, EGL_NO_CONTEXT, version) : EGL_NO_CONTEXT;
+    if (context == EGL_NO_CONTEXT) return 1;
+    p_eglMakeCurrent(d, EGL_NO_SURFACE, EGL_NO_SURFACE, context);
+    const char *name = (const char *)p_GetString(GL_RENDERER);
+    int answer = !name || strstr(name, "llvmpipe") || strstr(name, "SwiftShader");
+    p_eglMakeCurrent(d, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    p_eglDestroyContext(d, context);
+    return answer;
+}
+
+static EGLDisplay start_display(int slow) {
+    const EGLint vulkan[] = {EGL_PLATFORM_ANGLE_TYPE_ANGLE, EGL_PLATFORM_ANGLE_TYPE_VULKAN_ANGLE, EGL_PLATFORM_ANGLE_NATIVE_PLATFORM_TYPE_ANGLE, EGL_PLATFORM_VULKAN_DISPLAY_MODE_HEADLESS_ANGLE, EGL_NONE};
+    const EGLint metal[] = {EGL_PLATFORM_ANGLE_TYPE_ANGLE, EGL_PLATFORM_ANGLE_TYPE_METAL_ANGLE, EGL_NONE};
+    PathChar folder[1100];
+    if (slow && find_folder(chosen_folder, folder, 1100)) use_software_driver(folder);
+    EGLDisplay d = p_eglGetPlatformDisplayEXT(EGL_PLATFORM_ANGLE_ANGLE, EGL_DEFAULT_DISPLAY, slow ? vulkan : LIBRARY_NAME(vulkan, vulkan, metal));
+    if (d == EGL_NO_DISPLAY || !p_eglInitialize(d, NULL, NULL)) return EGL_NO_DISPLAY;
+    if (slow || !is_drawn_by_processor(d)) return d;
+    p_eglTerminate(d);
+    return EGL_NO_DISPLAY;
+}
+#endif
 
 static int start_program_cache(EGLDisplay d) {
     PFNEGLQUERYSTRINGPROC query = (PFNEGLQUERYSTRINGPROC)(void *)p_eglGetProcAddress("eglQueryString");
@@ -2010,21 +2017,20 @@ static int start_program_cache(EGLDisplay d) {
 }
 
 static int load_angle(char *message, size_t capacity) {
-    static const wchar_t *const SYSTEM[] = {L"dxgi.dll", L"d3d11.dll", L"d3d9.dll", L"d3dcompiler_47.dll"};
-    wchar_t folder[1100];
+    PathChar folder[1100];
     if (display) return 1;
-    if (!find_folder(folder, 1100)) return fail(message, capacity, "the program folder", GetLastError());
+    if (!find_folder(chosen_folder, folder, 1100)) return fail(message, capacity, "the program folder", system_error());
+#if defined(_WIN32)
+    static const wchar_t *const SYSTEM[] = {L"dxgi.dll", L"d3d11.dll", L"d3d9.dll", L"d3dcompiler_47.dll"};
     for (int i = 0; i < 4; i++) LoadLibraryExW(SYSTEM[i], NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    HMODULE gles = load_library(folder, L"libGLESv2.dll");
-    HMODULE egl = gles ? load_library(folder, L"libEGL.dll") : NULL;
+#endif
+    void *gles = open_library(folder, LIBRARY_FILE("libGLESv2.dll", "libGLESv2.so", "libGLESv2.dylib"));
+    void *egl = gles ? open_library(folder, LIBRARY_FILE("libEGL.dll", "libEGL.so", "libEGL.dylib")) : NULL;
     if (!egl) {
-        char place[2200] = "";
-        DWORD code = GetLastError();
-        WideCharToMultiByte(CP_UTF8, 0, folder, -1, place, sizeof place, NULL, NULL);
-        snprintf(message, capacity, "WebGL needs `libEGL.dll` and `libGLESv2.dll` beside the program, in `%.900s` (0x%lx)", place, code);
+        tell_missing(message, capacity, "WebGL needs " LIBRARY_NAME("`libEGL.dll` and `libGLESv2.dll`", "`libEGL.so` and `libGLESv2.so`", "`libEGL.dylib` and `libGLESv2.dylib`"), folder);
         return 0;
     }
-    p_eglGetProcAddress = (PFNEGLGETPROCADDRESSPROC)(void *)GetProcAddress(egl, "eglGetProcAddress");
+    p_eglGetProcAddress = (PFNEGLGETPROCADDRESSPROC)symbol_of(egl, "eglGetProcAddress");
     if (!p_eglGetProcAddress) return fail(message, capacity, "eglGetProcAddress", 0);
 #define LOAD_EGL(type, name) if (!(p_##name = (type)(void *)p_eglGetProcAddress(#name))) return fail(message, capacity, #name, 0);
 #define LOAD_GL(name) if (!(p_##name = (void *)p_eglGetProcAddress("gl" #name))) return fail(message, capacity, "gl" #name, 0);
@@ -2049,25 +2055,3 @@ static int load_angle(char *message, size_t capacity) {
     display = d;
     return 1;
 }
-#else
-struct BfGlHost { int unused; };
-
-static JSValue no_webgl(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
-    return JS_ThrowPlainError(ctx, "WebGL works only on Windows now");
-}
-
-BfGlHost *bfgl_open(JSContext *ctx, JSValueConst bf) {
-    JS_SetPropertyStr(ctx, bf, "webglPrototype", JS_NewCFunction(ctx, no_webgl, "webglPrototype", 1));
-    JS_SetPropertyStr(ctx, bf, "createWebGL", JS_NewCFunction(ctx, no_webgl, "createWebGL", 5));
-    return NULL;
-}
-void bfgl_close(BfGlHost *h) {}
-void bfgl_rest(BfGlHost *h) {}
-uint64_t bfgl_shoot(BfGlHost *h, uint64_t node) { return 0; }
-uint32_t bfgl_settle(BfGlHost *h) { return 1; }
-uint64_t bfgl_frame_bytes(BfGlHost *h) { return 0; }
-void bfgl_release(BfGlHost *h, uint64_t frame) {}
-uint64_t bfgl_frame_size(uint64_t frame) { return 0; }
-void bfgl_copy_frame(uint64_t frame, uint8_t *out, size_t length) {}
-void bfgl_prefer(const uint8_t *folder, size_t length, uint32_t warp) {}
-#endif

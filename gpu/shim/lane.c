@@ -1,21 +1,26 @@
 #include "lane.h"
 #include "compiled.h"
-#if defined(_WIN32)
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
+#include "../../gl/shim/platform.h"
+#if !defined(_WIN32)
+#include <signal.h>
+#include <sys/mman.h>
+#include <time.h>
+#endif
+#if defined(__SSE2__)
 #include <emmintrin.h>
+#elif defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 #include <math.h>
-#include <stdio.h>
+#include <stdatomic.h>
 #include <stdlib.h>
-#include <string.h>
 #include <webgpu/webgpu.h>
 #include <webgpu/wgpu.h>
 
-enum { LANE_STACK = 64 * 1024 * 1024, STACK_RESERVE = 256 * 1024, MOST_DEAD_LANES = 3, MOST_JOBS = 256, RING = 4 };
+enum { LANE_STACK = 64 * 1024 * 1024, STACK_RESERVE = 256 * 1024, STACK_GUARD = 1024 * 1024, MOST_DEAD_LANES = 3, MOST_JOBS = 256, RING = 4 };
 enum { STUCK_MS = 20000, PATIENCE_MS = 120000, MOST_EVENTS = 256, MOST_TEXT = 4000, MOST_SCOPES = 256, SUBMITS_AHEAD = 32, MOST_LIST = 65536 };
 enum { MOST_THINGS = 1 << 20, OBJECT_BYTES = 4096, SHADER_BYTES = 1 << 22 };
 static const uint64_t MOST_QUEUED = 134217728ull, MOST_GPU_BYTES = 2147483648ull, RELEASED_ENOUGH = 67108864ull;
-enum { RUST_PANIC = (int)0xE06D7363 };
 
 #define PROCS(X) \
     X(CreateInstance) X(InstanceRequestAdapter) X(InstanceRelease) X(AdapterRelease) X(AdapterGetLimits) X(AdapterHasFeature) X(AdapterGetInfo) \
@@ -96,18 +101,25 @@ struct Dev {
 typedef struct { WGPUBuffer buffer; uint64_t size, row; Dev *dev; GpuFrame *frame; WGPUSubmissionIndex at; uint32_t format; int opaque, mapped; } Reading;
 typedef struct Job { struct Job *next; Work work; uint64_t serial; } Job;
 
+#if defined(_WIN32)
+typedef struct { HANDLE handle; uint64_t top; } Thread;
+typedef CONDITION_VARIABLE Bell;
+#else
+typedef struct { pthread_t handle; char *memory; } Thread;
+typedef pthread_cond_t Bell;
+#endif
+
 struct Lane {
-    SRWLOCK lock;
-    CONDITION_VARIABLE changed;
-    HANDLE thread;
+    PlatformLock lock;
+    Bell changed;
+    Thread thread;
     Job *first, **last;
     uint64_t posted, finished, queued;
     int jobs;
-    volatile LONG64 ticks;
-    volatile LONG dead;
+    _Atomic int64_t ticks;
+    _Atomic long dead, crashed;
     Event *events, **events_end;
     int event_count;
-    uint64_t stack;
     int op;
     double mark;
     WGPUInstance instance;
@@ -122,16 +134,40 @@ struct Lane {
     size_t arena_count, arena_room;
 };
 
-static SRWLOCK library_lock = SRWLOCK_INIT;
-static HMODULE library;
-static int is_loaded, prefer_warp, dead_lanes;
-static wchar_t chosen_folder[1024];
-static __declspec(thread) Lane *own_lane;
+static PlatformLock library_lock = PLATFORM_LOCK_INIT;
+static void *library;
+static int is_loaded, prefer_warp;
+static _Atomic long dead_lanes;
+static PathChar chosen_folder[1024];
+static _Thread_local Lane *own_lane;
+
+#if defined(_WIN32)
+static void ring(Bell *bell) { WakeAllConditionVariable(bell); }
+static void wait_for_ring(Bell *bell, PlatformLock *lock) { SleepConditionVariableSRW(bell, lock, INFINITE, 0); }
+static void wait_a_moment(Bell *bell, PlatformLock *lock) { SleepConditionVariableSRW(bell, lock, 500, 0); }
+static uint64_t milliseconds(void) { return GetTickCount64(); }
+#else
+static void ring(Bell *bell) { pthread_cond_broadcast(bell); }
+static void wait_for_ring(Bell *bell, PlatformLock *lock) { pthread_cond_wait(bell, lock); }
+static void wait_a_moment(Bell *bell, PlatformLock *lock) {
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_nsec += 500000000;
+    until.tv_sec += until.tv_nsec / 1000000000;
+    until.tv_nsec %= 1000000000;
+    pthread_cond_timedwait(bell, lock, &until);
+}
+static uint64_t milliseconds(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (uint64_t)now.tv_sec * 1000 + (uint64_t)now.tv_nsec / 1000000;
+}
+#endif
 
 static void add_event(Lane *lane, int kind, double a, double b, const char *text, size_t size) {
     if (size > MOST_TEXT && kind != EVENT_ADAPTER) size = MOST_TEXT;
     while (size && size == MOST_TEXT && (text[size] & 0xC0) == 0x80) size--;
-    AcquireSRWLockExclusive(&lane->lock);
+    lock_on(&lane->lock);
     if (kind != EVENT_ERROR || lane->event_count < MOST_EVENTS) {
         Event *e = calloc(1, sizeof *e + size + 1);
         if (e) {
@@ -146,52 +182,35 @@ static void add_event(Lane *lane, int kind, double a, double b, const char *text
             lane->event_count++;
         }
     }
-    ReleaseSRWLockExclusive(&lane->lock);
+    lock_off(&lane->lock);
 }
 
 static void add_event_text(Lane *lane, int kind, double a, double b, const char *text) { add_event(lane, kind, a, b, text, strlen(text)); }
 
 Event *lane_events(Lane *lane) {
-    AcquireSRWLockExclusive(&lane->lock);
+    lock_on(&lane->lock);
     Event *all = lane->events;
     lane->events = NULL;
     lane->events_end = &lane->events;
     lane->event_count = 0;
-    ReleaseSRWLockExclusive(&lane->lock);
+    lock_off(&lane->lock);
     return all;
 }
 
 static void mark_dead(Lane *lane, const char *reason) {
-    if (InterlockedExchange(&lane->dead, 1)) return;
-    InterlockedIncrement((volatile LONG *)&dead_lanes);
+    if (atomic_exchange(&lane->dead, 1)) return;
+    dead_lanes++;
     add_event_text(lane, EVENT_CRASH, lane->op, 0, reason);
-    AcquireSRWLockExclusive(&lane->lock);
-    WakeAllConditionVariable(&lane->changed);
-    ReleaseSRWLockExclusive(&lane->lock);
+    lock_on(&lane->lock);
+    ring(&lane->changed);
+    lock_off(&lane->lock);
 }
 
-static void park(void) {
-    mark_dead(own_lane, "the GPU library stopped because of an error that it cannot repair");
-    for (;;) Sleep(INFINITE);
-}
+static const char CRASHED[] = "the GPU library stopped because of an error that it cannot repair";
 
-static LONG CALLBACK catch_panic(EXCEPTION_POINTERS *e) {
-    Lane *lane = own_lane;
-    if (!lane || !lane->stack) return EXCEPTION_CONTINUE_SEARCH;
-    const EXCEPTION_RECORD *r = e->ExceptionRecord;
-    int is_panic = r->ExceptionCode == (DWORD)RUST_PANIC && r->NumberParameters >= 4 && r->ExceptionInformation[3] == (ULONG_PTR)library;
-    if (!is_panic && r->ExceptionCode != EXCEPTION_STACK_OVERFLOW) return EXCEPTION_CONTINUE_SEARCH;
-    e->ContextRecord->Rip = (DWORD64)(uintptr_t)park;
-    e->ContextRecord->Rsp = lane->stack;
-    return EXCEPTION_CONTINUE_EXECUTION;
-}
-
-void lane_prefer(const uint8_t *folder, size_t length, int warp) {
-    AcquireSRWLockExclusive(&library_lock);
-    int n = MultiByteToWideChar(CP_UTF8, 0, (const char *)folder, (int)length, chosen_folder, 1000);
-    chosen_folder[n > 0 ? n : 0] = 0;
-    prefer_warp = warp;
-    ReleaseSRWLockExclusive(&library_lock);
+int lane_is_dead(Lane *lane) {
+    if (lane->crashed) mark_dead(lane, CRASHED);
+    return (int)lane->dead;
 }
 
 static int fail(char *message, size_t capacity, const char *stage, unsigned long code) {
@@ -199,37 +218,141 @@ static int fail(char *message, size_t capacity, const char *stage, unsigned long
     return 0;
 }
 
-static int find_folder(wchar_t *folder, DWORD capacity) {
-    if (chosen_folder[0]) {
-        wcscpy_s(folder, capacity, chosen_folder);
-        return 1;
+static void lane_main(Lane *lane);
+
+#if defined(_WIN32)
+enum { RUST_PANIC = (int)0xE06D7363 };
+
+static void park(void) {
+    mark_dead(own_lane, CRASHED);
+    for (;;) Sleep(INFINITE);
+}
+
+static LONG CALLBACK catch_panic(EXCEPTION_POINTERS *e) {
+    Lane *lane = own_lane;
+    if (!lane || !lane->thread.top) return EXCEPTION_CONTINUE_SEARCH;
+    const EXCEPTION_RECORD *r = e->ExceptionRecord;
+    int is_panic = r->ExceptionCode == (DWORD)RUST_PANIC && r->NumberParameters >= 4 && r->ExceptionInformation[3] == (ULONG_PTR)library;
+    if (!is_panic && r->ExceptionCode != EXCEPTION_STACK_OVERFLOW) return EXCEPTION_CONTINUE_SEARCH;
+    e->ContextRecord->Rip = (DWORD64)(uintptr_t)park;
+    e->ContextRecord->Rsp = lane->thread.top;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+static int catch_crashes(void) { return AddVectoredExceptionHandler(1, catch_panic) != NULL; }
+
+static DWORD WINAPI begin_thread(void *data) {
+    Lane *lane = data;
+    volatile uint64_t place[64];
+    own_lane = lane;
+    lane->thread.top = ((uint64_t)(uintptr_t)place & ~15ull) - 8;
+    ULONG reserve = STACK_RESERVE;
+    SetThreadStackGuarantee(&reserve);
+    lane_main(lane);
+    return 0;
+}
+
+static int start_thread(Lane *lane) {
+    InitializeSRWLock(&lane->lock);
+    InitializeConditionVariable(&lane->changed);
+    lane->thread.handle = CreateThread(NULL, LANE_STACK, begin_thread, lane, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+    return lane->thread.handle != NULL;
+}
+
+static void end_thread(Lane *lane, int is_finished) {
+    if (is_finished) WaitForSingleObject(lane->thread.handle, INFINITE);
+    CloseHandle(lane->thread.handle);
+}
+#else
+enum { CRASH_SIGNALS = 3, THREAD_BYTES = STACK_RESERVE + STACK_GUARD + LANE_STACK };
+static const int CRASHES[CRASH_SIGNALS] = {SIGABRT, SIGSEGV, SIGBUS};
+static struct sigaction actions_before[CRASH_SIGNALS];
+
+static void catch_crash(int number, siginfo_t *info, void *context) {
+    Lane *lane = own_lane;
+    const char *guard = lane ? lane->thread.memory + STACK_RESERVE : NULL, *place = info->si_addr;
+    if (lane && (number == SIGABRT || (place >= guard && place < guard + STACK_GUARD))) {
+        lane->crashed = 1;
+        for (;;) pause();
     }
-    DWORD n = GetModuleFileNameW(NULL, folder, capacity);
-    if (!n || n >= capacity) return 0;
-    wchar_t *end = wcsrchr(folder, L'\\');
-    if (end) *end = 0;
-    return end != NULL;
+    int at = 0;
+    while (CRASHES[at] != number) at++;
+    const struct sigaction *before = &actions_before[at];
+    if (before->sa_flags & SA_SIGINFO) before->sa_sigaction(number, info, context);
+    else if (before->sa_handler != SIG_DFL && before->sa_handler != SIG_IGN) before->sa_handler(number);
+    else {
+        sigaction(number, before, NULL);
+        raise(number);
+    }
+}
+
+static int catch_crashes(void) {
+    struct sigaction action = {.sa_sigaction = catch_crash, .sa_flags = SA_SIGINFO | SA_ONSTACK};
+    sigemptyset(&action.sa_mask);
+    for (int i = 0; i < CRASH_SIGNALS; i++)
+        if (sigaction(CRASHES[i], &action, &actions_before[i])) return 0;
+    return 1;
+}
+
+static void *begin_thread(void *data) {
+    Lane *lane = data;
+    own_lane = lane;
+    sigaltstack(&(stack_t){.ss_sp = lane->thread.memory, .ss_size = STACK_RESERVE}, NULL);
+    lane_main(lane);
+    return NULL;
+}
+
+static int start_thread(Lane *lane) {
+    pthread_attr_t how;
+    char *memory = mmap(NULL, THREAD_BYTES, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
+    if (memory == MAP_FAILED) return 0;
+    lane->thread.memory = memory;
+    pthread_mutex_init(&lane->lock, NULL);
+    pthread_cond_init(&lane->changed, NULL);
+    pthread_attr_init(&how);
+    int ok = !mprotect(memory + STACK_RESERVE, STACK_GUARD, PROT_NONE) && !pthread_attr_setstack(&how, memory + STACK_RESERVE + STACK_GUARD, LANE_STACK)
+        && !pthread_create(&lane->thread.handle, &how, begin_thread, lane);
+    pthread_attr_destroy(&how);
+    if (!ok) munmap(memory, THREAD_BYTES);
+    return ok;
+}
+
+static void end_thread(Lane *lane, int is_finished) {
+    if (!is_finished) {
+        pthread_detach(lane->thread.handle);
+        return;
+    }
+    pthread_join(lane->thread.handle, NULL);
+    munmap(lane->thread.memory, THREAD_BYTES);
+}
+#endif
+
+void lane_prefer(const uint8_t *folder, size_t length, int warp) {
+    lock_on(&library_lock);
+    choose_folder(chosen_folder, folder, length);
+    prefer_warp = warp;
+    lock_off(&library_lock);
 }
 
 static int load_library(char *message, size_t capacity) {
-    static const wchar_t *const SYSTEM[] = {L"dxgi.dll", L"d3d12.dll", L"d3dcompiler_47.dll", L"dcomp.dll", L"opengl32.dll"};
-    wchar_t folder[1100], path[1200];
+    PathChar folder[1100];
     if (is_loaded) return 1;
-    if (!find_folder(folder, 1100)) return fail(message, capacity, "the program folder", GetLastError());
+    if (!find_folder(chosen_folder, folder, 1100)) return fail(message, capacity, "the program folder", system_error());
+#if defined(_WIN32)
+    static const wchar_t *const SYSTEM[] = {L"dxgi.dll", L"d3d12.dll", L"d3dcompiler_47.dll", L"dcomp.dll", L"opengl32.dll"};
     for (int i = 0; i < 5; i++) LoadLibraryExW(SYSTEM[i], NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    if (swprintf(path, 1200, L"%ls\\wgpu_native.dll", folder) < 0) return fail(message, capacity, "the program folder", 0);
-    if (!library) library = LoadLibraryExW(path, NULL, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+#endif
+    if (!library) library = open_library(folder, LIBRARY_FILE("wgpu_native.dll", "libwgpu_native.so", "libwgpu_native.dylib"));
     if (!library) {
-        char place[2200] = "";
-        DWORD code = GetLastError();
-        WideCharToMultiByte(CP_UTF8, 0, folder, -1, place, sizeof place, NULL, NULL);
-        snprintf(message, capacity, "WebGPU needs `wgpu_native.dll` beside the program, in `%.900s` (0x%lx)", place, code);
+        tell_missing(message, capacity, "WebGPU needs " LIBRARY_NAME("`wgpu_native.dll`", "`libwgpu_native.so`", "`libwgpu_native.dylib`"), folder);
         return 0;
     }
-#define LOAD_PROC(name) if (!(p_##name = (WGPUProc##name)(void *)GetProcAddress(library, "wgpu" #name))) return fail(message, capacity, "wgpu" #name, 0);
+#define LOAD_PROC(name) if (!(p_##name = (WGPUProc##name)symbol_of(library, "wgpu" #name))) return fail(message, capacity, "wgpu" #name, 0);
     PROCS(LOAD_PROC)
+#if defined(_WIN32)
     bfgpu_keep_compiled_shaders(library);
-    if (!AddVectoredExceptionHandler(1, catch_panic)) return fail(message, capacity, "the exception handler", GetLastError());
+#endif
+    if (!catch_crashes()) return fail(message, capacity, "the exception handler", system_error());
     is_loaded = 1;
     return 1;
 }
@@ -484,7 +607,7 @@ static void on_adapter(WGPURequestAdapterStatus status, WGPUAdapter adapter, WGP
 
 static int request_adapter(Lane *lane, int warp) {
     WGPURequestAdapterOptions options = {.featureLevel = WGPUFeatureLevel_Core, .powerPreference = WGPUPowerPreference_HighPerformance, .forceFallbackAdapter = (WGPUBool)warp,
-        .backendType = WGPUBackendType_D3D12};
+        .backendType = LIBRARY_NAME(WGPUBackendType_D3D12, WGPUBackendType_Vulkan, WGPUBackendType_Metal)};
     p_InstanceRequestAdapter(lane->instance, &options, (WGPURequestAdapterCallbackInfo){.mode = WGPUCallbackMode_AllowSpontaneous, .callback = on_adapter, .userdata1 = lane});
     return lane->adapter != NULL;
 }
@@ -497,15 +620,35 @@ static const struct { const char *name; WGPUFeatureName feature; } FEATURES[] = 
     {"clip-distances", WGPUFeatureName_ClipDistances}, {"dual-source-blending", WGPUFeatureName_DualSourceBlending}, {"primitive-index", WGPUFeatureName_PrimitiveIndex}};
 enum { FEATURE_COUNT = sizeof FEATURES / sizeof *FEATURES };
 
-static void open_adapter(Lane *lane, int slow) {
-    WGPUInstanceExtras extras = {.chain.sType = (WGPUSType)WGPUSType_InstanceExtras, .backends = WGPUInstanceBackend_DX12,
+static WGPUInstance make_instance(void) {
+    WGPUInstanceExtras extras = {.chain.sType = (WGPUSType)WGPUSType_InstanceExtras, .backends = LIBRARY_NAME(WGPUInstanceBackend_DX12, WGPUInstanceBackend_Vulkan, WGPUInstanceBackend_Metal),
         .flags = WGPUInstanceFlag_ValidationIndirectCall | WGPUInstanceFlag_DiscardHalLabels, .dx12ShaderCompiler = WGPUDx12Compiler_Fxc};
     WGPUInstanceDescriptor wanted = {.nextInChain = &extras.chain};
-    if (!lane->instance) lane->instance = p_CreateInstance(&wanted);
+    return p_CreateInstance(&wanted);
+}
+
+#if defined(__linux__)
+static int request_own_driver(Lane *lane) {
+    static int is_chosen;
+    PathChar folder[1100];
+    lock_on(&library_lock);
+    if (!is_chosen && find_folder(chosen_folder, folder, 1100)) use_software_driver(folder);
+    is_chosen = 1;
+    lock_off(&library_lock);
+    if (lane->instance) p_InstanceRelease(lane->instance);
+    lane->instance = make_instance();
+    return lane->instance && request_adapter(lane, 1);
+}
+#else
+static int request_own_driver(Lane *lane) { return 0; }
+#endif
+
+static void open_adapter(Lane *lane, int slow) {
+    if (!lane->instance) lane->instance = make_instance();
     if (lane->adapter) p_AdapterRelease(lane->adapter);
     lane->adapter = NULL;
     int is_slow = slow || prefer_warp;
-    if (!lane->instance || (!(!is_slow && request_adapter(lane, 0)) && !request_adapter(lane, is_slow = 1))) {
+    if (!lane->instance || (!(!is_slow && request_adapter(lane, 0)) && !request_adapter(lane, is_slow = 1) && !request_own_driver(lane))) {
         add_event_text(lane, EVENT_ADAPTER, 0, 0, "");
         return;
     }
@@ -901,7 +1044,7 @@ static int joins(Pass *p, Reader *r, Thing *t) {
 
 static void run_pass(Reader *r, Pass *p) {
     while (r->at < r->end && !r->broken) {
-        InterlockedIncrement64(&r->lane->ticks);
+        r->lane->ticks++;
         uint32_t op = u32(r);
         switch (op) {
             case OP_END: return;
@@ -1314,11 +1457,11 @@ static uint8_t byte_of_half(uint16_t h) {
 
 static void store_row(uint8_t *out, const uint8_t *in, int width, uint32_t format, int opaque) {
     static uint8_t halves[65536];
-    static volatile LONG has_halves;
+    static _Atomic int has_halves;
     if (format == WGPUTextureFormat_RGBA16Float) {
         if (!has_halves) {
             for (int i = 0; i < 65536; i++) halves[i] = byte_of_half((uint16_t)i);
-            InterlockedExchange(&has_halves, 1);
+            has_halves = 1;
         }
         const uint16_t *from = (const uint16_t *)in;
         for (int i = 0; i < width; i++) {
@@ -1331,6 +1474,7 @@ static void store_row(uint8_t *out, const uint8_t *in, int width, uint32_t forma
         format = WGPUTextureFormat_BGRA8Unorm;
     }
     int swaps = format == WGPUTextureFormat_RGBA8Unorm || format == WGPUTextureFormat_RGBA8UnormSrgb, i = 0;
+#if defined(__SSE2__)
     const __m128i full = _mm_set1_epi32((int)0xFF000000), green = _mm_set1_epi32((int)0xFF00FF00), low = _mm_set1_epi32(255);
     for (; i + 4 <= width; i += 4) {
         __m128i v = _mm_loadu_si128((const __m128i *)(in + i * 4));
@@ -1343,13 +1487,26 @@ static void store_row(uint8_t *out, const uint8_t *in, int width, uint32_t forma
         }
         _mm_storeu_si128((__m128i *)(out + i * 4), v);
     }
+#elif defined(__ARM_NEON)
+    for (; i + 16 <= width; i += 16) {
+        uint8x16x4_t v = vld4q_u8(in + i * 4);
+        const uint8x16_t first = v.val[0], alpha = opaque ? vdupq_n_u8(255) : v.val[3];
+        if (swaps) {
+            v.val[0] = v.val[2];
+            v.val[2] = first;
+        }
+        for (int k = 0; k < 4; k++) v.val[k] = vminq_u8(v.val[k], alpha);
+        if (opaque) v.val[3] = alpha;
+        vst4q_u8(out + i * 4, v);
+    }
+#endif
     for (; i < width; i++) {
         uint8_t c[4] = {in[i * 4 + (swaps ? 2 : 0)], in[i * 4 + 1], in[i * 4 + (swaps ? 0 : 2)], opaque ? 255 : in[i * 4 + 3]};
         for (int k = 0; k < 4; k++) out[i * 4 + k] = c[k] < c[3] ? c[k] : c[3];
     }
 }
 
-static void finish_frame(GpuFrame *f) { InterlockedExchange(&f->busy, 0); }
+static void finish_frame(GpuFrame *f) { f->busy = 0; }
 
 static void collect(Lane *lane, Reading *r) {
     if (!r->frame) return;
@@ -1448,7 +1605,7 @@ static void run_work(Lane *lane, Work *w) {
         case RUN_BATCH: {
             Reader r = {.lane = lane, .at = w->cells, .end = w->cells + w->count};
             while (r.at < r.end && !r.broken && !lane->dead) {
-                InterlockedIncrement64(&lane->ticks);
+                lane->ticks++;
                 run_op(&r);
                 empty_arena(lane);
             }
@@ -1466,54 +1623,45 @@ static void run_work(Lane *lane, Work *w) {
     empty_arena(lane);
 }
 
-static DWORD WINAPI lane_main(void *data) {
-    Lane *lane = data;
-    volatile uint64_t place[64];
-    own_lane = lane;
-    lane->stack = ((uint64_t)(uintptr_t)place & ~15ull) - 8;
-    ULONG reserve = STACK_RESERVE;
-    SetThreadStackGuarantee(&reserve);
+static void lane_main(Lane *lane) {
     for (;;) {
-        AcquireSRWLockExclusive(&lane->lock);
-        while (!lane->first) SleepConditionVariableSRW(&lane->changed, &lane->lock, INFINITE, 0);
+        lock_on(&lane->lock);
+        while (!lane->first) wait_for_ring(&lane->changed, &lane->lock);
         Job *job = lane->first;
         lane->first = job->next;
         if (!lane->first) lane->last = &lane->first;
-        ReleaseSRWLockExclusive(&lane->lock);
+        lock_off(&lane->lock);
         int kind = job->work.kind;
         run_work(lane, &job->work);
-        if (lane->dead) return 0;
+        if (lane->dead) return;
         lane_free_cells(job->work.cells, job->work.count);
-        AcquireSRWLockExclusive(&lane->lock);
+        lock_on(&lane->lock);
         lane->finished = job->serial;
         lane->queued -= job->work.bytes;
         lane->jobs--;
-        InterlockedIncrement64(&lane->ticks);
-        WakeAllConditionVariable(&lane->changed);
-        ReleaseSRWLockExclusive(&lane->lock);
+        lane->ticks++;
+        ring(&lane->changed);
+        lock_off(&lane->lock);
         free(job);
-        if (kind == RUN_CLOSE) return 0;
+        if (kind == RUN_CLOSE) return;
     }
 }
 
 Lane *lane_open(char *message, size_t capacity) {
-    AcquireSRWLockExclusive(&library_lock);
+    lock_on(&library_lock);
     int ok = load_library(message, capacity);
-    ReleaseSRWLockExclusive(&library_lock);
+    lock_off(&library_lock);
     if (!ok) return NULL;
     if (dead_lanes >= MOST_DEAD_LANES) {
-        snprintf(message, capacity, "WebGPU stopped %d times, so it does not start again", dead_lanes);
+        snprintf(message, capacity, "WebGPU stopped %d times, so it does not start again", (int)dead_lanes);
         return NULL;
     }
     Lane *lane = calloc(1, sizeof *lane);
     if (!lane) return NULL;
-    InitializeSRWLock(&lane->lock);
-    InitializeConditionVariable(&lane->changed);
     lane->last = &lane->first;
     lane->events_end = &lane->events;
-    lane->thread = CreateThread(NULL, LANE_STACK, lane_main, lane, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
-    if (lane->thread) return lane;
-    fail(message, capacity, "a new thread", GetLastError());
+    if (start_thread(lane)) return lane;
+    fail(message, capacity, "a new thread", system_error());
     free(lane);
     return NULL;
 }
@@ -1521,28 +1669,26 @@ Lane *lane_open(char *message, size_t capacity) {
 static void give_up(Lane *lane) { mark_dead(lane, "the GPU did not finish its work in time. A shader can have a loop without an end"); }
 
 static int wait_until(Lane *lane, uint64_t serial, int is_queue_short) {
-    ULONGLONG began = GetTickCount64(), moved = began;
-    LONG64 ticks = lane->ticks;
-    AcquireSRWLockExclusive(&lane->lock);
-    while (!lane->dead && (is_queue_short ? lane->queued > MOST_QUEUED || lane->jobs >= MOST_JOBS : lane->finished < serial)) {
-        SleepConditionVariableSRW(&lane->changed, &lane->lock, 500, 0);
-        ULONGLONG now = GetTickCount64();
+    uint64_t began = milliseconds(), moved = began;
+    int64_t ticks = lane->ticks;
+    lock_on(&lane->lock);
+    while (!lane->dead && !lane->crashed && (is_queue_short ? lane->queued > MOST_QUEUED || lane->jobs >= MOST_JOBS : lane->finished < serial)) {
+        wait_a_moment(&lane->changed, &lane->lock);
+        uint64_t now = milliseconds();
         if (lane->ticks != ticks) {
             ticks = lane->ticks;
             moved = now;
         }
         if (now - moved < STUCK_MS && now - began < PATIENCE_MS) continue;
-        ReleaseSRWLockExclusive(&lane->lock);
+        lock_off(&lane->lock);
         give_up(lane);
         return 0;
     }
-    ReleaseSRWLockExclusive(&lane->lock);
-    return !lane->dead;
+    lock_off(&lane->lock);
+    return !lane_is_dead(lane);
 }
 
 int lane_wait(Lane *lane, uint64_t serial) { return wait_until(lane, serial, 0); }
-
-int lane_is_dead(Lane *lane) { return (int)lane->dead; }
 
 uint64_t lane_post(Lane *lane, Work work) {
     Job *job = calloc(1, sizeof *job);
@@ -1552,14 +1698,14 @@ uint64_t lane_post(Lane *lane, Work work) {
         return 0;
     }
     job->work = work;
-    AcquireSRWLockExclusive(&lane->lock);
+    lock_on(&lane->lock);
     job->serial = ++lane->posted;
     *lane->last = job;
     lane->last = &job->next;
     lane->queued += work.bytes;
     lane->jobs++;
-    WakeAllConditionVariable(&lane->changed);
-    ReleaseSRWLockExclusive(&lane->lock);
+    ring(&lane->changed);
+    lock_off(&lane->lock);
     return job->serial;
 }
 
@@ -1567,8 +1713,7 @@ void lane_close(Lane *lane) {
     if (!lane) return;
     uint64_t last = lane_post(lane, (Work){.kind = RUN_CLOSE});
     int ok = last && lane_wait(lane, last);
-    if (ok) WaitForSingleObject(lane->thread, INFINITE);
-    CloseHandle(lane->thread);
+    end_thread(lane, ok);
     for (Event *e = lane_events(lane); e;) {
         Event *after = e->next;
         free(e);
@@ -1579,9 +1724,7 @@ void lane_close(Lane *lane) {
     free(lane->arena);
     free(lane);
 }
-#endif
 
-#include <stdlib.h>
 void lane_free_cells(Cell *cells, size_t count) {
     for (size_t i = 0; cells && i < count; i++) free(cells[i].blob);
     free(cells);

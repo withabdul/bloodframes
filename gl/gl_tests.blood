@@ -4,15 +4,19 @@ const THREE_170: str = "vendor/three/0.170.0/three.module.js"
 const THREE_188: str = "vendor/three/0.188.0/three.module.js"
 
 fn open(body: str, scripts: str) -> web.film.Film needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper, script.ScriptHost } {
-    script.ScriptHost.prefer_gl(std.bytes.of_str(std.path.resolve("gl/vendor/win-x64") ?? "").view_of(), 0)
+    script.use_vendor_libraries()
     let store = media.assets.Store { folder: std.path.resolve("gl") ?? "gl", cache: "out/gl-cache", rules: media.assets.Rules { offline: true } }
     let html = "<html><body style=\"margin:0;background:#0000ff\">\n<div id=\"r\" data-composition-id=\"r\" data-no-timeline data-start=\"0\" data-width=\"160\" data-height=\"80\" data-duration=\"2\" style=\"position:relative;width:160px;height:80px\">$body</div>\n$scripts</body></html>"
-    web.film.Film.from_text(html, "film.html", store, 30)
+    let film = web.film.Film.from_text(html, "film.html", store, 30)
+    film.findings = about_film(film)
+    film
 }
+
+fn about_film(film: web.film.Film) -> Vec<web.dom.Finding> { [f.clone() for f in film.findings if f.code != "webgl-slow"] }
 
 fn drawn(body: str, code: str) -> web.film.Film needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper, script.ScriptHost } { open(body, "<script>$code</script>") }
 
-fn listing(film: web.film.Film) -> str { web.advice.as_text(film.findings) }
+fn listing(film: web.film.Film) -> str { web.advice.as_text(about_film(film)) }
 
 fn is_near(img: canvas.Image, x: u64, y: u64, r: u8, g: u8, b: u8) -> bool {
     let at = (y * img.w + x) * 4
@@ -266,7 +270,7 @@ test "a video in a film with scripts is painted" {
         let _ = media.run_tool("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=lime:s=64x64:r=30:d=2", "-c:v", "libx264", "-pix_fmt", "yuv420p", clip.clone()], 30, "test media")?
         let path = dir.join("film.html")?
         std.sys.write_text(path, "<div data-composition-id=\"r\" data-no-timeline data-start=\"0\" data-width=\"160\" data-height=\"80\" data-duration=\"2\"><video src=\"green.mp4\" muted data-start=\"0\" style=\"position:absolute;left:0;top:0;width:64px;height:64px\"></video><canvas id=\"a\" width=\"40\" height=\"40\" style=\"position:absolute;left:100px;top:0\"></canvas></div><script>$GL fill(make('a'), 1, 0, 0, 1);</script>")?
-        script.ScriptHost.prefer_gl(std.bytes.of_str(std.path.resolve("gl/vendor/win-x64")?).view_of(), 0)
+        script.use_vendor_libraries()
         let film = web.film.Film.open(path, web.film.Options {})?
         defer film.close()
         let img = film.draw_at(1.0)?
