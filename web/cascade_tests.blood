@@ -287,3 +287,11 @@ test "filters report steps, inputs and values that do not work" {
     for i in 0..18u64 { wide.push("<feMergeNode in=r$i />") }
     assert codes(page_of("", "<svg><filter id=f>$wide</feMerge></filter></svg>")) == ["filter-limit"]
 }
+
+test "word spacing is inherited and svg text takes spacing without a unit" {
+    let page = page_of("p { font-size: 20px; word-spacing: 0.2em }", "<p><span id=a>x y</span></p><svg><text id=b letter-spacing=-2 word-spacing=3 font-size=10>x</text></svg><p id=c style='word-spacing: normal'>x</p>")
+    assert codes(page).is_empty()
+    let styles = page.styles
+    assert near(styles[node_of(page, "a")].word_spacing, 4.0) && near(styles[node_of(page, "c")].word_spacing, 0.0)
+    assert near(styles[node_of(page, "b")].letter_spacing, -2.0) && near(styles[node_of(page, "b")].word_spacing, 3.0)
+}

@@ -57,7 +57,7 @@ fn run_job(asked: Job) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, s
     let frames = film.frames
     let draft = pipeline.Draft.start(job.output)
     defer draft.discard()
-    let late = film.render(draft.part)?
+    let late = film.render(draft.part, job.quality ?? .Full)?
     if !late.is_empty() { std.sys.Stdio.eprintln(web.advice.as_text(late)) }
     for f in late {
         if f.severity != .Error { continue }

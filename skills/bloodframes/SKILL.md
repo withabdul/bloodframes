@@ -42,7 +42,7 @@ A folder also works in place of `film.html`: the engine takes its `index.html`.
 
 The end of the `-o` name selects the format: `.mp4` (default), `.webm`, `.mov` (ProRes, for editors) or `.gif` (no sound; use a small size and `--fps 15`). For a **transparent** overlay, write WebM or MOV and give `html`, `body` and the root no background. A snapshot then shows white behind it, so white text is not visible there: add a background to `html` while you look.
 
-Options: `--fps 60` (normal is 30), `--offline` (use only files that are already downloaded). `bloodframes help` shows all.
+Options: `--quality draft` while you work, `--quality publish` for the last render (YouTube, Instagram, TikTok), `--fps 60` (normal is 30), `--offline` (use only files that are already downloaded). `bloodframes help` shows all.
 
 ## Skeleton
 

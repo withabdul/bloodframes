@@ -2,7 +2,7 @@ namespace command
 
 const USAGE: str = r#"bloodframes turns HTML and CSS into video.
 
-  bloodframes render film.html -o film.mp4 [--fps 30]
+  bloodframes render film.html -o film.mp4 [--fps 30] [--quality draft]
   bloodframes snapshot film.html --at 2.5 -o frame.png   (repeat --at for more frames)
   bloodframes lint film.html [--json]
   A folder in the place of film.html means the index.html in it.
@@ -14,6 +14,11 @@ The end of the -o name of render selects the format:
   .webm   VP9 with Opus sound, transparent if the film has no background
   .mov    ProRes with PCM sound, for editors, transparent in the same way
   .gif    256 colours, 50 frames per second at most, no sound, no transparency
+
+Quality of render, for .mp4 and .webm:
+  --quality draft   the fastest, with a small file, to check your work
+  --quality full    very good (default)
+  --quality publish the best, for YouTube, Instagram and TikTok. It is slower
 
 Options for render, snapshot and lint:
   --fps N           frames per second, 1 to 240 (default 30)
@@ -33,7 +38,7 @@ Exit codes: 0 ok, 1 the film has errors, 2 GPU (intro), 3 encoder, 4 too much me
 @derive(Copy, Eq, Show)
 pub enum Verb { Render, Snapshot, Lint }
 
-pub struct Job { verb: Verb, film: str, output: str = "", times: Vec<f64> = [], fps: u64 = 30, json: bool = false, offline: bool = false, allow_outside: bool = false, script_network: bool = false, memory: str = "" }
+pub struct Job { verb: Verb, film: str, output: str = "", times: Vec<f64> = [], fps: u64 = 30, quality: Option<pipeline.Quality> = .None, json: bool = false, offline: bool = false, allow_outside: bool = false, script_network: bool = false, memory: str = "" }
 
 pub enum Command {
     Help
@@ -43,9 +48,9 @@ pub enum Command {
     Wrong { message: str }
 }
 
-const OPTIONS: [str; 9] = ["-o", "--output", "--fps", "--at", "--json", "--offline", "--allow-outside", "--allow-script-network", "--memory-limit"]
+const OPTIONS: [str; 10] = ["-o", "--output", "--fps", "--quality", "--at", "--json", "--offline", "--allow-outside", "--allow-script-network", "--memory-limit"]
 
-fn takes_value(name: str) -> bool { name == "-o" || name == "--output" || name == "--fps" || name == "--at" || name == "--memory-limit" }
+fn takes_value(name: str) -> bool { name == "-o" || name == "--output" || name == "--fps" || name == "--quality" || name == "--at" || name == "--memory-limit" }
 
 fn wrong(message: str) -> Command { .Wrong { message: message.clone() } }
 
@@ -63,6 +68,10 @@ fn Job.apply(mut job: Job, name: str, value: str) -> Option<str> {
             let fps = std.num.parse_u64(value) ?? 0
             if fps == 0 || fps > 240 { return .Some("`--fps $value` must be a whole number from 1 to 240") }
             job.fps = fps
+        }
+        "--quality" => {
+            job.quality = pipeline.quality_of(value)
+            if job.quality.is_none() { return .Some("`--quality $value` must be `draft`, `full` or `publish`") }
         }
         "--at" => {
             let at = std.num.parse_f64(value) ?? -1.0
@@ -90,6 +99,7 @@ fn Job.problem(job: Job) -> Option<str> {
     if job.verb == .Lint && !job.output.is_empty() { return .Some("`lint` writes no file, so it has no `-o`") }
     if job.json && job.verb != .Lint { return .Some("`--json` works only with `lint`") }
     if job.verb != .Snapshot && !job.times.is_empty() { return .Some("`--at` works only with `snapshot`") }
+    if job.verb != .Render && job.quality.is_some() { return .Some("`--quality` works only with `render`") }
     if job.format().is_none() { return .Some("`${job.output}` has no known output format. End the name with ${pipeline.FORMATS}") }
     if job.verb == .Snapshot && job.times.is_empty() { return .Some("`snapshot` needs a time, for example `--at 2.5`") }
     .None

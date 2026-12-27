@@ -34,6 +34,8 @@ test "advances and kerning match the font tables" {
         assert near(measure(set, "To AV", look(["monospace"], 10.0)), 30.0)
         let spaced = TextStyle { families: ["Inter"], letter_spacing: 2.0 }
         assert near(measure(set, "AV", spaced), (1405.0 + 1405.0 - 147.0) * k + 4.0)
+        let apart = TextStyle { families: ["Inter"], word_spacing: 5.0 }
+        assert near(measure(set, "A V\u{a0}A", apart), measure(set, "A V\u{a0}A", style) + 10.0) && near(measure(set, "AV", apart), measure(set, "AV", style))
         let m = set.metrics(style)
         assert near(m.ascent, 1984.0 * k) && near(m.descent, 494.0 * k) && near(m.line_gap, 0.0)
         assert near(m.x_height, 1111.0 * k) || near(m.x_height, 1118.0 * k)

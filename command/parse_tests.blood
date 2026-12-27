@@ -19,6 +19,8 @@ test "commands read their options in any order" {
     let .Some(small) = job_of("lint f.html --memory-limit 900") else { fail std.NotFound {} }
     assert small.memory == "900" && plain.memory.is_empty()
     assert job_of("lint f.html --memory-limit off").is_some()
+    let .Some(quick) = job_of("render f.html --quality draft") else { fail std.NotFound {} }
+    assert quick.quality == Option.Some(.Draft) && plain.quality.is_none()
     assert read_command([]) is .Help
     for name in ["version", "--version", "-V"] { assert read_command([name.clone()]) is .Version }
     assert read_command(["intro"]) is .Intro
@@ -36,6 +38,8 @@ test "wrong commands explain what to do" {
     assert complaint("render a.html --at 1").contains("only with `snapshot`")
     assert complaint("snapshot a.html").contains("--at 2.5")
     assert complaint("snapshot a.html --at soon").contains("time in seconds")
+    assert complaint("render a.html --quality best").contains("`draft`, `full` or `publish`")
+    assert complaint("lint a.html --quality draft").contains("only with `render`")
     assert complaint("lint a.html -o x").contains("no `-o`")
 }
 

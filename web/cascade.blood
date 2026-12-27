@@ -34,10 +34,10 @@ svg, symbol { overflow: hidden }
 g, path, rect, circle, ellipse, line, polyline, polygon, text, tspan, use, symbol, lineargradient, radialgradient, clippath { transform-origin: 0 0 }
 "#
 
-const SVG_HINTS: [str; 35] = [
+const SVG_HINTS: [str; 36] = [
     "fill", "stroke", "stroke-width", "stroke-dasharray", "stroke-dashoffset", "fill-rule", "opacity", "color", "stroke-linecap", "stroke-linejoin", "fill-opacity", "stroke-opacity"
     "stroke-miterlimit", "clip-path", "clip-rule", "mask", "filter", "paint-order", "vector-effect", "text-anchor", "dominant-baseline", "font-size", "font-family", "font-weight", "font-style"
-    "letter-spacing", "display", "visibility", "stop-color", "stop-opacity", "marker-start", "marker-end", "flood-color", "flood-opacity", "color-interpolation-filters"
+    "letter-spacing", "word-spacing", "display", "visibility", "stop-color", "stop-opacity", "marker-start", "marker-end", "flood-color", "flood-opacity", "color-interpolation-filters"
 ]
 
 const BROWSER: u64 = 0
@@ -418,7 +418,7 @@ fn hints(document: web.dom.Document, node: u64) -> Vec<web.css.Decl> {
         for name in SVG_HINTS {
             let .Some(raw) = filled(document, node, name) else { continue }
             let value = raw.trim()
-            if name == "font-size" && web.css.number(value).is_some() { value = "${value}px" }
+            if (name is "font-size" | "letter-spacing" | "word-spacing") && web.css.number(value).is_some() { value = "${value}px" }
             if !(name.starts_with("marker") && value == "none") { out.push(web.css.Decl { name: name.clone(), value, important: false, line }) }
         }
         if filled(document, node, "gradienttransform") is .Some(value) { out.push(web.css.Decl { name: "transform", value: svg_transform(value), important: false, line }) }

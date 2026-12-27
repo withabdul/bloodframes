@@ -43,11 +43,28 @@ fn forget_codec() needs { std.sys.Env, std.sys.Fs } {
     let _ = try std.sys.Fs.remove(codec_cache())
 }
 
-fn codec_args(codec: str) -> Vec<str> {
-    match codec {
-        "h264_qsv" => ["-preset", "veryfast", "-low_power", "1", "-global_quality", "20"]
-        "h264_nvenc" => ["-preset", "p4", "-cq", "20"]
-        "h264_amf" => ["-quality", "speed", "-rc", "cqp", "-qp_i", "20", "-qp_p", "22"]
-        _ => ["-preset", "veryfast", "-crf", "18"]
+fn codec_args(o: Encode, codec: str) -> Vec<str> {
+    match o.quality {
+        .Draft => match codec {
+            "h264_qsv" => ["-preset", "veryfast", "-low_power", "1", "-global_quality", "30"]
+            "h264_nvenc" => ["-preset", "p1", "-cq", "30"]
+            "h264_amf" => ["-quality", "speed", "-rc", "cqp", "-qp_i", "30", "-qp_p", "32"]
+            _ => ["-preset", "ultrafast", "-crf", "28"]
+        }
+        .Full => match codec {
+            "h264_qsv" => ["-preset", "veryfast", "-low_power", "1", "-global_quality", "20"]
+            "h264_nvenc" => ["-preset", "p4", "-cq", "20"]
+            "h264_amf" => ["-quality", "speed", "-rc", "cqp", "-qp_i", "20", "-qp_p", "22"]
+            _ => ["-preset", "veryfast", "-crf", "18"]
+        }
+        .Publish => {
+            let cap = o.publish_cap()
+            ["-preset", "fast", "-crf", "16", "-profile:v", "high", "-maxrate", "${cap}M", "-bufsize", "${cap * 2}M", "-g", "${o.fps * 2}", "-flags", "+cgop"]
+        }
     }
+}
+
+pub fn Encode.publish_cap(o: Encode) -> u64 {
+    let share = (o.width * o.height * o.fps).to_f64() / (1920.0 * 1080.0 * 60.0)
+    std.f64.round(std.f64.clamp(share * 20.0, 12.0, 68.0)).to_u64()
 }
