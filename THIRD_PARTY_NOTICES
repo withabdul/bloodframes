@@ -26,6 +26,7 @@ Part 1: bloodframes.exe and the source repository
   Caveat                        OFL 1.1
   Noto Color Emoji              OFL 1.1, flags in the public domain
   EGL, OpenGL ES, KHR headers   Apache 2.0, MIT and BSD
+  HyperFrames values            Apache 2.0
   Blood 0.0.23                  MIT, with parts from other projects
   Microsoft Visual C++ runtime  Microsoft terms
 
@@ -1024,6 +1025,19 @@ bloodframes.exe contains startup and support code from the static library
 libvcruntime and from msvcrt of Microsoft Visual C++. Copyright (c) Microsoft
 Corporation. The license terms of Microsoft Visual Studio apply to this code.
 It is not open source.
+
+------------------------------------------------------------------------------
+HyperFrames
+https://github.com/heygen-com/hyperframes
+------------------------------------------------------------------------------
+
+The names, limits and normal values of the colour presets, colour fields and
+sound effects, and the constants of their formulas, come from HyperFrames.
+The program code is new.
+
+Copyright 2026 HeyGen, Inc.
+Used under the Apache License 2.0. Its text is in part 4.
+
 
 ==============================================================================
 PART 2: LIBEGL.DLL AND LIBGLESV2.DLL
