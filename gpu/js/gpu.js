@@ -1115,7 +1115,6 @@
     contexts.push(c);
     return context;
   };
-  bf.hasGpuCanvas = () => contexts.length > 0 || devices.size > 0;
   const present = bf.presentCanvases;
   bf.presentCanvases = () => {
     present();

@@ -135,7 +135,6 @@
   };
 
   bf.prime = (fps) => {
-    bf.keepTexturePixels();
     const known = registry();
     for (const node of missing()) {
       const id = node.getAttribute("data-composition-id");

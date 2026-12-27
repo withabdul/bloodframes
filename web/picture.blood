@@ -1,9 +1,9 @@
 namespace web.picture
 
-@derive(Copy)
+@derive(Copy, Eq)
 pub struct Rect { x: f64, y: f64, w: f64, h: f64 }
 
-@derive(Copy)
+@derive(Copy, Eq)
 pub enum Step {
     Move { x: f64, y: f64 }
     Line { x: f64, y: f64 }
@@ -15,6 +15,7 @@ pub enum Step {
 @derive(Copy, Eq, Show)
 pub enum Spread { Pad, Repeat, Reflect }
 
+@derive(Eq)
 pub enum Paint {
     Color(web.style.Rgba)
     Linear { x0: f64, y0: f64, x1: f64, y1: f64, stops: Vec<web.style.Stop>, spread: Spread }
@@ -25,8 +26,10 @@ pub enum Paint {
     Tiled { tile: Rect, step_x: f64, step_y: f64, paint: Vec<Paint> }
 }
 
+@derive(Eq)
 pub struct Veil { marks: Vec<Mark>, join: web.style.Composite }
 
+@derive(Eq)
 pub enum Effect {
     Mask { veils: Vec<Veil>, by_light: bool }
     Backdrop { filters: Vec<web.style.Filter>, edge: Vec<Step> }
@@ -36,6 +39,7 @@ pub enum Effect {
 @derive(Copy, Eq, Show)
 pub enum Operator { Over, In, Out, Atop, Xor, Lighter }
 
+@derive(Eq)
 pub enum Curve {
     Identity
     Table(Vec<f64>)
@@ -44,9 +48,10 @@ pub enum Curve {
     Gamma { amplitude: f64, exponent: f64, offset: f64 }
 }
 
-@derive(Copy)
+@derive(Copy, Eq)
 pub struct Turbulence { x: f64, y: f64, octaves: u64, seed: f64, fractal: bool, stitch: bool }
 
+@derive(Eq)
 pub enum Work {
     Pass
     Blur { x: f64, y: f64 }
@@ -64,10 +69,13 @@ pub enum Work {
     Grow { x: f64, y: f64, erodes: bool }
 }
 
+@derive(Eq)
 pub struct Primitive { work: Work, feeds: Vec<web.filter.Feed>, area: Rect, linear: bool }
 
+@derive(Eq)
 pub struct Graph { room: Rect, corner: canvas.Pt, steps: Vec<Primitive> }
 
+@derive(Eq)
 pub struct Layer {
     transform: canvas.Affine = canvas.Affine {}
     opacity: f64 = 1.0
@@ -80,6 +88,7 @@ pub struct Layer {
     effects: Vec<Effect> = []
 }
 
+@derive(Eq)
 pub enum Mark {
     Fill { path: Vec<Step>, paint: Paint, even_odd: bool }
     Stroke { path: Vec<Step>, paint: Paint, width: f64, cap: canvas.Cap = .Butt, join: canvas.Join = .Miter, limit: f64 = 4.0 }
@@ -90,9 +99,11 @@ pub enum Mark {
     Close
 }
 
-@derive(Copy)
+@derive(Copy, Eq)
 pub struct Art { still: u64, w: f64, h: f64 }
 
+@derive(Eq)
 pub struct Toned { source: u64, from: Rect, area: Rect, to: Rect, grade: web.grading.Grade }
 
+@derive(Eq)
 pub struct Picture { width: u64, height: u64, marks: Vec<Mark>, arts: Vec<Art> = [], first_art: u64 = 0, toned: Vec<Toned> = [], first_toned: u64 = 0 }

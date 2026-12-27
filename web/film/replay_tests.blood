@@ -92,6 +92,40 @@ test "films that depend only on time are not stepped" {
     }
 }
 
+const SCENE: str = "<svg width=\"64\" height=\"64\"><g id=\"scene\"><path id=\"mark\" fill=\"#fff\" d=\"M0 0H64V64H0Z\"/></g></svg>"
+
+fn leaves_traces(hide: str) -> str {
+    "const scene = document.getElementById('scene'), mark = document.getElementById('mark'); let on; addEventListener('hf-seek', (e) => { const t = e.detail.time, now = t > 0.5 && t < 1.5; if (now) { mark.setAttribute('d', 'M0 0H' + t * 30 + 'V64H0Z'); scene.style.$hide = ''; } else if (on !== false) scene.style.$hide = '${if hide == "display" { "none" } else { "hidden" }}'; if (!now && on) mark.setAttribute('transform', 'scale(2)'); if (now) mark.removeAttribute('transform'); on = now; });"
+}
+
+test "old values in hidden elements do not make a film step" {
+    provide { std.sys.Host, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfhidden")?
+        defer dir.close_quiet()
+        for hide in ["display", "visibility"] {
+            let film = Film.open(write_film(dir, SCENE.replace("<g id", "<g style=\"$hide:${if hide == "display" { "none" } else { "hidden" }}\" id"), leaves_traces(hide)), Options { fps: 10 })?
+            assert !film.pace.steps && film.findings.is_empty()
+            film.close()
+        }
+        let counted = "let n = 0; const scene = document.getElementById('scene'); scene.style.display = 'none'; addEventListener('hf-seek', (e) => { n += 1; const t = e.detail.time; scene.style.display = t > 0.3 && t < 0.7 ? '' : 'none'; document.getElementById('mark').setAttribute('d', 'M0 0H' + n + 'V64H0Z'); });"
+        let film = Film.open(write_film(dir, SCENE, counted), Options { fps: 10 })?
+        assert film.pace.steps
+        film.close()
+    }
+}
+
+test "a video that moves one step for each frame makes a film step" {
+    provide { std.sys.Host, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfvideostate")?
+        defer dir.close_quiet()
+        make(["-f", "lavfi", "-i", "testsrc=s=64x64:r=10:d=2", "-pix_fmt", "yuv420p", dir.join("clip.mp4")?])?
+        let video = "<video id=\"v\" src=\"clip.mp4\" muted data-start=\"0\" data-duration=\"2\" style=\"position:absolute;left:0;top:0;width:64px;height:64px;object-fit:none\"></video>"
+        let film = Film.open(write_film(dir, video, "let n = 0; addEventListener('hf-seek', () => { n += 1; document.getElementById('v').style.objectPosition = -n + 'px 0px'; });"), Options { fps: 10 })?
+        defer film.close()
+        assert film.pace.steps
+    }
+}
+
 test "a WebGL picture that a later frame changes is right again at an early time" {
     provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
         if !(std.os.target() is .Windows) { std.r#test.skip("WebGL works only on Windows now"); return }

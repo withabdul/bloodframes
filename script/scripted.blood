@@ -180,7 +180,7 @@ pub fn Scripted.pass(mut s: Scripted, t: f64) needs { std.sys.Fs, std.sys.Proces
     s.now.time = t
 }
 
-fn frame_hash(frame: u64) -> str needs { ScriptHost } {
+pub fn frame_hash(frame: u64) -> str needs { ScriptHost } {
     let size = ScriptHost.frame_size(frame)
     let bytes = Vec.filled<u8>((size >> 32) * (size & 0xffffffff) * 4, 0)
     ScriptHost.copy_frame(frame, mut bytes)
