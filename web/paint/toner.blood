@@ -1,0 +1,154 @@
+namespace web.paint
+
+const TONER_BYTES: u64 = 536870912
+
+enum Brew { Table(web.grading.Table), Picture(Source) }
+
+linear struct Pot { key: str, brew: std.sync.Shared<Brew> }
+
+linear enum Poured { Ready(std.sync.Shared<Brew>), Busy, Absent }
+
+linear struct Toner { pots: Vec<Pot>, busy: Vec<str>, bytes: u64 }
+
+fn Toner.new() -> Toner { Toner { pots: Vec.new_linear<Pot>(), busy: [], bytes: 0 } }
+
+fn empty_pots(move pots: Vec<Pot>) {
+    pots.drain_with { move pot =>
+        let Pot { brew, .. } = move pot
+        brew.release()
+    }
+}
+
+fn Toner.close(move t: Toner) {
+    let Toner { pots, .. } = move t
+    empty_pots(move pots)
+}
+
+fn Brew.size(t: Brew) -> u64 {
+    match t {
+        .Table(table) => table.nodes.len() * 8
+        .Picture(source) => {
+            let sum: u64 = 0
+            for level in source.levels { sum += level.px.len() }
+            sum
+        }
+    }
+}
+
+fn Toner.pour(mut t: Toner, key: str) -> Poured {
+    let pots = t.pots.view_linear()
+    for i in 0..pots.len() { if pots[i].key == key { return .Ready(pots[i].brew.share()) } }
+    if t.busy.contains(key) { return .Busy }
+    t.busy.push(key.clone())
+    .Absent
+}
+
+fn Toner.fill(mut t: Toner, key: str, size: u64, move brew: std.sync.Shared<Brew>) {
+    t.busy = [name.clone() for name in t.busy if name != key]
+    if size > TONER_BYTES {
+        brew.release()
+        return
+    }
+    if t.bytes + size > TONER_BYTES {
+        empty_pots(std.mem.replace(mut t.pots, Vec.new_linear<Pot>()))
+        t.bytes = 0
+    }
+    t.bytes += size
+    t.pots.push_linear(Pot { key: key.clone(), brew: move brew })
+}
+
+fn poured(store: std.sync.Mutex<Store>, key: str, make: () -> Brew) -> std.sync.Shared<Brew> {
+    loop {
+        match (store.with { mut shelf => shelf.toner.pour(key) }) {
+            .Ready(brew) => return brew
+            .Absent => {
+                let made = make()
+                let size = made.size()
+                let brew = std.sync.Shared.new(move made)
+                let kept = brew.share()
+                store.with { mut shelf => shelf.toner.fill(key, size, move kept) }
+                return brew
+            }
+            .Busy => nap()
+        }
+    }
+}
+
+fn table_for(store: std.sync.Mutex<Store>, grade: web.grading.Grade, cubes: [web.grading.Cube]) -> std.sync.Shared<Brew> {
+    poured(store, "table ${grade.color_key()}", { => .Table(web.grading.Table.new(grade, cubes)) })
+}
+
+fn colored(source: Source, t: web.picture.Toned, cubes: [web.grading.Cube], moment: u64, store: std.sync.Mutex<Store>) -> Source {
+    if !t.grade.changes_color() { return toned(source, .None, t, moment) }
+    let brew = table_for(store, t.grade, cubes)
+    let out = brew.with { known => if known is .Table(table) { toned(source, .Some(table), t, moment) } else { source.clone() } }
+    brew.release()
+    out
+}
+
+fn toned_key(t: web.picture.Toned) -> str {
+    let key = "picture ${t.source} ${t.grade.key()}"
+    if t.grade.vignette.amount > 0.0 || t.grade.needs_canvas() { key.push(" ${t.to.w} ${t.to.h} ${t.to.x - t.area.x} ${t.to.y - t.area.y} ${t.area.w} ${t.area.h}") }
+    key
+}
+
+@derive(Copy)
+struct Recipe { cubes: view [web.grading.Cube], stills: u64, moment: u64 }
+
+fn is_kept(t: web.picture.Toned, how: Recipe) -> bool { t.source < how.stills && t.grade.grain.amount <= 0.0 && !t.grade.moves }
+
+fn kept_picture(shown: [view Source], t: web.picture.Toned, how: Recipe, store: std.sync.Mutex<Store>) -> std.sync.Shared<Brew> {
+    poured(store, toned_key(t), { => .Picture(colored(shown[t.source], t, how.cubes, how.moment, store)) })
+}
+
+fn with_next(picture: web.picture.Picture, shown: [view Source], at: u64, how: Recipe, store: std.sync.Mutex<Store>, rest: ([view Source]) -> canvas.Image) -> canvas.Image {
+    if at >= picture.toned.len() { return rest(shown) }
+    let t: view web.picture.Toned = picture.toned[at]
+    if !is_kept(t, how) {
+        let all = shown.to_vec()
+        let own = colored(shown[t.source], t, how.cubes, how.moment, store)
+        let last: view Source = own
+        all.push(last)
+        return rest(all)
+    }
+    let brew = kept_picture(shown, t, how, store)
+    let img = brew.with { known =>
+        let all = shown.to_vec()
+        if known is .Picture(source) {
+            let last: view Source = source
+            all.push(last)
+        }
+        rest(all)
+    }
+    brew.release()
+    img
+}
+
+fn with_copies(picture: web.picture.Picture, shown: [view Source], from: u64, how: Recipe, store: std.sync.Mutex<Store>) -> canvas.Image {
+    let own: Vec<Source> = []
+    for at in from..picture.toned.len() {
+        let t: view web.picture.Toned = picture.toned[at]
+        if !is_kept(t, how) {
+            own.push(colored(shown[t.source], t, how.cubes, how.moment, store))
+            continue
+        }
+        let brew = kept_picture(shown, t, how, store)
+        own.push(brew.with { known => if known is .Picture(source) { source.clone() } else { Source { levels: [] } } })
+        brew.release()
+    }
+    let all = shown.to_vec()
+    for i in 0..own.len() {
+        let last: view Source = own[i]
+        all.push(last)
+    }
+    paint_views(picture, all, store)
+}
+
+pub fn paint_toned(picture: web.picture.Picture, shown: [view Source], stills: u64, cubes: [web.grading.Cube], moment: u64, store: std.sync.Mutex<Store>) -> canvas.Image {
+    let how = Recipe { cubes, stills, moment }
+    with_next(picture, shown, 0, how, store) { one =>
+        with_next(picture, one, 1, how, store) { two =>
+            with_next(picture, two, 2, how, store) { three => with_copies(picture, three, 3, how, store) }
+        }
+    }
+}

@@ -1,0 +1,168 @@
+namespace web.grading
+
+@derive(Copy)
+struct Tint { r: f64, g: f64, b: f64 }
+
+fn Tint.mix(a: Tint, b: Tint, k: f64) -> Tint { Tint { r: a.r + (b.r - a.r) * k, g: a.g + (b.g - a.g) * k, b: a.b + (b.b - a.b) * k } }
+
+fn Tint.plus(a: Tint, b: Tint, k: f64) -> Tint { Tint { r: a.r + b.r * k, g: a.g + b.g * k, b: a.b + b.b * k } }
+
+fn Tint.raised(a: Tint, by: f64) -> Tint { Tint { r: a.r + by, g: a.g + by, b: a.b + by } }
+
+fn Tint.held(a: Tint) -> Tint { Tint { r: std.f64.clamp(a.r, 0.0, 1.0), g: std.f64.clamp(a.g, 0.0, 1.0), b: std.f64.clamp(a.b, 0.0, 1.0) } }
+
+fn Tint.light(a: Tint) -> f64 { a.r * 0.2126 + a.g * 0.7152 + a.b * 0.0722 }
+
+fn Tint.saturated(a: Tint, light: f64, by: f64) -> Tint { Tint { r: light, g: light, b: light }.mix(a, std.f64.max(by, 0.0)) }
+
+fn Tint.warmed(a: Tint, temperature: f64, tint: f64) -> Tint { Tint { r: a.r + temperature * 0.08 + tint * 0.04, g: a.g - tint * 0.08, b: a.b - temperature * 0.08 + tint * 0.04 } }
+
+fn smooth(from: f64, to: f64, v: f64) -> f64 {
+    let t = std.f64.clamp((v - from) / (to - from), 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+@derive(Copy)
+struct Wave { turn: f64, chroma: f64, value: f64 }
+
+fn Tint.wave(a: Tint) -> Wave {
+    let most = std.f64.max(a.r, std.f64.max(a.g, a.b))
+    let span = most - std.f64.min(a.r, std.f64.min(a.g, a.b))
+    let sixth = if span <= 0.00001 { 0.0 } else if most == a.r { (a.g - a.b) / span } else if most == a.g { (a.b - a.r) / span + 2.0 } else { (a.r - a.g) / span + 4.0 }
+    Wave { turn: part_of_turn(sixth / 6.0), chroma: if most > 0.00001 { span / most } else { 0.0 }, value: most }
+}
+
+fn Wave.channel(w: Wave, offset: f64) -> f64 {
+    let ramp = std.f64.clamp(std.f64.abs(part_of_turn(w.turn + offset) * 6.0 - 3.0) - 1.0, 0.0, 1.0)
+    w.value * (1.0 + (ramp - 1.0) * w.chroma)
+}
+
+fn Wave.tint(w: Wave) -> Tint { Tint { r: w.channel(0.0), g: w.channel(2.0 / 3.0), b: w.channel(1.0 / 3.0) } }
+
+fn Wave.turned(w: Wave, by: f64) -> Wave { Wave { turn: part_of_turn(w.turn + by), chroma: w.chroma, value: w.value } }
+
+fn wheel_way(hue: f64) -> Tint {
+    let pure = Wave { turn: part_of_turn(hue / 360.0), chroma: 1.0, value: 1.0 }.tint()
+    let way = pure.raised(-pure.light())
+    let most = std.f64.max(std.f64.max(std.f64.abs(way.r), std.f64.abs(way.g)), std.f64.max(std.f64.abs(way.b), 0.0001))
+    Tint { r: way.r / most, g: way.g / most, b: way.b / most }
+}
+
+fn Span.share(s: Span, v: f64) -> f64 {
+    if v < s.low { return if s.soft <= 0.0 { 0.0 } else { smooth(s.low - s.soft, s.low, v) } }
+    if v > s.high { return if s.soft <= 0.0 { 0.0 } else { 1.0 - smooth(s.high, s.high + s.soft, v) } }
+    1.0
+}
+
+fn Span.stored(s: Span) -> Span { Span { low: stored(s.low), high: stored(s.high), soft: stored(s.soft * 2.0) * 0.5 } }
+
+fn Pick.stored(p: Pick) -> Pick {
+    Pick {
+        hue: stored(p.hue / 360.0), range: stored(p.range / 180.0) * 180.0, soft: stored(p.soft / 180.0) * 180.0
+        chroma: p.chroma.stored(), light: p.light.stored(), turn: stored_signed(p.turn, 180.0) * 0.5
+        saturation: stored_signed(p.saturation, 1.0), lift: stored_signed(p.lift, 1.0), temperature: stored_signed(p.temperature, 1.0), tint: stored_signed(p.tint, 1.0)
+    }
+}
+
+fn Pick.share(p: Pick, w: Wave, light: f64) -> f64 {
+    if p.range < 179.999 && w.chroma < 0.001 { return 0.0 }
+    let away = std.f64.abs(part_of_turn(w.turn - p.hue + 0.5) - 0.5) * 360.0
+    let near = if away <= p.range { 1.0 } else if p.soft <= 0.0 { 0.0 } else { 1.0 - smooth(p.range, p.range + p.soft, away) }
+    near * p.chroma.share(w.chroma) * p.light.share(light)
+}
+
+fn Pick.apply(p: Pick, t: Tint) -> Tint {
+    let w = t.held().wave()
+    let share = p.share(w, t.light())
+    if share <= 0.0 { return t }
+    let turned = w.turned(p.turn).tint()
+    t.mix(turned.saturated(turned.light(), 1.0 + p.saturation).raised(p.lift).warmed(p.temperature, p.tint), share)
+}
+
+pub struct Mixer { adjust: [f64; 10], gain: f64, black: f64, range: f64, ways: Vec<Tint>, wheels: [Wheel; 3], curves: Vec<Vec<f64>>, turns: Vec<Vec<f64>>, picks: Vec<Pick>, cube: Option<u64>, cube_share: f64 }
+
+pub fn Mixer.new(g: Grade) -> Mixer {
+    let black = g.adjust[BLACKS] * 0.18
+    let has_wheels = false
+    for wheel in g.wheels { if !is_near(wheel.amount, 0.0) || !is_near(wheel.level, 0.0) { has_wheels = true } }
+    let bent = bends(g.curves)
+    let lifted = lifts(g.turns)
+    Mixer {
+        adjust: g.adjust, gain: std.f64.pow(2.0, g.adjust[EXPOSURE]), black, range: std.f64.max(1.0 - g.adjust[WHITES] * 0.18 - black, 0.2)
+        ways: if has_wheels { [wheel_way(wheel.hue) for wheel in g.wheels] } else { [] }, wheels: g.wheels
+        curves: if bent { [tone_curve(points) for points in g.curves] } else { [] }
+        turns: if lifted { [hue_curve(g.turns[i], if i == 0 { 180.0 } else { 1.0 }) for i in 0..3u64] } else { [] }
+        picks: if g.has_picks() { [pick.stored() for pick in g.picks] } else { [] }
+        cube: if g.cube_share > 0.0 { g.cube } else { .None }, cube_share: g.cube_share
+    }
+}
+
+fn Mixer.primary(m: Mixer, given: Tint) -> Tint {
+    let a = m.adjust
+    let t = Tint { r: given.r * m.gain, g: given.g * m.gain, b: given.b * m.gain }
+    let y = t.light()
+    let lift = a[SHADOWS] * 0.35 * (1.0 - smooth(0.0, 0.65, y)) + a[HIGHLIGHTS] * 0.35 * smooth(0.35, 1.0, y) - m.black
+    t = Tint { r: (t.r + lift) / m.range, g: (t.g + lift) / m.range, b: (t.b + lift) / m.range }.warmed(a[TEMPERATURE], a[TINT])
+    let contrast = std.f64.max(1.0 + a[CONTRAST], 0.0)
+    t = Tint { r: (t.r - 0.5) * contrast + 0.5, g: (t.g - 0.5) * contrast + 0.5, b: (t.b - 0.5) * contrast + 0.5 }
+    let light = t.light()
+    let chroma = std.f64.clamp(std.f64.max(t.r, std.f64.max(t.g, t.b)) - std.f64.min(t.r, std.f64.min(t.g, t.b)), 0.0, 1.0)
+    let skin = smooth(0.02, 0.18, t.r - t.g) * smooth(0.0, 0.16, t.g - t.b) * smooth(0.18, 0.82, light)
+    t.saturated(light, 1.0 + a[VIBRANCE] * (1.0 - chroma * 0.72) * (1.0 - 0.45 * skin)).saturated(light, 1.0 + a[SATURATION])
+}
+
+fn Mixer.wheeled(m: Mixer, t: Tint) -> Tint {
+    let y = t.light()
+    let low = 1.0 - smooth(0.0, 0.6, y)
+    let high = smooth(0.4, 1.0, y)
+    let middle = std.f64.max(1.0 - low - high, 0.0)
+    let sum = std.f64.max(low + middle + high, 0.0001)
+    let out = t
+    for (i, share) in [(0u64, low / sum), (1, middle / sum), (2, high / sum)] { out = out.plus(m.ways[i], m.wheels[i].amount * share * 0.18).raised(m.wheels[i].level * share * 0.25) }
+    out
+}
+
+fn Mixer.hued(m: Mixer, t: Tint) -> Tint {
+    let w = t.held().wave()
+    let moved = Wave { turn: part_of_turn(w.turn + around_curve(m.turns[0], w.turn) * 0.5), chroma: std.f64.clamp(w.chroma * std.f64.max(1.0 + around_curve(m.turns[1], w.turn), 0.0), 0.0, 1.0), value: w.value }.tint()
+    moved.raised(t.light() - moved.light() + around_curve(m.turns[2], w.turn))
+}
+
+pub fn Mixer.color(m: Mixer, given: Tint, cubes: [Cube]) -> Tint {
+    let t = m.primary(given)
+    if !m.ways.is_empty() { t = m.wheeled(t) }
+    if !m.curves.is_empty() {
+        t = Tint { r: on_curve(m.curves[1], on_curve(m.curves[0], t.r)), g: on_curve(m.curves[2], on_curve(m.curves[0], t.g)), b: on_curve(m.curves[3], on_curve(m.curves[0], t.b)) }
+    }
+    if !m.turns.is_empty() { t = m.hued(t) }
+    for pick in m.picks { t = pick.apply(t) }
+    let .Some(cube) = m.cube else { return t }
+    let whole = t.held()
+    whole.mix(cubes[cube].color(whole), m.cube_share)
+}
+
+pub const SIDE: u64 = 65
+pub const PARTS_OF_CELL: u64 = 12
+pub const BELOW_BLACK: f64 = 64.0
+const ABOVE_BLACK: f64 = 319.0
+const NODE_SCALE: f64 = 256.0 / 12.0
+
+pub struct Table { nodes: Vec<u64> }
+
+fn node_level(i: u64) -> f64 { if i + 1 == SIDE { 1.0 } else { (i * 4).to_f64() / 255.0 } }
+
+fn node_part(v: f64) -> u64 { ((std.f64.clamp(v * 255.0, -BELOW_BLACK, ABOVE_BLACK) + BELOW_BLACK) * NODE_SCALE + 0.5).to_u64() }
+
+pub fn Table.new(grade: Grade, cubes: [Cube]) -> Table {
+    let m = Mixer.new(grade)
+    let nodes = Vec.with_capacity<u64>(SIDE * SIDE * SIDE)
+    for b in 0..SIDE {
+        for g in 0..SIDE {
+            for r in 0..SIDE {
+                let t = m.color(Tint { r: node_level(r), g: node_level(g), b: node_level(b) }, cubes)
+                nodes.push(node_part(t.r) << 42 | node_part(t.g) << 21 | node_part(t.b))
+            }
+        }
+    }
+    Table { nodes: move nodes }
+}

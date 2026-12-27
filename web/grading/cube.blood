@@ -1,0 +1,105 @@
+namespace web.grading
+
+const LARGEST_CUBE: u64 = 65
+const MOST_CUBE_BYTES: u64 = 33554432
+
+pub struct Cube { size: u64, low: [f64; 3], high: [f64; 3], data: Vec<u8> }
+
+struct BadCube { reason: str }
+
+fn plain_line(line: str) -> str {
+    let quoted = false
+    for i in 0..line.len() {
+        let b = line.byte(i)
+        if b == '"' { quoted = !quoted }
+        if b == '#' && !quoted { return line[0..i].trim() }
+    }
+    line.trim()
+}
+
+fn words_of(line: str) -> Vec<str> { [word.clone() for word in line.replace("\t", " ").split(" ") if !word.is_empty()] }
+
+fn cube_number(word: str, line: u64) -> f64 fails { BadCube } {
+    let text: view str = if word.starts_with("+") { word[1..word.len()] } else { word[0..word.len()] }
+    let v = std.num.parse_f64(text) catch { _ => fail BadCube { reason: "line $line has the wrong number `$word`" } }
+    if !std.f64.is_finite(v) { fail BadCube { reason: "line $line has the wrong number `$word`" } }
+    v
+}
+
+fn three(words: [str], line: u64) -> [f64; 3] fails { BadCube } {
+    if words.len() != 3 { fail BadCube { reason: "line $line must have three numbers" } }
+    [cube_number(words[0], line)?, cube_number(words[1], line)?, cube_number(words[2], line)?]
+}
+
+fn Cube.empty() -> Cube { Cube { size: 0, low: [0.0, 0.0, 0.0], high: [1.0, 1.0, 1.0], data: [] } }
+
+fn Cube.keyword(mut c: Cube, words: [str], line: u64) fails { BadCube } {
+    match upper(words[0]) {
+        "DOMAIN_MIN" => { c.low = three(words[1..words.len()], line)? }
+        "DOMAIN_MAX" => { c.high = three(words[1..words.len()], line)? }
+        "LUT_3D_INPUT_RANGE" => {
+            if words.len() != 3 { fail BadCube { reason: "line $line must have two numbers" } }
+            let low = cube_number(words[1], line)?
+            let high = cube_number(words[2], line)?
+            c.low = [low, low, low]
+            c.high = [high, high, high]
+        }
+        "LUT_1D_SIZE" => fail BadCube { reason: "it is a 1D LUT. Only 3D LUTs work" }
+        "LUT_3D_SIZE" => {
+            let size = if words.len() > 1 { std.num.parse_u64(words[1]) ?? 0 } else { 0 }
+            if size < 2 || size > LARGEST_CUBE { fail BadCube { reason: "`LUT_3D_SIZE` in line $line must be a whole number from 2 to $LARGEST_CUBE" } }
+            c.size = size
+        }
+        _ => if upper(words[0]).starts_with("LUT_") { fail BadCube { reason: "line $line has the keyword `${words[0]}`, which is not supported" } }
+    }
+}
+
+fn upper(word: str) -> str {
+    let out = ""
+    for b in std.bytes.of_str(word) { out.push_byte(if b >= 'a' && b <= 'z' { b - 32 } else if b < 128 { b } else { '?' }) }
+    out
+}
+
+pub fn parse_cube(text: str) -> Cube fails { BadCube } {
+    let c = Cube.empty()
+    let line: u64 = 0
+    for raw in (if text.starts_with("\u{feff}") { text[3..text.len()].clone() } else { text.clone() }).lines() {
+        line += 1
+        let plain = plain_line(raw)
+        if plain.is_empty() { continue }
+        let words = words_of(plain)
+        let first = words[0].byte(0)
+        if !(web.css.is_digit(first) || first == '-' || first == '+' || first == '.') {
+            c.keyword(words, line)?
+            continue
+        }
+        if c.size == 0 { fail BadCube { reason: "line $line has colours before `LUT_3D_SIZE`" } }
+        for v in three(words, line)? { c.data.push((std.f64.clamp(v.to_f32().to_f64(), 0.0, 1.0) * 255.0 + 0.5).to_u8()) }
+    }
+    if c.size == 0 { fail BadCube { reason: "it has no `LUT_3D_SIZE`" } }
+    for i in 0..3u64 { if c.high[i] <= c.low[i] { fail BadCube { reason: "the numbers of its `DOMAIN_MAX` must be larger than those of its `DOMAIN_MIN`" } } }
+    let wanted = c.size * c.size * c.size
+    if c.data.len() != wanted * 3 { fail BadCube { reason: "it has ${c.data.len() / 3} colours, but a LUT of the size ${c.size} needs $wanted" } }
+    c
+}
+
+fn Cube.node(c: Cube, r: u64, g: u64, b: u64) -> Tint {
+    let at = ((b * c.size + g) * c.size + r) * 3
+    Tint { r: c.data[at].to_f64() / 255.0, g: c.data[at + 1].to_f64() / 255.0, b: c.data[at + 2].to_f64() / 255.0 }
+}
+
+fn Cube.place(c: Cube, v: f64, axis: u64) -> (u64, u64, f64) {
+    let last = c.size - 1
+    let at = std.f64.clamp((v - c.low[axis]) / std.f64.max(c.high[axis] - c.low[axis], 0.00001), 0.0, 1.0) * last.to_f64()
+    let low = std.f64.floor(at)
+    (low.to_u64(), std.num.min(low.to_u64() + 1, last), at - low)
+}
+
+fn Cube.color(c: Cube, t: Tint) -> Tint {
+    let (r0, r1, kr) = c.place(t.r, 0)
+    let (g0, g1, kg) = c.place(t.g, 1)
+    let (b0, b1, kb) = c.place(t.b, 2)
+    let near = c.node(r0, g0, b0).mix(c.node(r1, g0, b0), kr).mix(c.node(r0, g1, b0).mix(c.node(r1, g1, b0), kr), kg)
+    let far = c.node(r0, g0, b1).mix(c.node(r1, g0, b1), kr).mix(c.node(r0, g1, b1).mix(c.node(r1, g1, b1), kr), kg)
+    near.mix(far, kb)
+}

@@ -67,6 +67,15 @@ SVG shapes have one source: `web.compose.shape_steps`. The painter uses it, and 
 - For a ramped video, ffmpeg gets the source times of the next 256 film frames and gives each source picture its film frame. After 256 frames the reader starts again with a seek. Times are absolute (`-copyts`), so a snapshot and a render select the same picture.
 - For ramped sound, `media/stretch.blood` reads the source as a stream and joins pieces of 40 ms, each placed so that the wave continues. The result goes to a `.sound-NUMBER` file beside the `.part-NUMBER` file, and is deleted after the render. A ramp with one speed is a usual constant speed.
 
+## Colour grading
+
+- `web/grading` reads `data-color-grading`. `read.blood` checks the JSON and gives a `Grade` with notes. `book.blood` keeps every grade text and LUT of the film one time, and gives the grades of the elements at a time, with the values of the CSS variables. `mixer.blood` has the formulas of HyperFrames, for one colour.
+- The formulas are too slow for every pixel. `Table` has the result for 65 x 65 x 65 colours, 4 levels apart, as three numbers in one `u64`. `web/paint/grade.blood` mixes the 4 nearest colours with whole numbers. The table keeps values below 0 and above 255, so the place where a colour becomes white is right.
+- `compose` gives a graded `Image` mark its own source number, after the stills, clips and canvases. `Picture.toned` says how to make this source. Without a grade this list is empty, and the painter does nothing more.
+- Colours and the vignette change the pixels of the source. Blur, pixelate, bloom and grain need the size on the film, so the picture is first drawn at this size (`needs_canvas`).
+- `web/paint/toner.blood` keeps tables and graded stills in the `Store`, shared by all frames without a copy, 512 MB at most. A still with grain or with a grade that a script moves is not kept. The painter holds 3 kept stills at a time without a copy. More stills in one frame are copied.
+- The numbers in `web/grading/grading_tests.blood` come from the formulas of HyperFrames, not from this program.
+
 ## CSS, layout and paint
 
 - `web.css.Draft` reads and mixes each property. `web.cascade` finds the winning rules. `script/computed.blood` writes a value back as text, so GSAP can animate it. A new property needs these three places, and its name in `script/js/style.js`.

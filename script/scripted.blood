@@ -51,6 +51,7 @@ pub fn Scripted.open(parsed: web.dom.Document, path: str, move store: media.asse
     let unseen = web.sources.Report { file: path.clone(), findings: [] }
     let shelves = web.sources.images(store, page, mut unseen)
     shelves.failed = Set.new<str>()
+    shelves.book.forget()
     shelves.add_video_sizes(page, found)
     let s = Scripted {
         engine: Engine { handle: 0, limits: move limits, stopped: false }
@@ -81,6 +82,7 @@ pub fn Scripted.restart(mut s: Scripted, keep_findings: bool) needs { std.sys.Dn
     s.assets.media = s.origin.media.clone()
     s.assets.lengths = s.origin.lengths.clone()
     s.assets.shelves.failed = Set.new<str>()
+    s.assets.shelves.book.forget()
     s.now = Moment { time: 0.0, styles: .None, tree: .None }
     s.due = Due { styles: .Nothing, sheets: false, media: false }
     s.watched = Map.new<str, bool>()
@@ -162,6 +164,10 @@ fn Scripted.dress(mut s: Scripted, styles: [web.style.Style]) -> web.compose.She
         if s.assets.shelves.failed.contains(each.0) { continue }
         s.note(.Error, "late-asset", "`${each.0}` is first used at ${short(s.now.time)} s, after the first frame. Load it while the page starts, for example with `new Image().src`", s.page.file.clone(), s.page.document.nodes[each.1].line)
     }
+    for each in s.assets.shelves.book.unknown(s.page) {
+        for note in s.assets.shelves.book.add_late(each.0) { s.note(note.severity, note.code, note.message, s.page.file.clone(), s.page.document.nodes[each.1].line) }
+    }
+    shelf.tones = s.assets.shelves.book.tones(s.page, true)
     shelf
 }
 

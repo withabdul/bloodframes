@@ -1,0 +1,51 @@
+namespace web.paint
+
+fn grade_of(text: str) -> web.grading.Grade {
+    let web.grading.Reading { grade, .. } = web.grading.read(text)
+    grade ?? web.grading.Grade { text: "" }
+}
+
+fn graded(color: u32, w: u64, h: u64, text: str, moment: u64) -> canvas.Image {
+    let img = canvas.Image.blank(w, h)
+    flood_image(mut img, color)
+    let area = web.picture.Rect { x: 0.0, y: 0.0, w: w.to_f64(), h: h.to_f64() }
+    let t = web.picture.Toned { source: 0, from: area, area, to: area, grade: grade_of(text) }
+    let table = web.grading.Table.new(t.grade, [])
+    let out = toned(Source.flat(move img), .Some(table), t, moment)
+    copied(out.levels[0])
+}
+
+test "a table without changes keeps every colour" {
+    let table = web.grading.Table.new(grade_of("neutral"), [])
+    for i in 0..4096u32 {
+        let r = i * 37 % 256
+        let g = (i * 91 + 13) % 256
+        let b = (i * 151 + 7) % 256
+        let c = mixed_levels(table.nodes, 256, r, g, b)
+        assert (c.r + 128) >> 8 == r && (c.g + 128) >> 8 == g && (c.b + 128) >> 8 == b
+    }
+}
+
+test "a grade keeps transparency and uses the colour without it" {
+    let img = graded(0x80663319, 4, 4, "{\"adjust\":{\"exposure\":-1}}", 0)
+    assert pixel(img, 1, 1) >> 24 == 128
+    assert near_to(((pixel(img, 1, 1) >> 16) & 255).to_i64(), 51, 1) && near_to(((pixel(img, 1, 1) >> 8) & 255).to_i64(), 26, 1) && near_to((pixel(img, 1, 1) & 255).to_i64(), 13, 1)
+    assert pixel(graded(0, 4, 4, "{\"adjust\":{\"shadows\":1}}", 0), 1, 1) == 0
+}
+
+test "grain has the strength of the definition and changes with the time" {
+    let look = "{\"details\":{\"grain\":1,\"grainSize\":0,\"grainRoughness\":0}}"
+    let first = graded(0xff808080, 200, 200, look, 0)
+    let sum: f64 = 0.0
+    let squares: f64 = 0.0
+    let most: f64 = 0.0
+    for i in 0..40000u64 {
+        let away = first.px[i * 4].to_f64() - 128.0
+        sum += away
+        squares += away * away
+        most = std.f64.max(most, std.f64.abs(away))
+    }
+    let wanted = 0.7 / std.f64.sqrt(6.0) * 0.0785 * 255.0
+    assert std.f64.abs(sum / 40000.0) < 0.2 && std.f64.abs(std.f64.sqrt(squares / 40000.0) - wanted) < 0.3 && most <= 15.0
+    assert graded(0xff808080, 200, 200, look, 0).px == first.px && graded(0xff808080, 200, 200, look, 1).px != first.px
+}

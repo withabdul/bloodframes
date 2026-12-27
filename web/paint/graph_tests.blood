@@ -162,7 +162,7 @@ test "noise that does not change is made one time" {
 }
 
 test "the store drops the oldest pictures first" {
-    let store = Store { kept: [], clock: 0, bytes: 0 }
+    let store = Store { kept: [], clock: 0, bytes: 0, toner: Toner.new() }
     for i in 0..100u64 {
         let key = [i.to_u8()]
         assert store.ask(key) is .Absent
@@ -170,6 +170,8 @@ test "the store drops the oldest pictures first" {
         store.keep(key, canvas.Image.blank(1000, 2000))
     }
     assert store.bytes <= STORE_BYTES && store.kept.len() == 33 && store.ask([99u8]) is .Ready(_) && store.ask([0u8]) is .Absent
+    let Store { toner, .. } = move store
+    toner.close()
 }
 
 test "an average of many shifted pictures needs little memory" {

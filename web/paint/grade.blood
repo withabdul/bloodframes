@@ -1,0 +1,401 @@
+namespace web.paint
+
+const MASK_STEP: u64 = 4
+const NODE_ROW: u64 = web.grading.SIDE
+const NODE_SHEET: u64 = web.grading.SIDE * web.grading.SIDE
+const LANE: u64 = 0x1fffff
+const LANE_BLACK: u32 = 16384
+const LANE_WHITE: u32 = 81664
+const MOST_TONED_AREA: f64 = 16777216.0
+const BLOOM_TAPS: [f32; 5] = [0.227027, 0.1945946, 0.1216216, 0.054054, 0.016216]
+
+struct Glow { w: u64, h: u64, px: Vec<f32> }
+
+@derive(Copy)
+struct Frame { x: f64, y: f64, step_x: f64, step_y: f64 }
+
+struct Dusk { cells: u64, rows: Vec<f32> }
+
+@derive(Copy)
+struct Speckle { amount: f32, cell: f64, rough: f32, seed: u64, x: f64, y: f64 }
+
+@inline(always)
+fn cell_of(v: u32) -> u64 { std.num.min(v >> 2, 63).to_u64() }
+
+@inline(always)
+fn part_of_cell(v: u32) -> u64 { (if v >= 252 { (v - 252) * 4 } else { (v & 3) * 3 }).to_u64() }
+
+@inline(always)
+fn toned_lanes(nodes: [u64], r: u32, g: u32, b: u32) -> u64 {
+    let kr = part_of_cell(r)
+    let kg = part_of_cell(g)
+    let kb = part_of_cell(b)
+    let red_first = kr >= kg && kr >= kb
+    let green_first = !red_first && kg >= kb
+    let first = if red_first { 1 } else if green_first { NODE_ROW } else { NODE_SHEET }
+    let red_last = kr < kg && kr < kb
+    let green_last = !red_last && kg < kb
+    let last = if red_last { 1 } else if green_last { NODE_ROW } else { NODE_SHEET }
+    let high = std.num.max(kr, std.num.max(kg, kb))
+    let low = std.num.min(kr, std.num.min(kg, kb))
+    let middle = kr + kg + kb - high - low
+    let at = cell_of(b) * NODE_SHEET + cell_of(g) * NODE_ROW + cell_of(r)
+    let far = at + 1 + NODE_ROW + NODE_SHEET
+    nodes[at] * (web.grading.PARTS_OF_CELL - high) + nodes[at + first] * (high - middle) + nodes[far - last] * (middle - low) + nodes[far] * low
+}
+
+@inline(always)
+fn lane_level(v: u64) -> u32 { std.num.clamp((v & LANE).to_u32(), LANE_BLACK, LANE_WHITE) - LANE_BLACK }
+
+@inline(always)
+fn mixed_level(v: u64, given: u32, share: u32) -> u32 { (lane_level(v) * share + given * 256 * (256 - share) + 128) >> 8 }
+
+struct Levels { r: u32, g: u32, b: u32 }
+
+@inline(always)
+fn mixed_levels(nodes: [u64], share: u32, r: u32, g: u32, b: u32) -> Levels {
+    let v = toned_lanes(nodes, r, g, b)
+    if share == 256 { Levels { r: lane_level(v >> 42), g: lane_level(v >> 21), b: lane_level(v) } } else { Levels { r: mixed_level(v >> 42, r, share), g: mixed_level(v >> 21, g, share), b: mixed_level(v, b, share) } }
+}
+
+fn straight(v: u32, a: u32) -> u32 { std.num.min((v * 255 + (a >> 1)) / a, 255) }
+
+fn inked(level: u32, a: u32) -> u32 { (((level + 128) >> 8) * a + 127) / 255 }
+
+fn whole_share(share: f64) -> u32 { (share * 256.0 + 0.5).to_u32() }
+
+fn tone_plain(mut img: canvas.Image, nodes: [u64], share: u32) {
+    for i in 0..img.w * img.h {
+        let p = std.bytes.load_u32_le(img.px, i * 4)
+        let a = p >> 24
+        if a == 255 {
+            let c = mixed_levels(nodes, share, (p >> 16) & 255, (p >> 8) & 255, p & 255)
+            img.px.put_u32_le(i * 4, 0xff000000 | ((c.r + 128) >> 8 << 16) | ((c.g + 128) >> 8 << 8) | ((c.b + 128) >> 8))
+        } else if a > 0 {
+            let c = mixed_levels(nodes, share, straight((p >> 16) & 255, a), straight((p >> 8) & 255, a), straight(p & 255, a))
+            img.px.put_u32_le(i * 4, (a << 24) | (inked(c.r, a) << 16) | (inked(c.g, a) << 8) | inked(c.b, a))
+        }
+    }
+}
+
+fn between(a: f64, b: f64, k: f64) -> f64 { a + (b - a) * k }
+
+fn eased(v: f64) -> f64 {
+    let t = std.f64.clamp(v, 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn shade_of(v: web.grading.Vignette, area: web.picture.Rect, frame: Frame, w: u64, h: u64) -> Dusk {
+    let power = between(8.0, 1.8, v.roundness * 0.5 + 0.5)
+    let from = between(0.22, 1.08, v.midpoint)
+    let feather = between(0.08, 0.72, v.feather)
+    let low = std.f64.pow(from, power)
+    let high = std.f64.pow(from + feather, power)
+    let wide = if area.w > area.h { area.w / std.f64.max(area.h, 1.0) } else { 1.0 }
+    let tall = if area.w > area.h { 1.0 } else { area.h / std.f64.max(area.w, 1.0) }
+    let cells = w / MASK_STEP + 2
+    let across = [std.f64.pow(std.f64.abs((frame.x + frame.step_x * ((i * MASK_STEP).to_f64() + 0.5)) * 2.0 - 1.0) * wide, power) for i in 0..cells]
+    let rows = Vec.with_capacity<f32>(cells * (h / MASK_STEP + 2))
+    for j in 0..h / MASK_STEP + 2 {
+        let down = std.f64.pow(std.f64.abs((frame.y + frame.step_y * ((j * MASK_STEP).to_f64() + 0.5)) * 2.0 - 1.0) * tall, power)
+        for i in 0..cells {
+            let sum = across[i] + down
+            let mask = if sum <= low { 0.0 } else if sum >= high { 1.0 } else { eased((std.f64.pow(sum, 1.0 / power) - from) / feather) }
+            rows.push((1.0 - mask * v.amount * 0.75).to_f32())
+        }
+    }
+    Dusk { cells, rows: move rows }
+}
+
+fn Dusk.row(s: Dusk, y: u64, mut out: [f32]) {
+    let k = (y % MASK_STEP).to_f32() / MASK_STEP.to_f32()
+    let at = y / MASK_STEP * s.cells
+    for i in 0..s.cells - 1 {
+        let left = s.rows[at + i] + (s.rows[at + s.cells + i] - s.rows[at + i]) * k
+        let right = s.rows[at + i + 1] + (s.rows[at + s.cells + i + 1] - s.rows[at + i + 1]) * k
+        let from = i * MASK_STEP
+        if from >= out.len() { break }
+        let end = std.num.min(from + MASK_STEP, out.len())
+        climb(mut out[from..end], left, (right - left) / MASK_STEP.to_f32())
+    }
+}
+
+@overflow(wrap)
+fn chance(x: u64, y: u64, salt: u64) -> f32 {
+    let v = (x * 0x9e3779b97f4a7c15) ^ (y * 0xc2b2ae3d27d4eb4f) ^ (salt * 0x165667b19e3779f9)
+    v = (v ^ (v >> 32)) * 0xd6e8feb86659fd93
+    v = (v ^ (v >> 32)) * 0xd6e8feb86659fd93
+    (v >> 40).to_f32() / 16777216.0
+}
+
+fn soft_step(from: f32, to: f32, v: f32) -> f32 {
+    let t = std.f32.clamp((v - from) / (to - from), 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn Speckle.row(s: Speckle, y: u64, mut out: [f32]) {
+    let row = std.f64.max(y.to_f64() + s.y, 0.0)
+    let down = ((row + 0.5) / s.cell).to_u64()
+    let fine_row = row.to_u64()
+    let known = std.u64.MAX
+    let base: f32 = 0.0
+    let first = std.f64.max(-s.x, 0.0).to_u64()
+    let shift = std.f64.max(s.x, 0.0).to_u64()
+    let across = 1.0 / s.cell
+    for x in 0..out.len() {
+        let column = std.num.max(x, first) - first + shift
+        let cell = ((column.to_f64() + 0.5) * across).to_u64()
+        if cell != known {
+            base = chance(cell, down, s.seed * 3) - chance(cell, down, s.seed * 3 + 1)
+            known = cell
+        }
+        let fine = chance(column, fine_row, s.seed * 3 + 2) - 0.5
+        out[x] = (base * 0.7 + (base * 0.3 + fine * 0.35) * s.rough) * s.amount * 255.0
+    }
+}
+
+@inline(always)
+fn grain_share(light: f32) -> f32 { 0.025 + 0.055 * soft_step(0.02, 0.55, light) * (1.0 - soft_step(0.88, 1.0, light)) }
+
+fn Glow.row(g: Glow, y: u64, mut out: [f32]) {
+    let at = std.f64.clamp((y.to_f64() + 0.5) * 0.5 - 0.5, 0.0, (g.h - 1).to_f64())
+    let top = std.f64.floor(at).to_u64()
+    let low = std.num.min(top + 1, g.h - 1)
+    let ky = (at - top.to_f64()).to_f32()
+    let line = g.w * 4
+    for x in 0..out.len() / 4 {
+        let place = std.f64.clamp((x.to_f64() + 0.5) * 0.5 - 0.5, 0.0, (g.w - 1).to_f64())
+        let left = std.f64.floor(place).to_u64()
+        let right = std.num.min(left + 1, g.w - 1)
+        let kx = (place - left.to_f64()).to_f32()
+        for c in 0..3u64 {
+            let up = g.px[top * line + left * 4 + c] * (1.0 - kx) + g.px[top * line + right * 4 + c] * kx
+            let down = g.px[low * line + left * 4 + c] * (1.0 - kx) + g.px[low * line + right * 4 + c] * kx
+            out[x * 4 + c] = up + (down - up) * ky
+        }
+    }
+}
+
+fn add_scaled(mut to: [f32], near: [f32], far: [f32], k: f32, share: f32) {
+    for i in 0..to.len() { to[i] += (near[i] * (1.0 - k) + far[i] * k) * share }
+}
+
+fn taps_of(step: f64) -> Vec<(i64, f32, f32)> {
+    let out: Vec<(i64, f32, f32)> = []
+    for i in 0..9u64 {
+        let away = i.to_f64() - 4.0
+        let place = away * step
+        let low = std.f64.floor(place)
+        out.push((low.to_i64(), (place - low).to_f32(), BLOOM_TAPS[std.f64.abs(away).to_u64()]))
+    }
+    out
+}
+
+fn held_index(v: i64, count: u64) -> u64 { std.num.clamp(v, 0, count.to_i64() - 1).to_u64() }
+
+fn Glow.spread(g: Glow, step: f64) -> Glow {
+    let taps = taps_of(step)
+    let line = g.w * 4
+    let across = Vec.filled<f32>(g.px.len(), 0.0)
+    let reach = (std.f64.ceil(step * 4.0)).to_u64() + 1
+    let padded = Vec.filled<f32>((g.w + reach * 2 + 1) * 4, 0.0)
+    for y in 0..g.h {
+        for x in 0..g.w + reach * 2 + 1 {
+            let from = y * line + held_index(x.to_i64() - reach.to_i64(), g.w) * 4
+            for c in 0..3u64 { padded[x * 4 + c] = g.px[from + c] }
+        }
+        for tap in taps {
+            let from = (tap.0 + reach.to_i64()).to_u64() * 4
+            add_scaled(mut across[y * line..(y + 1) * line], padded[from..from + line], padded[from + 4..from + 4 + line], tap.1, tap.2)
+        }
+    }
+    let out = Vec.filled<f32>(g.px.len(), 0.0)
+    for y in 0..g.h {
+        for tap in taps {
+            let near = held_index(y.to_i64() + tap.0, g.h) * line
+            let far = held_index(y.to_i64() + tap.0 + 1, g.h) * line
+            add_scaled(mut out[y * line..(y + 1) * line], across[near..near + line], across[far..far + line], tap.1, tap.2)
+        }
+    }
+    Glow { w: g.w, h: g.h, px: move out }
+}
+
+fn glow_of(img: canvas.Image, radius: f64) -> Glow {
+    let half = half_size(img)
+    let px = Vec.filled<f32>(half.px.len(), 0.0)
+    for i in 0..half.w * half.h {
+        let p = std.bytes.load_u32_le(half.px, i * 4)
+        let a = p >> 24
+        if a == 0 { continue }
+        let r = straight((p >> 16) & 255, a).to_f32()
+        let g = straight((p >> 8) & 255, a).to_f32()
+        let b = straight(p & 255, a).to_f32()
+        if r * 0.299 + g * 0.587 + b * 0.114 <= 127.5 { continue }
+        px[i * 4] = b
+        px[i * 4 + 1] = g
+        px[i * 4 + 2] = r
+    }
+    Glow { w: half.w, h: half.h, px: move px }.spread(radius * 0.25)
+}
+
+fn tone_rich(mut img: canvas.Image, nodes: Option<view web.grading.Table>, grade: web.grading.Grade, glow: Option<Glow>, shade: Option<Dusk>, speckle: Speckle) {
+    let share = whole_share(grade.share)
+    let line = Vec.filled<f32>(img.w, 1.0)
+    let light = Vec.filled<f32>(img.w * 4, 0.0)
+    let strength = grade.bloom.to_f32()
+    let has_grain = speckle.amount > 0.0
+    let has_glow = glow.is_some()
+    let specks = Vec.filled<f32>(img.w, 0.0)
+    for y in 0..img.h {
+        if has_grain { speckle.row(y, mut specks) }
+        if shade is .Some(s) { s.row(y, mut line) }
+        if glow is .Some(g) { g.row(y, mut light) }
+        for x in 0..img.w {
+            let at = (y * img.w + x) * 4
+            let p = std.bytes.load_u32_le(img.px, at)
+            let a = p >> 24
+            if a == 0 { continue }
+            let r = (p >> 16) & 255
+            let g = (p >> 8) & 255
+            let b = p & 255
+            if a < 255 {
+                r = straight(r, a)
+                g = straight(g, a)
+                b = straight(b, a)
+            }
+            let c = if nodes is .Some(table) { mixed_levels(table.nodes, share, r, g, b) } else { Levels { r: r << 8, g: g << 8, b: b << 8 } }
+            let k = line[x]
+            if !has_grain && !has_glow && a == 255 {
+                let by = (k * 65536.0).to_u32()
+                img.px.put_u32_le(at, 0xff000000 | (dimmed(c.r, by) << 16) | (dimmed(c.g, by) << 8) | dimmed(c.b, by))
+                continue
+            }
+            let red = c.r.to_f32() * 0.00390625
+            let green = c.g.to_f32() * 0.00390625
+            let blue = c.b.to_f32() * 0.00390625
+            let more = if has_grain { specks[x] * grain_share((red * 0.2126 + green * 0.7152 + blue * 0.0722) / 255.0) } else { 0.0 }
+            let ink = k * a.to_f32() / 255.0
+            img.px.put_u32_le(at, (a << 24) | (lit(red + more + light[x * 4 + 2] * strength, ink) << 16) | (lit(green + more + light[x * 4 + 1] * strength, ink) << 8) | lit(blue + more + light[x * 4] * strength, ink))
+        }
+    }
+}
+
+@inline(always)
+fn dimmed(level: u32, by: u32) -> u32 { ((level.to_u64() * by.to_u64() + 8388608) >> 24).to_u32() }
+
+@inline(always)
+fn lit(v: f32, by: f32) -> u32 { (std.f32.clamp(v, 0.0, 255.0) * by + 0.5).to_u32() }
+
+fn edge_blurred(img: canvas.Image, sigma: f64) -> canvas.Image {
+    let pad = std.f64.ceil(sigma * 3.0).to_u64() + 1
+    let wide = canvas.Image.blank(img.w + pad * 2, img.h + pad * 2)
+    for y in 0..wide.h {
+        let from = held_index(y.to_i64() - pad.to_i64(), img.h) * img.w * 4
+        let to = y * wide.w * 4
+        put_bytes(mut wide.px[to + pad * 4..to + (pad + img.w) * 4], img.px[from..from + img.w * 4])
+        let first = std.bytes.load_u32_le(img.px, from)
+        let last = std.bytes.load_u32_le(img.px, from + (img.w - 1) * 4)
+        for x in 0..pad {
+            wide.px.put_u32_le(to + x * 4, first)
+            wide.px.put_u32_le(to + (pad + img.w + x) * 4, last)
+        }
+    }
+    let sheet = Sheet { img: move wide, linear: false }
+    sheet.soften(sigma, sigma, Tone.new())
+    let out = canvas.Image.blank(img.w, img.h)
+    for y in 0..img.h {
+        let from = ((y + pad) * sheet.img.w + pad) * 4
+        put_bytes(mut out.px[y * img.w * 4..(y + 1) * img.w * 4], sheet.img.px[from..from + img.w * 4])
+    }
+    out
+}
+
+fn mix_image(mut under: canvas.Image, top: canvas.Image, share: f64) {
+    let k = (share * 256.0 + 0.5).to_u32()
+    for i in 0..under.px.len() { under.px[i] = ((under.px[i].to_u32() * (256 - k) + top.px[i].to_u32() * k + 128) >> 8).to_u8() }
+}
+
+fn blocked(img: canvas.Image, across: f64, down: f64) -> canvas.Image {
+    let out = canvas.Image.blank(img.w, img.h)
+    let columns = [block_center(x, img.w, across) for x in 0..img.w]
+    for y in 0..img.h {
+        let from = block_center(y, img.h, down) * img.w
+        for x in 0..img.w { out.px.put_u32_le((y * img.w + x) * 4, std.bytes.load_u32_le(img.px, (from + columns[x]) * 4)) }
+    }
+    out
+}
+
+fn block_center(v: u64, size: u64, cells: f64) -> u64 { std.num.min(((std.f64.floor((v.to_f64() + 0.5) / size.to_f64() * cells) + 0.5) / cells * size.to_f64()).to_u64(), size - 1) }
+
+fn drawn_at_size(source: Source, from: web.picture.Rect, w: u64, h: u64) -> canvas.Image {
+    let to = web.picture.Rect { x: 0.0, y: 0.0, w: w.to_f64(), h: h.to_f64() }
+    let shown: Vec<view Source> = []
+    let one: view Source = source
+    shown.push(one)
+    let store = new_store()
+    let img = paint_views(web.picture.Picture { width: w, height: h, marks: [.Image { source: 0, from, to }] }, shown, store)
+    close_store(move store)
+    img
+}
+
+fn toned_size(to: web.picture.Rect) -> (u64, u64) {
+    let k = std.f64.min(std.f64.sqrt(MOST_TONED_AREA / std.f64.max(to.w * to.h, 1.0)), 1.0)
+    (std.num.max(std.f64.round(to.w * k).to_u64(), 1), std.num.max(std.f64.round(to.h * k).to_u64(), 1))
+}
+
+pub fn toned_from(to: web.picture.Rect) -> web.picture.Rect {
+    let (w, h) = toned_size(to)
+    web.picture.Rect { x: 0.0, y: 0.0, w: w.to_f64(), h: h.to_f64() }
+}
+
+fn frame_of(t: web.picture.Toned, w: u64, h: u64) -> Frame {
+    Frame { x: (t.to.x - t.area.x) / t.area.w, y: (t.to.y - t.area.y) / t.area.h, step_x: t.to.w / w.to_f64() / t.area.w, step_y: t.to.h / h.to_f64() / t.area.h }
+}
+
+fn shade_for(t: web.picture.Toned, w: u64, h: u64) -> Option<Dusk> {
+    if t.grade.vignette.amount > 0.0 { .Some(shade_of(t.grade.vignette, t.area, frame_of(t, w, h), w, h)) } else { .None }
+}
+
+fn sampled(source: Source, t: web.picture.Toned) -> canvas.Image {
+    let g = t.grade
+    let (w, h) = toned_size(t.to)
+    let img = drawn_at_size(source, t.from, w, h)
+    let stretch = std.f64.sqrt(t.to.w / t.area.w * t.to.h / t.area.h) * w.to_f64() / t.to.w
+    if g.blur > 0.0 {
+        let passes: f64 = if g.blur > 0.55 { 3.0 } else { 2.0 }
+        let soft = edge_blurred(img, (0.75 + std.f64.pow(g.blur, 1.35) * 32.0) * 0.3978 * std.f64.sqrt(passes) * stretch)
+        mix_image(mut img, soft, g.blur)
+    }
+    if g.pixelate <= 0.0 { return img }
+    let block = between(1.0, 48.0, g.pixelate)
+    blocked(img, std.f64.max(t.area.w / block, 1.0), std.f64.max(t.area.h / block, 1.0))
+}
+
+fn canvas_toned(source: Source, table: Option<view web.grading.Table>, t: web.picture.Toned, moment: u64) -> Source {
+    let g = t.grade
+    let img = sampled(source, t)
+    let glow: Option<Glow> = .None
+    if g.bloom > 0.0 {
+        let radius = g.bloom_radius * std.f64.sqrt(t.to.w / t.area.w * t.to.h / t.area.h) * img.w.to_f64() / t.to.w
+        glow = .Some(if g.blur > 0.0 || g.pixelate > 0.0 { glow_of(drawn_at_size(source, t.from, img.w, img.h), radius) } else { glow_of(img, radius) })
+    }
+    let k = img.w.to_f64() / t.to.w
+    let speckle = Speckle { amount: g.grain.amount.to_f32(), cell: between(1.0, 6.0, g.grain.size), rough: g.grain.roughness.to_f32(), seed: g.seed + moment, x: std.f64.round((t.to.x - t.area.x) * k), y: std.f64.round((t.to.y - t.area.y) * k) }
+    tone_rich(mut img, table, g, glow, shade_for(t, img.w, img.h), speckle)
+    img.measure()
+    Source.new(move img)
+}
+
+fn color_toned(source: Source, table: Option<view web.grading.Table>, t: web.picture.Toned) -> Source {
+    let still = Speckle { amount: 0.0, cell: 1.0, rough: 0.0, seed: 0, x: 0.0, y: 0.0 }
+    let out = source.clone()
+    for level in mut out.levels {
+        if t.grade.vignette.amount > 0.0 { tone_rich(mut level, table, t.grade, .None, shade_for(t, level.w, level.h), still) } else if table is .Some(known) { tone_plain(mut level, known.nodes, whole_share(t.grade.share)) }
+    }
+    out
+}
+
+fn toned(source: Source, table: Option<view web.grading.Table>, t: web.picture.Toned, moment: u64) -> Source {
+    if source.levels.is_empty() || source.levels[0].w == 0 || source.levels[0].h == 0 || t.to.w <= 0.0 || t.to.h <= 0.0 { return source.clone() }
+    if t.grade.needs_canvas() { canvas_toned(source, table, t, moment) } else { color_toned(source, table, t) }
+}

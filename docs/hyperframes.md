@@ -29,6 +29,7 @@ If `lint` gives no findings, look at some snapshots before the render. The pictu
 | System fonts such as Arial | A bundled font replaces them |
 | Scripts that download any address | Only addresses that the HTML and CSS name. See [network.md](network.md) |
 | Speed ramps | The same points, curves and limits. The time in the source is calculated exactly, so it can be some milliseconds different. The sound changes its speed every 20 ms, not every 250 ms |
+| `data-color-grading` on the GPU | The same formulas on the CPU, with a table of 65 x 65 x 65 colours, so a colour can be some levels different, most of all at a hard edge of a `secondaries` key. The grain has the same strength but other dots |
 | `--format webm`, `mov` or `gif` | The end of the `-o` name selects the [format](cli.md#video-formats) |
 | WebM and MOV always have alpha, and backgrounds on `html` and `body` are removed | These backgrounds are painted. A film has alpha only if a part of a frame is not opaque |
 | MOV without transparency is ProRes 4444 with AAC sound | ProRes 422 HQ with PCM sound |
@@ -37,7 +38,8 @@ If `lint` gives no findings, look at some snapshots before the render. The pictu
 
 ## What does not work
 
-- `data-color-grading`, `data-hf-audio-fx`, and the lanes `volume` and `fx.*` in `data-automation`. `lint` gives `unsupported-attribute`.
+- `data-hf-audio-fx`, and the lanes `volume` and `fx.*` in `data-automation`. `lint` gives `unsupported-attribute`.
+- 15 effects of `data-color-grading`, such as `halftone`, `filmArtifacts` and `ascii`, and the 5 presets that use them. `lint` gives `unsupported-attribute`. See [film-format.md](film-format.md#colour-grading).
 - CSS such as `@container`, `@layer`, `position: sticky`, vertical text, and SVG `<pattern>` and `<textPath>`. In an SVG `<filter>`, `feImage`, `feTile`, `feConvolveMatrix` and lighting do not work. See [css.md](css.md).
 - Browser parts such as web workers, WebAssembly and `Intl.DateTimeFormat`. See [scripts.md](scripts.md#what-is-not-there).
 - The outputs `png-sequence` and `hls`, HDR, and the options for quality, such as `--crf`, `--quality` and `--prores-profile`.

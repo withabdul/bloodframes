@@ -1,0 +1,130 @@
+namespace web.grading
+
+const CUBE: str = "LUT_3D_SIZE 2\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 1 1 1\n0 0 0.2\n1 0 0\n0 0.8 0\n1 1 0\n0.1 0 1\n0.9 0 1\n0 1 1\n1 0.9 0.8\n"
+const INPUTS: [(f64, f64, f64); 8] = [(204.0, 102.0, 51.0), (51.0, 102.0, 204.0), (153.0, 153.0, 153.0), (255.0, 204.0, 153.0), (0.0, 51.0, 0.0), (255.0, 255.0, 255.0), (51.0, 204.0, 102.0), (0.0, 0.0, 0.0)]
+
+fn sample_cube() -> Cube { parse_cube(CUBE) catch { BadCube { .. } => Cube.empty() } }
+
+fn check_colors(text: str, wanted: [(f64, f64, f64); 8]) {
+    let reading = read(text)
+    assert reading.notes.is_empty()
+    assert reading.grade.is_some()
+    let g = reading.grade ?? Grade { text: "" }
+    if !g.cube_url.is_empty() { g.cube = .Some(0) }
+    let cubes = [sample_cube()]
+    let m = Mixer.new(g)
+    for i in 0..INPUTS.len() {
+        let given = Tint { r: INPUTS[i].0 / 255.0, g: INPUTS[i].1 / 255.0, b: INPUTS[i].2 / 255.0 }
+        let out = given.mix(m.color(given, cubes).held(), g.share)
+        let got = (out.r * 255.0, out.g * 255.0, out.b * 255.0)
+        let away = std.f64.max(std.f64.abs(got.0 - wanted[i].0), std.f64.max(std.f64.abs(got.1 - wanted[i].1), std.f64.abs(got.2 - wanted[i].2)))
+        let problem = if away < 0.05 { "" } else { "$text: colour $i is (${got.0}, ${got.1}, ${got.2}) and must be (${wanted[i].0}, ${wanted[i].1}, ${wanted[i].2})" }
+        assert problem == ""
+    }
+}
+
+test "the basic adjustments follow the definition" {
+    check_colors("{\"adjust\":{\"exposure\":0.4,\"contrast\":0.2,\"highlights\":-0.3,\"shadows\":0.4,\"whites\":0.2,\"blacks\":-0.2,\"temperature\":0.5,\"tint\":-0.3,\"vibrance\":0.6,\"saturation\":-0.2}}"
+        [(255.0, 145.70, 53.87), (76.19, 154.51, 255.0), (212.65, 211.13, 182.13), (255.0, 255.0, 188.24), (20.52, 111.11, 0.0), (255.0, 255.0, 255.0), (55.33, 255.0, 108.98), (37.58, 36.05, 7.05)])
+    check_colors("{\"intensity\":0.5,\"adjust\":{\"exposure\":-1,\"saturation\":0.5}}"
+        [(163.50, 74.25, 29.62), (32.31, 76.93, 166.18), (114.75, 114.75, 114.75), (196.73, 152.10, 107.48), (0.0, 40.07, 0.0), (191.25, 191.25, 191.25), (25.50, 157.99, 68.74), (0.0, 0.0, 0.0)])
+}
+
+test "a preset gives its colours by name and in an object" {
+    let warm: [(f64, f64, f64); 8] = [(230.78, 103.66, 37.98), (50.29, 107.48, 226.12), (163.75, 159.51, 155.27), (255.0, 212.87, 147.18), (0.0, 55.83, 0.0), (255.0, 255.0, 255.0), (39.26, 219.33, 92.21), (2.91, 0.0, 0.0)]
+    check_colors("warm-daylight", warm)
+    check_colors("{\"preset\":\"warm-daylight\"}", warm)
+    check_colors("mono-clean"
+        [(121.63, 121.63, 121.63), (98.92, 98.92, 98.92), (156.45, 156.45, 156.45), (218.64, 218.64, 218.64), (32.48, 32.48, 32.48), (255.0, 255.0, 255.0), (168.26, 168.26, 168.26), (0.0, 0.0, 0.0)])
+}
+
+test "the colour wheels move shadows, midtones and highlights" {
+    check_colors("{\"wheels\":{\"shadows\":{\"hue\":220,\"amount\":0.8,\"level\":0.2},\"midtones\":{\"hue\":40,\"amount\":0.5},\"highlights\":{\"hue\":60,\"amount\":1,\"level\":-0.3}}}"
+        [(211.66, 102.44, 35.09), (57.24, 105.51, 202.06), (156.63, 148.41, 119.14), (244.61, 191.40, 96.36), (0.0, 62.85, 39.08), (239.45, 239.45, 189.97), (52.0, 197.91, 63.88), (0.0, 13.96, 49.47)])
+}
+
+test "the curves go through their points and stay in shape" {
+    check_colors("{\"curves\":{\"master\":[[0,0.1],[0.4,0.3],[0.7,0.9]],\"red\":[[0,0],[0.5,0.7],[1,0.9]],\"blue\":[[0.2,0.3],[0.6,0.5]]}}"
+        [(229.0, 76.0, 66.0), (73.0, 76.0, 235.86), (212.21, 188.0, 160.0), (229.0, 243.0, 160.0), (48.0, 40.88, 46.0), (229.0, 255.0, 255.0), (73.0, 243.0, 92.0), (48.0, 26.0, 46.0)])
+    check_colors("{\"hueCurves\":{\"hueVsHue\":[[0,30],[120,-60],[240,90]],\"hueVsSaturation\":[[10,0.5],[130,-1],[250,0.2]],\"hueVsLuma\":[[0,0.1],[90,-0.2],[200,0.3]]}}"
+        [(204.13, 121.13, 0.13), (255.0, 134.13, 255.0), (179.10, 179.10, 179.10), (255.0, 204.35, 120.0), (8.47, 8.48, 6.88), (255.0, 255.0, 255.0), (166.93, 168.78, 165.16), (26.10, 26.10, 26.10)])
+}
+
+test "a secondary changes only the colours that its key selects" {
+    check_colors("{\"secondaries\":[{\"key\":{\"hue\":{\"center\":210,\"range\":40,\"softness\":30},\"saturation\":{\"min\":0.2,\"max\":1,\"softness\":0.1}},\"correction\":{\"hueShift\":-70,\"saturation\":0.4,\"luma\":0.1,\"temperature\":0.5,\"tint\":-0.4}},{\"key\":{\"luma\":{\"min\":0.5,\"max\":0.9}},\"correction\":{\"saturation\":-0.7}}]}"
+        [(184.56, 106.17, 66.97), (149.99, 214.80, 176.61), (153.0, 153.0, 153.0), (224.28, 209.02, 193.76), (0.0, 51.0, 0.0), (255.0, 255.0, 255.0), (130.28, 176.05, 145.53), (0.0, 0.0, 0.0)])
+}
+
+test "a cube file is mixed in after the other colours" {
+    check_colors("{\"lut\":{\"src\":\"a.cube\",\"intensity\":0.75},\"adjust\":{\"exposure\":0.2}}"
+        [(232.31, 114.18, 56.16), (63.82, 114.18, 231.91), (174.17, 166.82, 164.38), (253.91, 221.98, 151.52), (0.0, 49.80, 29.46), (255.0, 235.50, 216.75), (58.98, 217.81, 114.75), (0.0, 0.0, 38.25)])
+}
+
+fn why_not(text: str) -> str {
+    match try parse_cube(text) {
+        .Ok(_) => "no reason"
+        .Err(e) => e.reason
+    }
+}
+
+test "a wrong cube file gives its reason" {
+    let rows = "0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n"
+    assert why_not("LUT_3D_SIZE 2\n$rows").contains("it has 7 colours, but a LUT of the size 2 needs 8")
+    assert why_not("LUT_1D_SIZE 2\n0 0 0\n1 1 1\n").contains("1D LUT")
+    assert why_not("LUT_3D_SIZE 66\n").contains("from 2 to 65")
+    assert why_not("0 0 0\n").contains("before `LUT_3D_SIZE`")
+    assert why_not("TITLE \"x\"\n").contains("no `LUT_3D_SIZE`")
+    assert why_not("LUT_3D_SIZE 2\n0 zero 0\n").contains("line 2 has the wrong number `zero`")
+    assert why_not("LUT_3D_SIZE 2\n0 0\n").contains("line 2 must have three numbers")
+    assert why_not("LUT_3D_SIZE 2\nDOMAIN_MAX 0 1 1\n${rows}1 1 1\n").contains("DOMAIN_MAX")
+    assert why_not("\u{feff}TITLE \"a # b\"\n# note\nlut_3d_size 2\nLUT_3D_INPUT_RANGE 0 1\n${rows}1 1 1 # white\n") == "no reason"
+}
+
+fn says(text: str, severity: web.dom.Severity, words: str) -> bool {
+    for note in read(text).notes { if note.severity == severity && note.message.contains(words) { return true } }
+    false
+}
+
+test "wrong values give a finding and the nearest good value" {
+    assert says("{\"adjust\":", .Error, "is not valid JSON") && read("{\"adjust\":").grade is .None
+    assert says("[1]", .Error, "must be a JSON object or the name of a preset")
+    assert says(" ", .Warning, "is empty")
+    assert says("sunny", .Warning, "There is no preset `sunny`")
+    let reading = read("{\"adjust\":{\"exposure\":3,\"contrast\":\"much\",\"blur\":1},\"vignette\":1,\"wheels\":{\"shadows\":{\"hue\":-30}}}")
+    assert reading.grade is .Some(g) && g.adjust[EXPOSURE] == 2.0 && g.adjust[CONTRAST] == 0.0 && g.wheels[0].hue == 330.0
+    assert reading.notes.len() == 5
+    assert reading.notes[0].message.contains("`vignette` is not known, so it is not used. Put it in `details`")
+    assert reading.notes[1].message.contains("`adjust.blur` is not known")
+    assert reading.notes[2].message.contains("`adjust.exposure` is 3") && reading.notes[2].message.contains("so 2")
+    assert reading.notes[3].message.contains("`adjust.contrast` is \"much\"")
+    assert reading.notes[4].message.contains("`wheels.shadows.hue` is -30")
+}
+
+test "wrong curves, keys and LUTs are named and not used" {
+    assert says("{\"curves\":{\"red\":[[0,0]]}}", .Warning, "`curves.red` has 1 points. It must have 2 to 16")
+    assert says("{\"curves\":{\"red\":[[0,0],[0,1]]}}", .Warning, "two points at 0")
+    assert says("{\"curves\":{\"red\":[[0,0],[1]]}}", .Warning, "`curves.red[1]` must be a list of two numbers")
+    assert says("{\"hueCurves\":{\"hueVsHue\":[[0,0],[10,200],[20,0]]}}", .Warning, "from -180.0 to 180.0, so [10.0, 180.0] is used")
+    assert says("{\"secondaries\":[{\"key\":{}}]}", .Warning, "`secondaries[0]` needs an object `key` and an object `correction`")
+    assert says("{\"secondaries\":[{\"key\":{\"hue\":{\"range\":170,\"softness\":20}},\"correction\":{}}]}", .Warning, "the softness is 10")
+    assert says("{\"lut\":{\"intensity\":1}}", .Warning, "needs the path of a `.cube` file")
+    assert says("{\"palette\":[\"red\"]}", .Warning, "`palette` must be a list of 2 to 6 colours")
+    assert says("{\"colorSpace\":\"p3\"}", .Warning, "always uses \"rec709\"")
+    assert says("{\"preset\":\"$$look\"}", .Warning, "names the variable `$$look`")
+}
+
+test "effects that do not work are named" {
+    assert says("{\"effects\":{\"halftone\":0.5,\"ascii\":1,\"blur\":0.2}}", .Error, "the effects `halftone`, `ascii` are not supported")
+    assert says("home-movie-8mm", .Error, "the effect `filmArtifacts` is not supported")
+    assert read("{\"effects\":{\"halftone\":0,\"halftoneSize\":0.4,\"blur\":0.2}}").notes.is_empty()
+    assert says("{\"effects\":{\"sparkle\":1}}", .Warning, "`effects.sparkle` is not known")
+}
+
+test "a grade that changes nothing is not active" {
+    for text in ["neutral", "{}", "{\"adjust\":{\"exposure\":0}}", "{\"intensity\":0,\"adjust\":{\"exposure\":1}}", "{\"curves\":{\"red\":[[0,0],[1,1]]}}"] {
+        assert read(text).grade is .Some(g) && !g.is_active()
+    }
+    assert read("{\"enabled\":false,\"preset\":\"mono-clean\"}").grade is .None
+    assert read("{\"intensity\":0,\"details\":{\"vignette\":1}}").grade is .Some(g) && g.is_active() && !g.needs_canvas()
+    assert read("{\"effects\":{\"blur\":0.1}}").grade is .Some(g) && g.needs_canvas()
+}

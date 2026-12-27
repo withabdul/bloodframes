@@ -1,0 +1,174 @@
+namespace web.grading
+
+const MOST_CUBES: u64 = 40
+
+pub struct Book { cubes: Vec<Cube>, by_url: Map<str, u64>, grades: Map<str, Option<Grade>> }
+
+pub fn Book.new() -> Book { Book { cubes: [], by_url: Map.new<str, u64>(), grades: Map.new<str, Option<Grade>>() } }
+
+pub fn Book.forget(mut b: Book) { b.grades = Map.new<str, Option<Grade>>() }
+
+fn can_be_graded(tag: str) -> bool { tag == "video" || tag == "img" || tag == "canvas" }
+
+fn composition_of(d: web.dom.Document, node: u64) -> u64 {
+    let at = d.nodes[node].parent
+    while at is .Some(above) {
+        if d.has_attr(above, "data-composition-id") { return above }
+        at = d.nodes[above].parent
+    }
+    d.root
+}
+
+fn group_of(d: web.dom.Document, node: u64, name: str) -> Option<u64> {
+    let own = composition_of(d, node)
+    let other: Option<u64> = .None
+    for each in d.in_order() {
+        if d.tag(each) != GROUP_TAG { continue }
+        let id = d.attr(each, "id") ?? ""
+        let is_near = composition_of(d, each) == own
+        if id != name && !(is_near && id.starts_with("${name}__hf")) { continue }
+        if is_near { return .Some(each) }
+        if other.is_none() { other = .Some(each) }
+    }
+    other
+}
+
+fn holder_of(d: web.dom.Document, node: u64) -> Option<u64> {
+    if d.has_attr(node, NAME) { return .Some(node) }
+    let .Some(name) = d.attr(node, GROUP) else { return .None }
+    if name.trim().is_empty() { .None } else { group_of(d, node, name.trim()) }
+}
+
+fn grade_text(d: web.dom.Document, node: u64) -> Option<(str, u64)> {
+    let .Some(holder) = holder_of(d, node) else { return .None }
+    let text = d.attr(holder, NAME) ?? ""
+    if text.trim().is_empty() { .None } else { .Some((text, holder)) }
+}
+
+fn is_remote(url: str) -> bool { web.css.lower(url).starts_with("http:") || web.css.lower(url).starts_with("https:") || url.starts_with("//") }
+
+fn load_cube(store: media.assets.Store, url: str) -> Cube needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } fails { media.Failure } {
+    if is_remote(url) { fail media.Failure { source: url.clone(), reason: "a LUT must be a file in the film folder or a `data:` address" } }
+    let path = store.locate("", url)?
+    let text = media.read_text(path, url, "the LUT could not be read as UTF-8 text")?
+    parse_cube(text) catch { BadCube { reason } => fail media.Failure { source: url.clone(), reason: "the LUT is not usable: $reason" } }
+}
+
+fn Book.cube(mut b: Book, store: media.assets.Store, url: str) -> u64 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } fails { media.Failure } {
+    if b.by_url.lookup(url) is .Some(known) { return known }
+    if b.cubes.len() >= MOST_CUBES { fail media.Failure { source: url.clone(), reason: "the film has more than $MOST_CUBES LUTs" } }
+    let cube = load_cube(store, url)?
+    let index = b.cubes.len()
+    b.cubes.push(move cube)
+    b.by_url.insert(url.clone(), index)
+    index
+}
+
+fn Book.add(mut b: Book, store: media.assets.Store, text: str, file: str, line: u64, mut report: web.sources.Report) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } {
+    if b.grades.contains(text) { return }
+    let Reading { grade: read_grade, notes } = read(text)
+    for note in notes { report.add(note.severity, note.code, note.message, file, line) }
+    let kept = read_grade
+    if kept is .Some(g) && !g.cube_url.is_empty() {
+        let next = g.clone()
+        match try b.cube(store, g.cube_url) {
+            .Ok(index) => { next.cube = .Some(index) }
+            .Err(failure) => report.add(.Error, "asset", "`${web.sources.shortened(g.cube_url)}` could not be loaded: ${failure.reason}", file, line)
+        }
+        kept = .Some(move next)
+    }
+    b.grades.insert(text.clone(), move kept)
+}
+
+pub fn Book.add_page(mut b: Book, store: media.assets.Store, page: web.cascade.Page, mut report: web.sources.Report) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } {
+    let d: view web.dom.Document = page.document
+    for node in d.in_order() {
+        let tag = d.tag(node)
+        let line = d.nodes[node].line
+        if !can_be_graded(tag) {
+            if tag != GROUP_TAG && (d.has_attr(node, NAME) || d.has_attr(node, GROUP)) { report.add(.Warning, "no-effect", "`${if d.has_attr(node, NAME) { NAME } else { GROUP }}` works only on `<video>`, `<img>` and `<canvas>`", page.file, line) }
+            if tag == GROUP_TAG && grade_text(d, node) is .Some(own) { b.add(store, own.0, page.file, line, mut report) }
+            continue
+        }
+        if grade_text(d, node) is .Some(own) { b.add(store, own.0, page.file, d.nodes[own.1].line, mut report) } else if !d.has_attr(node, NAME) && d.attr(node, GROUP) is .Some(name) && !name.trim().is_empty() && holder_of(d, node).is_none() {
+            report.add(.Warning, "invalid-color-grading", "`$GROUP=\"$name\"` names no `<$GROUP_TAG>`, so nothing is graded", page.file, line)
+        }
+    }
+}
+
+pub fn Book.unknown(b: Book, page: web.cascade.Page) -> Vec<(str, u64)> {
+    let out: Vec<(str, u64)> = []
+    for node in page.order { if can_be_graded(page.document.tag(node)) && grade_text(page.document, node) is .Some(own) && !b.grades.contains(own.0) { out.push(own) } }
+    out
+}
+
+pub fn Book.add_late(mut b: Book, text: str) -> Vec<Note> {
+    let Reading { grade, notes } = read(text)
+    if grade is .Some(g) && !g.cube_url.is_empty() {
+        let next = g.clone()
+        next.cube = b.by_url.lookup(g.cube_url)
+        if next.cube.is_none() { notes.push(noted(.Error, "late-asset", "The LUT `${web.sources.shortened(g.cube_url)}` is first used after the first frame. Use it in a `$NAME` that the page has from the start")) }
+        grade = .Some(move next)
+    }
+    b.grades.insert(text.clone(), move grade)
+    notes
+}
+
+fn moved_number(vars: Map<str, str>, name: str, low: f64, high: f64) -> Option<f64> {
+    let .Some(text) = vars.lookup("$VARIABLE$name") else { return .None }
+    let .Ok(v) = try std.num.parse_f64(text.trim()) else { return .None }
+    if std.f64.is_finite(v) { .Some(std.f64.clamp(v, low, high)) } else { .None }
+}
+
+fn Grade.move_to(mut g: Grade, vars: Map<str, str>) {
+    g.share = moved_number(vars, "intensity", 0.0, 1.0) ?? g.share
+    g.cube_share = moved_number(vars, "lut-intensity", 0.0, 1.0) ?? g.cube_share
+    g.adjust[EXPOSURE] = moved_number(vars, "exposure", -2.0, 2.0) ?? g.adjust[EXPOSURE]
+    g.blur = moved_number(vars, "blur", 0.0, 1.0) ?? g.blur
+    g.pixelate = moved_number(vars, "pixelate", 0.0, 1.0) ?? g.pixelate
+    g.bloom = moved_number(vars, "bloom", 0.0, 3.0) ?? g.bloom
+}
+
+pub fn Book.tones(b: Book, page: web.cascade.Page, scripted: bool) ->Map<u64, Grade> {
+    let out = Map.new<u64, Grade>()
+    if b.grades.is_empty() { return out }
+    let d: view web.dom.Document = page.document
+    for node in page.order {
+        if !can_be_graded(d.tag(node)) { continue }
+        let .Some(own) = grade_text(d, node) else { continue }
+        let .Some(.Some(found)) = b.grades.lookup(own.0) else { continue }
+        let g = found.clone()
+        g.move_to(page.vars[page.vars_from[node]])
+        g.moves = scripted && (d.attr(node, "style") ?? "").contains(VARIABLE)
+        g.seed = seed_of(d.attr(node, "id") ?? d.attr(node, "src") ?? "")
+        if g.is_active() { out.insert(node, move g) }
+    }
+    out
+}
+
+fn name_in(text: str) -> Option<str> {
+    let given = text.trim()
+    if !given.starts_with("$") { return .None }
+    let has_braces = given.len() > 2 && given.byte(1) == '{' && given.ends_with("}")
+    let name = if has_braces { given[2..given.len() - 1].clone() } else { given[1..given.len()].clone() }
+    if name.is_empty() { .None } else { .Some(name) }
+}
+
+fn filled_in(value: std.json.Value, values: web.variables.Values) -> str {
+    match value {
+        .Str { value: text } => if name_in(text) is .Some(name) && values.find(name) is .Some(found) { std.json.encode(found) } else { std.json.encode(value) }
+        .List { items } => "[${std.text.join([filled_in(items[i], values) for i in 0..items.len()], ",")}]"
+        .Object { keys, values: inner } => "{${std.text.join(["${std.json.encode(keys[i])}:${filled_in(inner[i], values)}" for i in 0..inner.len()], ",")}}"
+        _ => std.json.encode(value)
+    }
+}
+
+pub fn bound(text: str, values: web.variables.Values) -> Option<str> {
+    if !text.contains("$") { return .None }
+    if name_in(text) is .Some(name) {
+        let .Some(found) = values.find(name) else { return .None }
+        return if found is .Str { value: plain } { .Some(plain.clone()) } else { .Some(std.json.encode(found)) }
+    }
+    let .Ok(whole) = try std.json.decode<std.json.Value>(text) else { return .None }
+    .Some(filled_in(whole, values))
+}

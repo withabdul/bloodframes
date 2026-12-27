@@ -90,4 +90,6 @@ pub enum Mark {
     Close
 }
 
-pub struct Picture { width: u64, height: u64, marks: Vec<Mark> }
+pub struct Toned { source: u64, from: Rect, area: Rect, to: Rect, grade: web.grading.Grade }
+
+pub struct Picture { width: u64, height: u64, marks: Vec<Mark>, toned: Vec<Toned> = [] }

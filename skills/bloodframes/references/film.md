@@ -35,6 +35,11 @@
 - `data-volume` is 0 to 3.98, normal is 1.
 - Pictures: PNG, JPEG, WebP, GIF (first frame). An SVG **file** does not work: put the `<svg>` in the HTML.
 - Scripts cannot play or move media.
+- Colours: `data-color-grading` on a video, img or canvas, with the name of a preset (`warm-daylight`, `clean-studio`, `vintage-wash`, `mono-clean`, `deep-contrast` and 8 more) or JSON: `adjust` (`exposure` -2 to 2; `contrast`, `highlights`, `shadows`, `whites`, `blacks`, `temperature`, `tint`, `vibrance`, `saturation` -1 to 1), `wheels`, `curves`, `hueCurves`, `secondaries`, `lut` (a `.cube` file in the film folder), `details` (`vignette`, `grain`), `effects` (only `blur`, `pixelate`, `bloom`) and `intensity`. To move it, tween `--hf-color-grading-exposure` or `--hf-color-grading-intensity` with GSAP. For one look on many elements, use `<hf-color-group id="look" data-color-grading="...">` and `data-color-group="look"`.
+
+  ```html
+  <img src="photo.png" data-color-grading='{"adjust": {"exposure": 0.2, "contrast": 0.1}, "details": {"vignette": 0.2}}'>
+  ```
 
 ## Parts and variables
 

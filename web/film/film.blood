@@ -20,6 +20,7 @@ pub struct Film {
     shapes: web.layout.Shapes
     shelf: web.compose.Shelf
     stills: Vec<web.paint.Source>
+    cubes: Vec<web.grading.Cube>
     clips: Vec<media.video.Clip>
     tracks: Vec<media.sound.Track>
     scripted: Vec<script.Scripted>
@@ -101,7 +102,7 @@ pub fn Film.from_text(html: str, path: str, store: media.assets.Store, fps: u64)
     shelves.add_video_sizes(page, found)
     web.layout.settle_containers(mut page, fonts, shelves.shelf.naturals)
     let shapes = web.layout.Shapes.new(page, page.at(0.0), fonts, shelves.shelf.naturals)
-    let film = Film { page: move page, files: nested.files.clone(), findings: [], fonts: move fonts, shapes: move shapes, shelf: shelves.shelf.clone(), stills: shelves.stills.clone(), clips: [], tracks: [], scripted: [], pace: Pace {}, width: 0, height: 0, fps, frames: 0 }
+    let film = Film { page: move page, files: nested.files.clone(), findings: [], fonts: move fonts, shapes: move shapes, shelf: shelves.shelf.clone(), stills: shelves.stills.clone(), cubes: shelves.book.cubes.clone(), clips: [], tracks: [], scripted: [], pace: Pace {}, width: 0, height: 0, fps, frames: 0 }
     film.finish(found, mut report)
     film
 }
@@ -113,7 +114,7 @@ fn Film.with_scripts(move s: script.Scripted, files: [str], fps: u64, mut report
     let shelf = s.assets.shelves.shelf.clone()
     let stills = std.mem.take(mut s.assets.shelves.stills)
     let shapes = web.layout.Shapes.new(page, page.at(0.0), fonts, shelf.naturals)
-    let film = Film { page: move page, files: files.to_vec(), findings: [], fonts: move fonts, shapes: move shapes, shelf: move shelf, stills: move stills, clips: [], tracks: [], scripted: [move s], pace: Pace {}, width: 0, height: 0, fps, frames: 0 }
+    let film = Film { page: move page, files: files.to_vec(), findings: [], fonts: move fonts, shapes: move shapes, shelf: move shelf, stills: move stills, cubes: s.assets.shelves.book.cubes.clone(), clips: [], tracks: [], scripted: [move s], pace: Pace {}, width: 0, height: 0, fps, frames: 0 }
     film.finish(found, mut report)
     film
 }
@@ -319,6 +320,7 @@ fn is_reduced(picture: web.picture.Picture, source: u64) -> bool {
     for mark in picture.marks {
         if mark is .Image { source: own, from, to } && own == source && from.w > to.w * 1.5 { return true }
     }
+    for each in picture.toned { if each.source == source && each.from.w > each.to.w * 1.5 { return true } }
     false
 }
 
@@ -357,7 +359,8 @@ fn Film.paint_picture(film: Film, picture: web.picture.Picture, batch: media.vid
         let canvas_view: view web.paint.Source = drawn[i]
         shown.push(canvas_view)
     }
-    web.paint.paint_views(picture, shown, store)
+    if picture.toned.is_empty() { return web.paint.paint_views(picture, shown, store) }
+    web.paint.paint_toned(picture, shown, film.stills.len(), film.cubes, frame * 60 / film.fps, store)
 }
 
 pub layer FilmPainter(move film: Film): Painter needs { text.Shaper, script.ScriptHost } {
