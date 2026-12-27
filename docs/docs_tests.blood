@@ -71,6 +71,7 @@ fn stock(dir: std.r#test.TempDir) needs { std.sys.Env, std.sys.Fs, std.sys.Proce
     std.sys.Fs.write_atomic(dir.join("fonts/my-font.woff2")?, std.sys.Fs.read("text/testdata/tiny.woff2")?)?
     std.sys.write_text(dir.join("parts/ticket.html")?, std.sys.Fs.read_text("$SKILL/examples/parts/ticket.html")?.replace(CDN, "cdn/"))?
     std.sys.write_text(dir.join("logo.json")?, LOGO)?
+    std.sys.write_text(dir.join("look.cube")?, "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n")?
     let _ = media.run_tool("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=30:d=4", "-frames:v", "1", dir.join("photo.png")?], 60, "test media")?
     let _ = media.run_tool("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=30:d=4", "-c:v", "libx264", "-pix_fmt", "yuv420p", dir.join("clip.mp4")?], 60, "test media")?
     let _ = media.run_tool("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=d=9", dir.join("music.m4a")?], 60, "test media")?

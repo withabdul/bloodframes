@@ -35,7 +35,7 @@ A test compares this table with the codes in the source.
 | `unknown-entity` | warning | An entity such as `&foo;` is not known and stays as text | Write the character itself |
 | `unknown-tag` | warning | The element name is not known. It is drawn like `<span>` | Use `<div>` or `<span>` |
 | `unsupported-tag` | error | The engine cannot draw this element | See [css.md](css.md#html-elements) |
-| `unsupported-attribute` | error | The engine does not know what this attribute does to the picture or sound | Remove it, or make the change in the media file |
+| `unsupported-attribute` | error | The engine does not support this attribute, or an effect in `data-color-grading` | Remove it, or make the change in the media file |
 | `unsupported-srcset` | warning | A `srcset` has no picture for `1x`, for example only widths such as `800w`, or the `media` of a `<source>` cannot be read. The `src` of the `<img>` is used | Use one picture, or `1x` and `2x` |
 | `unsupported-list-marker` | warning | Bullets and numbers of lists are not drawn | Add `list-style: none`, and use `::before` for the marker |
 | `native-look` | warning | A `<button>` has no border and background of its own | Set `border` and `background` |
@@ -63,7 +63,7 @@ A test compares this table with the codes in the source.
 | `too-many-imports` | error | The film has more than 64 stylesheets | Put several files in one |
 | `animation-jumps` | warning | Two keyframes cannot be mixed, so the value jumps in the middle | Use the same functions in the same order in each keyframe |
 | `no-transition` | warning | `transition` does not run | Use `@keyframes` or a GSAP tween |
-| `no-effect` | warning | The property or attribute does nothing in a video, for example `cursor`, `onclick`, or `data-automation` on an element that is not a video or a sound | Remove it, or ignore the message |
+| `no-effect` | warning | The property or attribute does nothing in a video, for example `cursor`, `onclick`, `data-automation` on an element that is not a video or a sound, or `data-color-grading` on an element that is not a video, an image or a canvas | Remove it, or ignore the message |
 | `unsupported-filter` | error | A step of an SVG `<filter>` is not supported, for example `feImage` | See [css.md](css.md#svg-filters) for the steps that work |
 | `unknown-filter` | warning | `filter: url(#name)` names a `<filter>` that is not there. The element has no filter | Add the `<filter>`, or correct the name |
 | `filter-value` | warning | An attribute in a `<filter>` has a wrong value. The default is used | Correct the value |
@@ -90,6 +90,7 @@ A test compares this table with the codes in the source.
 | `nested-cycle` | error | A file contains itself | Remove one `data-composition-src` |
 | `nested-limit` | error | More than 20 levels of files, more than 100000 elements, or more than 128 MB of text | Use fewer nested files |
 | `unsupported-nested-file` | error | A script added `data-composition-src` | Write the host element in the HTML |
+| `invalid-color-grading` | error or warning | `data-color-grading` is not valid JSON (error), or a name, a number, a curve, a preset or a group in it is wrong (warning). The warning tells which value is used | Correct the value. See [film-format.md](film-format.md#colour-grading) |
 | `invalid-variables` | warning | A variable list or value is not valid JSON of the right kind | Correct the JSON. See [film-format.md](film-format.md#variables) |
 | `unknown-variable` | warning | `data-variable-values` has a name that the nested file does not declare | Correct the name, or add it to `data-composition-variables` of the nested file |
 

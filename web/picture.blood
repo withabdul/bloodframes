@@ -93,4 +93,6 @@ pub enum Mark {
 @derive(Copy)
 pub struct Art { still: u64, w: f64, h: f64 }
 
-pub struct Picture { width: u64, height: u64, marks: Vec<Mark>, arts: Vec<Art> = [], first_art: u64 = 0 }
+pub struct Toned { source: u64, from: Rect, area: Rect, to: Rect, grade: web.grading.Grade }
+
+pub struct Picture { width: u64, height: u64, marks: Vec<Mark>, arts: Vec<Art> = [], first_art: u64 = 0, toned: Vec<Toned> = [], first_toned: u64 = 0 }

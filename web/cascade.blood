@@ -351,7 +351,7 @@ fn is_known_tag(tag: str) -> bool {
         "time" | "label" | "address" | "hgroup" | "br" | "wbr" | "hr" | "img" | "picture" | "source" | "video" | "audio" | "canvas" => true
         "svg" | "g" | "path" | "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon" | "desc" | "::before" | "::after" => true
         "defs" | "lineargradient" | "radialgradient" | "stop" | "clippath" | "mask" | "use" | "symbol" | "text" | "tspan" => true
-        "s" | "del" | "strike" | "sub" | "sup" | "button" => true
+        "s" | "del" | "strike" | "sub" | "sup" | "button" | "hf-color-group" => true
         _ => web.filter.is_part(tag)
     }
 }

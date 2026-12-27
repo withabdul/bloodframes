@@ -1,0 +1,162 @@
+namespace web.film
+
+fn is_color(img: canvas.Image, x: u64, y: u64, want: (u64, u64, u64)) -> bool {
+    let (r, g, b) = level(img, x, y)
+    !off(r, want.0) && !off(g, want.1) && !off(b, want.2)
+}
+
+fn flat_png(dir: std.r#test.TempDir, name: str, color: str, size: str) needs { std.sys.Process } fails { media.Failure, std.sys.IoError } {
+    make(["-f", "lavfi", "-i", "color=c=$color:s=$size,format=rgb24", "-frames:v", "1", dir.join(name)?])?
+}
+
+const SHOWN: str = "position:absolute;top:0;width:40px;height:40px"
+const SWAP: str = "TITLE \"swap red and blue\"\nLUT_3D_SIZE 2\n0 0 0\n0 0 1\n0 1 0\n0 1 1\n1 0 0\n1 0 1\n1 1 0\n1 1 1\n"
+
+test "pictures take the colours of their grade" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfgraded")?
+        defer dir.close_quiet()
+        flat_png(dir, "a.png", "0xCC6633", "64x64")?
+        let body = r#"<hf-color-group id="look" data-color-grading='{"lut":"swap.cube"}'></hf-color-group>
+<img src="a.png" style="left:0;SHOWN" data-color-grading="warm-daylight">
+<img src="a.png" style="left:40px;SHOWN" data-color-group="look">
+<img src="a.png" style="left:80px;SHOWN" data-color-group="look" data-color-grading='{"intensity":0.5,"adjust":{"exposure":-1,"saturation":0.5}}'>
+<img src="a.png" style="left:120px;SHOWN">
+<img src="a.png" style="left:0;SHOWN;top:40px;opacity:0.5" data-color-grading='{"lut":{"src":"swap.cube","intensity":0.5}}'>
+<img src="a.png" style="left:40px;SHOWN;top:40px;--hf-color-grading-lut-intensity:0" data-color-group="look">
+<img src="a.png" style="left:80px;SHOWN;top:40px" data-color-group="">
+<img src="a.png" style="left:120px;SHOWN;top:40px" data-color-grading='{"enabled":false,"preset":"mono-clean"}'>"#
+        let film = Film.open(write_all(dir, [("swap.cube", SWAP)], body.replace("SHOWN", SHOWN), "")?, Options { fps: 10 })?
+        assert web.advice.as_text(film.findings) == "0 errors, 0 warnings"
+        let img = film.draw_at(1.0)?
+        assert is_color(img, 20, 20, (231, 104, 38)) && is_color(img, 60, 20, (51, 102, 204))
+        assert is_color(img, 100, 20, (163, 74, 30)) && is_color(img, 140, 20, (204, 102, 51))
+        assert is_color(img, 20, 60, (64, 51, 64)) && is_color(img, 60, 60, (204, 102, 51))
+        assert is_color(img, 100, 60, (204, 102, 51)) && is_color(img, 140, 60, (204, 102, 51))
+        film.close()
+    }
+}
+
+test "a video and a moving exposure give the same graded pictures everywhere" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfgradedvideo")?
+        defer dir.close_quiet()
+        flat_png(dir, "a.png", "0x406080", "64x64")?
+        make(["-f", "lavfi", "-i", "color=c=0x406080:s=64x64:r=10:d=3", "-c:v", "libx264", "-crf", "1", "-pix_fmt", "yuv444p", "-colorspace", "bt709", "-color_range", "tv", dir.join("v.mp4")?])?
+        let body = r#"<video id="v" class="clip" src="v.mp4" muted data-start="0" data-duration="3" style="left:0;SHOWN" data-color-grading='{"adjust":{"saturation":-1}}'></video>
+<img id="i" src="a.png" style="left:40px;SHOWN" data-color-grading='{"adjust":{"exposure":0}}'>
+<img id="g" src="a.png" style="left:80px;SHOWN" data-color-grading='{"details":{"grain":0.5}}'>"#
+        let code = "main.fromTo('#i', { '--hf-color-grading-exposure': -1 }, { '--hf-color-grading-exposure': 1, duration: 2, ease: 'none' }, 0)"
+        let path = write_all(dir, [], body.replace("SHOWN", SHOWN), code)?
+        let film = Film.open(path, Options { fps: 10 })?
+        assert web.advice.as_text(film.findings) == "0 errors, 0 warnings"
+        let start = film.draw_at(0.0)?
+        assert is_color(start, 60, 20, (32, 48, 64)) && is_color(film.draw_at(1.0)?, 60, 20, (64, 96, 128)) && is_color(film.draw_at(2.0)?, 60, 20, (128, 192, 255))
+        let (r, g, b) = level(start, 20, 20)
+        assert r == g && g == b && !off(r, 91)
+        film.close()
+        let wrong = wrong_shuffled(Film.open(path, Options { fps: 10 })?, dir)?
+        assert std.text.join(wrong, ", ") == ""
+    }
+}
+
+test "a vignette follows the box and keeps the middle" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfvignette")?
+        defer dir.close_quiet()
+        flat_png(dir, "a.png", "0xC8C8C8", "160x80")?
+        flat_png(dir, "tall.png", "0xC8C8C8", "80x400")?
+        for source in ["a.png", "tall.png"] {
+            let film = Film.open(write_all(dir, [], "<img src=\"$source\" style=\"position:absolute;left:0;top:0;width:160px;height:80px;object-fit:cover\" data-color-grading='{\"details\":{\"vignette\":1,\"vignetteRoundness\":1}}'>", "")?, Options { fps: 10 })?
+            let img = film.draw_at(0.0)?
+            assert is_color(img, 80, 40, (200, 200, 200)) && is_color(img, 0, 0, (50, 50, 50))
+            assert is_color(img, 112, 40, (162, 162, 162)) && is_color(img, 47, 39, (162, 162, 162))
+            film.close()
+        }
+    }
+}
+
+test "pixelate, blur and bloom work in the box of the picture" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfeffects")?
+        defer dir.close_quiet()
+        make(["-f", "lavfi", "-i", "color=c=black:s=96x96,format=rgb24,geq=r='X*2':g='Y*2':b='if(lt(X,48),0,255)'", "-frames:v", "1", dir.join("ramp.png")?])?
+        make(["-f", "lavfi", "-i", "color=c=0x505050:s=96x96,format=rgb24,drawbox=x=0:y=0:w=48:h=96:color=0xA0A0A0:t=fill", "-frames:v", "1", dir.join("half.png")?])?
+        let box = "position:absolute;left:0;top:0;width:96px;height:80px;object-fit:none;object-position:0 0"
+        let shots: Vec<canvas.Image> = []
+        for look in ["{\"effects\":{\"pixelate\":0.31914893617}}", "{\"effects\":{\"blur\":1}}", "{\"effects\":{\"bloom\":0.5,\"bloomRadius\":4}}"] {
+            let film = Film.open(write_all(dir, [], "<img src=\"${if shots.is_empty() { "ramp.png" } else { "half.png" }}\" style=\"$box\" data-color-grading='$look'>", "")?, Options { fps: 10 })?
+            assert !film.has_errors()
+            shots.push(film.draw_at(0.0)?)
+            film.close()
+        }
+        assert is_color(shots[0], 0, 0, (16, 16, 0)) && is_color(shots[0], 15, 15, (16, 16, 0)) && is_color(shots[0], 16, 15, (48, 16, 0)) && is_color(shots[0], 95, 70, (176, 134, 255))
+        assert is_color(shots[1], 47, 40, (120, 120, 120)) && level(shots[1], 2, 40).0 > 150 && level(shots[1], 94, 40).0 < 90
+        assert is_color(shots[2], 10, 40, (240, 240, 240)) && is_color(shots[2], 80, 40, (80, 80, 80)) && is_color(shots[2], 48, 40, (115, 115, 115))
+    }
+}
+
+test "wrong grades, missing LUTs and useless places give findings" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfgradewrong")?
+        defer dir.close_quiet()
+        flat_png(dir, "a.png", "0xCC6633", "64x64")?
+        let body = r#"<img src="a.png" data-color-grading='{"adjust":'>
+<img src="a.png" data-color-grading='{"adjust":{"exposure":9}}'>
+<img src="a.png" data-color-grading='{"lut":"gone.cube"}'>
+<img src="a.png" data-color-grading='{"lut":"bad.cube"}'>
+<img src="a.png" data-color-group="nobody">
+<p data-color-grading="mono-clean">x</p>
+<img src="a.png" data-color-grading='{"effects":{"ascii":1}}'>
+<img src="a.png" data-color-grading='{"lut":"https://e.test/a.cube"}'>"#
+        for code in ["", "document.querySelector('p').textContent = 'y'"] {
+            let film = Film.open(write_all(dir, [("bad.cube", "LUT_1D_SIZE 2\n0 0 0\n1 1 1\n")], body, code)?, Options { fps: 10 })?
+            assert has(film, "invalid-color-grading", 2) && has(film, "invalid-color-grading", 3) && has(film, "asset", 4) && has(film, "asset", 5)
+            assert has(film, "invalid-color-grading", 6) && has(film, "no-effect", 7) && has(film, "unsupported-attribute", 8) && has(film, "asset", 9)
+            assert film.findings.len() == 8
+            film.close()
+        }
+    }
+}
+
+test "a nested file and a script can choose the grade" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfgradevars")?
+        defer dir.close_quiet()
+        flat_png(dir, "a.png", "0xCC6633", "64x64")?
+        let part = r#"<html data-composition-variables='[{"id":"look","type":"string","default":"neutral"},{"id":"dark","type":"number","default":0}]'><body><template><div data-composition-id="part" data-no-timeline data-width="80" data-height="40"><img src="a.png" style="left:0;SHOWN" data-color-grading="$look"><img src="a.png" style="left:40px;SHOWN" data-color-grading='{"adjust":{"exposure":"${dark}"}}'></div></template></body></html>"#
+        let body = r#"<div id="host" data-no-timeline data-composition-id="part" data-composition-src="part.html" data-start="0" data-duration="3" data-variable-values='{"look":"mono-clean","dark":-1}' style="position:absolute;left:0;top:0;width:80px;height:40px"></div>
+<img id="s" src="a.png" style="left:80px;SHOWN">"#
+        let film = Film.open(write_all(dir, [("part.html", part.replace("SHOWN", SHOWN))], body.replace("SHOWN", SHOWN), "document.getElementById('s').setAttribute('data-color-grading', 'warm-daylight')")?, Options { fps: 10 })?
+        assert std.text.join([f.message.clone() for f in film.findings], "; ") == ""
+        let img = film.draw_at(1.0)?
+        assert is_color(img, 20, 20, (122, 122, 122)) && is_color(img, 60, 20, (102, 51, 26)) && is_color(img, 100, 20, (231, 104, 38))
+        film.close()
+    }
+}
+
+test "an SVG picture takes a grade beside pictures without one" {
+    provide { std.sys.Host, std.tasks.PoolTasks, text.Shaper, script.ScriptHost } {
+        let dir = std.r#test.TempDir.with_prefix("bfgradedsvg")?
+        defer dir.close_quiet()
+        flat_png(dir, "a.png", "0xCC6633", "64x64")?
+        let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='10' height='10' fill='#cc6633'/></svg>"
+        let body = r#"<div style="left:0;SHOWN;background:url(a.svg)"></div>
+<img src="a.svg" style="left:40px;SHOWN" data-color-grading='{"lut":"swap.cube"}'>
+<img src="a.svg" style="left:80px;SHOWN">
+<img src="a.png" style="left:120px;SHOWN" data-color-grading='{"lut":"swap.cube"}'>
+<img src="a.svg" style="left:0;SHOWN;top:40px" data-color-grading='{"lut":"swap.cube","effects":{"pixelate":0.2}}'>
+<img src="a.png" style="left:40px;SHOWN;top:40px" data-color-grading='{"lut":"swap.cube"}'>
+<img src="a.svg" style="left:80px;SHOWN;top:40px" data-color-grading='{"lut":"swap.cube"}'>
+<img src="a.png" style="left:120px;SHOWN;top:40px">"#
+        let film = Film.open(write_all(dir, [("swap.cube", SWAP), ("a.svg", svg)], body.replace("SHOWN", SHOWN), "")?, Options { fps: 10 })?
+        assert web.advice.as_text(film.findings) == "0 errors, 0 warnings"
+        let img = film.draw_at(1.0)?
+        let plain = (204u64, 102u64, 51u64)
+        let swapped = (51u64, 102u64, 204u64)
+        for (x, y, want) in [(20u64, 20u64, plain), (60, 20, swapped), (100, 20, plain), (140, 20, swapped), (20, 60, swapped), (60, 60, swapped), (100, 60, swapped), (140, 60, plain)] {
+            if !is_color(img, x, y, want) { std.r#test.assert_eq("$x $y", "${want.0} ${want.1} ${want.2}", "${level(img, x, y).0} ${level(img, x, y).1} ${level(img, x, y).2}") }
+        }
+        film.close()
+    }
+}

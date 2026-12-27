@@ -6,13 +6,16 @@ const NAP: u64 = 1000000
 
 struct Kept { key: Vec<u8>, img: Option<canvas.Image>, used: u64 }
 
-pub struct Store { kept: Vec<Kept>, clock: u64, bytes: u64 }
+pub linear struct Store { kept: Vec<Kept>, clock: u64, bytes: u64, toner: Toner }
 
 enum Found { Ready(canvas.Image), Busy, Absent }
 
-pub fn new_store() -> std.sync.Mutex<Store> { std.sync.Mutex.new(Store { kept: [], clock: 0, bytes: 0 }) }
+pub fn new_store() -> std.sync.Mutex<Store> { std.sync.Mutex.new(Store { kept: [], clock: 0, bytes: 0, toner: Toner.new() }) }
 
-pub fn close_store(move store: std.sync.Mutex<Store>) { let _ = store.into_inner() }
+pub fn close_store(move store: std.sync.Mutex<Store>) {
+    let Store { toner, .. } = store.into_inner()
+    toner.close()
+}
 
 fn Store.find(shelf: Store, key: [u8]) -> Option<u64> {
     for i in 0..shelf.kept.len() { if shelf.kept[i].key.view_of() == key { return .Some(i) } }
@@ -57,16 +60,18 @@ fn Store.keep(mut shelf: Store, key: [u8], move img: canvas.Image) {
     shelf.kept[at].img = .Some(move img)
 }
 
+fn nap() {
+    let bell = std.sync.WaitFlag.new()
+    let _ = bell.wait_timeout(NAP)
+    bell.close()
+}
+
 fn recall(store: std.sync.Mutex<Store>, key: [u8]) -> Option<canvas.Image> {
     loop {
         match (store.with { mut shelf => shelf.ask(key) }) {
             .Ready(img) => return .Some(img)
             .Absent => return .None
-            .Busy => {
-                let bell = std.sync.WaitFlag.new()
-                let _ = bell.wait_timeout(NAP)
-                bell.close()
-            }
+            .Busy => nap()
         }
     }
 }

@@ -1,0 +1,105 @@
+namespace web.grading
+
+pub const NAME: str = "data-color-grading"
+const GROUP: str = "data-color-group"
+const GROUP_TAG: str = "hf-color-group"
+const VARIABLE: str = "--hf-color-grading-"
+const TINY: f64 = 0.0001
+
+const EXPOSURE: u64 = 0
+const CONTRAST: u64 = 1
+const HIGHLIGHTS: u64 = 2
+const SHADOWS: u64 = 3
+const WHITES: u64 = 4
+const BLACKS: u64 = 5
+const TEMPERATURE: u64 = 6
+const TINT: u64 = 7
+const VIBRANCE: u64 = 8
+const SATURATION: u64 = 9
+
+@derive(Copy)
+pub struct Wheel { hue: f64 = 0.0, amount: f64 = 0.0, level: f64 = 0.0 }
+
+@derive(Copy)
+pub struct Span { low: f64 = 0.0, high: f64 = 1.0, soft: f64 = 0.05 }
+
+pub struct Pick {
+    hue: f64
+    range: f64
+    soft: f64
+    chroma: Span
+    light: Span
+    turn: f64
+    saturation: f64
+    lift: f64
+    temperature: f64
+    tint: f64
+}
+
+@derive(Copy)
+pub struct Vignette { amount: f64 = 0.0, midpoint: f64 = 0.5, roundness: f64 = 0.0, feather: f64 = 0.65 }
+
+@derive(Copy)
+pub struct Grain { amount: f64 = 0.0, size: f64 = 0.25, roughness: f64 = 0.5 }
+
+pub struct Grade {
+    text: str
+    share: f64 = 1.0
+    adjust: [f64; 10] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    wheels: [Wheel; 3] = [Wheel {}, Wheel {}, Wheel {}]
+    curves: Vec<Vec<(f64, f64)>> = []
+    turns: Vec<Vec<(f64, f64)>> = []
+    picks: Vec<Pick> = []
+    cube_url: str = ""
+    cube: Option<u64> = .None
+    cube_share: f64 = 1.0
+    vignette: Vignette = Vignette {}
+    grain: Grain = Grain {}
+    blur: f64 = 0.0
+    pixelate: f64 = 0.0
+    bloom: f64 = 0.0
+    bloom_radius: f64 = 8.0
+    seed: u64 = 0
+    moves: bool = false
+}
+
+fn is_near(a: f64, b: f64) -> bool { std.f64.abs(a - b) <= TINY }
+
+fn bends(curves: [Vec<(f64, f64)>]) -> bool {
+    for curve in curves { for point in curve { if !is_near(point.0, point.1) { return true } } }
+    false
+}
+
+fn lifts(curves: [Vec<(f64, f64)>]) -> bool {
+    for curve in curves { for point in curve { if !is_near(point.1, 0.0) { return true } } }
+    false
+}
+
+fn Pick.changes(p: Pick) -> bool { !(is_near(p.turn, 0.0) && is_near(p.saturation, 0.0) && is_near(p.lift, 0.0) && is_near(p.temperature, 0.0) && is_near(p.tint, 0.0)) }
+
+fn Grade.has_picks(g: Grade) -> bool {
+    for pick in g.picks { if pick.changes() { return true } }
+    false
+}
+
+pub fn Grade.changes_color(g: Grade) -> bool {
+    if g.share == 0.0 { return false }
+    if g.cube.is_some() && g.cube_share != 0.0 { return true }
+    for v in g.adjust { if !is_near(v, 0.0) { return true } }
+    for wheel in g.wheels { if !is_near(wheel.amount, 0.0) || !is_near(wheel.level, 0.0) { return true } }
+    bends(g.curves) || lifts(g.turns) || g.has_picks()
+}
+
+pub fn Grade.needs_canvas(g: Grade) -> bool { g.blur > TINY || g.pixelate > TINY || g.bloom > TINY || g.grain.amount > TINY }
+
+pub fn Grade.is_active(g: Grade) -> bool { g.vignette.amount > TINY || g.needs_canvas() || g.changes_color() }
+
+pub fn Grade.color_key(g: Grade) -> str { "${g.adjust[EXPOSURE]} ${g.cube_share} ${g.text}" }
+
+pub fn Grade.key(g: Grade) -> str { "${g.share} ${g.blur} ${g.pixelate} ${g.bloom} ${g.color_key()}" }
+
+fn seed_of(name: str) -> u64 {
+    let hash: u64 = 2166136261
+    for b in std.bytes.of_str(name) { hash = ((hash ^ b.to_u64()) * 16777619) & 0xffffffff }
+    hash % 10000
+}

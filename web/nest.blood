@@ -492,6 +492,7 @@ fn Nest.check_names(mut n: Nest, host: u64, given: web.variables.Values, declare
 fn Nest.bind(mut n: Nest, top: u64, values: web.variables.Values) {
     for node in below(n.d, top) {
         if n.d.attr(node, "data-var-text") is .Some(name) && values.text(name.trim()) is .Some(text) { n.set_own_text(node, text) }
+        if n.d.attr(node, web.grading.NAME) is .Some(text) && web.grading.bound(text, values) is .Some(settled) { n.d.set_attr(node, web.grading.NAME, settled) }
         if n.d.attr(node, "data-var-src") is .Some(name) && values.address(name.trim()) is .Some(url) {
             let tag = n.d.tag(node)
             let fits = tag == "img" || tag == "video" || tag == "audio" || tag == "source"

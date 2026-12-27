@@ -80,6 +80,7 @@ There are no tracks. `data-track-index` is accepted and has no effect. Clips can
 | `data-media-start`, `data-playback-start` | video, audio | Seconds to skip at the start of the file |
 | `data-playback-rate` | video, audio | Speed, 0.1 to 10. The pitch of the sound stays the same |
 | `data-automation` | video, audio | A speed that changes in the clip. See [Speed ramps](#speed-ramps) |
+| `data-color-grading`, `data-color-group` | video, img, canvas | Changes the colours. See [Colour grading](#colour-grading) |
 | `data-volume` | video, audio | 0 to 3.98, normal is 1 |
 | `data-fade-in`, `data-fade-out` | video, audio | Length of the fade of the sound in seconds |
 | `muted`, `data-has-audio="false"` | video, audio | The sound is not used |
@@ -89,7 +90,7 @@ There are no tracks. `data-track-index` is accepted and has no effect. Clips can
 - Video and sound: MP4, MOV, M4A, 3GP, MKV, WebM, MP3, OGG, WAV, FLAC and AAC, if your ffmpeg can read them. VP8 and VP9 with transparency work.
 - A video that is shorter than its clip keeps its last picture.
 - Scripts cannot control media. `play()` has no effect, and setting `currentTime` is an error. Reading `currentTime` gives the time in the source file, with `data-media-start`, speed and `loop`.
-- `data-color-grading` and `data-hf-audio-fx` give an error.
+- `data-hf-audio-fx` gives an error.
 
 Paths are relative to the HTML file. A film can use only files in its own folder. If you render a folder, its `index.html` is the film, and this folder is the limit. See [network.md](network.md).
 
@@ -118,6 +119,39 @@ A `rate` lane in `data-automation` changes the speed of a video or a sound while
 - The sound follows the picture and keeps its pitch. Very slow sound is a little blurred. `data-volume` and the fades use the time of the film.
 - Slow motion repeats frames of the source. The program does not calculate new frames between them, so use a source with a high frame rate.
 - Lanes with other targets, such as `volume` and `fx.n1.freq`, give an error.
+
+### Colour grading
+
+`data-color-grading` changes the colours of a video, a picture or a canvas. The form is the one of HyperFrames: a JSON object, or only the name of a preset.
+
+```html
+<img src="photo.png" data-color-grading="warm-daylight">
+<video id="shot" src="clip.mp4" muted data-start="0" data-duration="3"
+       data-color-grading='{"adjust": {"exposure": 0.2, "contrast": 0.1, "temperature": 0.15}, "lut": {"src": "look.cube", "intensity": 0.6}, "details": {"vignette": 0.2}}'></video>
+```
+
+| Field | Meaning |
+| --- | --- |
+| `preset` | A start for the other fields: `neutral` `warm-daylight` `clean-studio` `skin-soft` `food-pop` `night-lift` `muted-editorial` `vintage-wash` `mono-clean` `mono-fade` `soft-boost` `bright-pop` `deep-contrast` |
+| `intensity` | 0 to 1, normal is 1. How much of the new colours is used. It does not change `details` and `effects` |
+| `adjust` | `exposure`, -2 to 2 stops. `contrast` `highlights` `shadows` `whites` `blacks` `temperature` `tint` `vibrance` `saturation`, -1 to 1. Normal is 0 |
+| `wheels` | `shadows`, `midtones` and `highlights`, each with `hue` (0 up to 360 degrees), `amount` (0 to 1) and `level` (-1 to 1) |
+| `curves` | `master`, `red`, `green` and `blue`: 2 to 16 points `[in, out]` from 0 to 1. The ends `[0, 0]` and `[1, 1]` are added if they are not there |
+| `hueCurves` | `hueVsHue` (-180 to 180 degrees), `hueVsSaturation` and `hueVsLuma` (-1 to 1): 3 to 16 points `[hue, change]` |
+| `secondaries` | At most 4. `key` selects colours: `hue` (`center`, `range`, `softness` in degrees), `saturation` and `luma` (`min`, `max`, `softness`). `correction` changes them: `hueShift` (-180 to 180), `saturation`, `luma`, `temperature` and `tint` (-1 to 1) |
+| `lut` | The path of a `.cube` file, or `{"src", "intensity"}` with an intensity from 0 to 1. Only 3D LUTs with a size of 2 to 65. The file must be in the film folder, or be a `data:` address |
+| `details` | `vignette`, `vignetteMidpoint`, `vignetteFeather`, `grain`, `grainSize` and `grainRoughness`, 0 to 1. `vignetteRoundness`, -1 to 1 |
+| `effects` | `blur` and `pixelate`, 0 to 1. `bloom`, 0 to 3, with `bloomRadius`, 1 to 100 pixels |
+| `enabled` | `false` switches the grade off |
+
+- The parts work in this order: blur and pixelate, `adjust`, `wheels`, `curves`, `hueCurves`, `secondaries`, `lut`, `intensity`, grain, bloom, vignette. All calculations use the values of the screen colours (`rec709`), not linear light. Transparency stays the same.
+- A value outside its limits is moved to the limit, and `lint` gives `invalid-color-grading`.
+- The other effects of HyperFrames give the error `unsupported-attribute`: `chromaBleed` `tapeDamage` `filmArtifacts` `halftone` `twoInkPrint` `ascii` `dither` `monoScreen` `scanlines` `chromaticAberration` `crtCurvature` `digitalGlitch` `engraving` `crosshatch` `kuwahara`. The presets `creator-camcorder`, `vhs-playback`, `home-movie-8mm`, `editorial-halftone` and `two-ink-print` use them, so they give this error too.
+- One grade for many elements: write `<hf-color-group id="look" data-color-grading='...'></hf-color-group>`, and `data-color-group="look"` on each element. An own `data-color-grading` on the element replaces the one of the group.
+- A value can be a [variable](#variables): `data-color-grading="$look"`, or `"${warmth}"` in the JSON.
+- The path of a LUT is relative to the main HTML file, also in a nested file.
+- A script can move these CSS variables of the element, for example with GSAP: `--hf-color-grading-intensity`, `-lut-intensity`, `-exposure`, `-blur`, `-bloom` and `-pixelate`. `gsap.to("#shot", {"--hf-color-grading-exposure": 1, duration: 2})`. They replace the value in the JSON.
+- A grade on a picture is calculated one time. A grade on a video, a moving grade and grain are calculated for every frame. Blur is the slowest.
 
 ## Nested compositions
 

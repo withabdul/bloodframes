@@ -19,18 +19,24 @@ pub fn art_size(art: web.picture.Art, kx: f64, ky: f64) -> (u64, u64) {
     (std.f64.clamp(std.f64.round(w * k), 1.0, LONGEST_ART).to_u64(), std.f64.clamp(std.f64.round(h * k), 1.0, LONGEST_ART).to_u64())
 }
 
-fn find_scales(marks: [web.picture.Mark], base: canvas.Affine, first: u64, mut scales: [(f64, f64)]) {
+fn origin_of(picture: web.picture.Picture, source: u64) -> u64 {
+    if source >= picture.first_toned && source - picture.first_toned < picture.toned.len() { picture.toned[source - picture.first_toned].source } else { source }
+}
+
+fn find_scales(marks: [web.picture.Mark], base: canvas.Affine, picture: web.picture.Picture, mut scales: [(f64, f64)]) {
     let stack: Vec<canvas.Affine> = [base]
     for mark in marks {
         let m = stack[stack.len() - 1]
         match mark {
             .Open(layer) => {
                 let inner = if warp_of(layer).is_some() { canvas.Affine {} } else { m.then(layer.transform) }
-                for effect in layer.effects { if effect is .Mask { veils, .. } { for veil in veils { find_scales(veil.marks, inner, first, mut scales) } } }
+                for effect in layer.effects { if effect is .Mask { veils, .. } { for veil in veils { find_scales(veil.marks, inner, picture, mut scales) } } }
                 stack.push(inner)
             }
             .Close => if stack.len() > 1 { stack.truncate(stack.len() - 1) }
-            .Image { source, .. } | .Tiles { source, .. } => {
+            .Image { source: named, .. } | .Tiles { source: named, .. } => {
+                let first = picture.first_art
+                let source = origin_of(picture, named)
                 if source < first || source - first >= scales.len() { continue }
                 let known = scales[source - first]
                 scales[source - first] = (std.f64.max(known.0, length(m.a, m.b)), std.f64.max(known.1, length(m.c, m.d)))
@@ -83,7 +89,7 @@ pub fn plates_of(picture: web.picture.Picture) -> Plates {
 fn art_sizes(picture: web.picture.Picture) -> Vec<(u64, u64)> {
     if picture.arts.is_empty() { return [] }
     let scales = Vec.filled<(f64, f64)>(picture.arts.len(), (0.0, 0.0))
-    find_scales(picture.marks, canvas.Affine {}, picture.first_art, mut scales)
+    find_scales(picture.marks, canvas.Affine {}, picture, mut scales)
     [if scales[i].0 > 0.0 && scales[i].1 > 0.0 { art_size(picture.arts[i], steady_scale(scales[i].0), steady_scale(scales[i].1)) } else { (0, 0) } for i in 0..scales.len()]
 }
 

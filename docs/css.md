@@ -21,7 +21,7 @@ A test reads the tables on this page. Each value under "Works" is accepted by th
 | Media | `img` `picture` `source` `video` `audio` `canvas` |
 | SVG | `svg` `g` `path` `rect` `circle` `ellipse` `line` `polyline` `polygon` `text` `tspan` `defs` `use` `symbol` `linearGradient` `radialGradient` `stop` `clipPath` `mask` `desc` |
 | SVG filters | `filter` `feGaussianBlur` `feColorMatrix` `feOffset` `feMerge` `feMergeNode` `feBlend` `feComposite` `feFlood` `feDropShadow` `feTurbulence` `feDisplacementMap` `feComponentTransfer` `feFuncR` `feFuncG` `feFuncB` `feFuncA` `feMorphology` |
-| Not drawn | `html` `head` `body` `meta` `title` `link` `style` `script` `template` `noscript` `base` |
+| Not drawn | `html` `head` `body` `meta` `title` `link` `style` `script` `template` `noscript` `base` `hf-color-group` |
 
 - These elements give the error `unsupported-tag`: `table` `thead` `tbody` `tfoot` `tr` `td` `th` `caption` `form` `input` `select` `textarea` `progress` `meter` `iframe` `object` `embed` `dialog` `details` `summary` `ruby` `math`. Build a table with grid.
 - A name that the engine does not know, such as `<my-card>`, gives the warning `unknown-tag` and is drawn like `<span>`.

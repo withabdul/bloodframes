@@ -1,0 +1,102 @@
+namespace bench.grading
+
+const WIDTH: u64 = 1920
+const HEIGHT: u64 = 1080
+
+fn photo(seed: u64, grit: u64) -> canvas.Image {
+    let img = canvas.Image.blank(WIDTH, HEIGHT)
+    let noise = seed * 7919 + 1
+    for y in 0..HEIGHT {
+        for x in 0..WIDTH {
+            noise = (noise * 48271) % 2147483647
+            let u = x.to_f64() / WIDTH.to_f64()
+            let v = y.to_f64() / HEIGHT.to_f64()
+            let r = (std.f64.sin(u * 9.0 + v * 3.0) * 100.0 + 120.0).to_u64() + noise % grit
+            let g = (std.f64.cos(v * 7.0 - u * 2.0) * 90.0 + 110.0).to_u64() + (noise >> 8) % grit
+            let b = (u * v * 200.0 + 30.0).to_u64() + (noise >> 16) % grit
+            img.px.put_u32_le((y * WIDTH + x) * 4, 0xff000000 | (r.to_u32() << 16) | (g.to_u32() << 8) | b.to_u32())
+        }
+    }
+    img
+}
+
+fn grade_of(text: str) -> Option<web.grading.Grade> {
+    let web.grading.Reading { grade, .. } = web.grading.read(text)
+    grade
+}
+
+fn picture(grade: Option<web.grading.Grade>) -> web.picture.Picture {
+    let r = web.picture.Rect { x: 0.0, y: 0.0, w: WIDTH.to_f64(), h: HEIGHT.to_f64() }
+    let toned: Vec<web.picture.Toned> = if grade is .Some(g) { [web.picture.Toned { source: 0, from: r, area: r, to: r, grade: g.clone() }] } else { [] }
+    web.picture.Picture { width: WIDTH, height: HEIGHT, marks: [.Image { source: toned.len(), from: r, to: r }], toned, first_toned: 1 }
+}
+
+fn ms_since(from: u64) -> f64 { (std.perf.now_ns() - from).to_f64() / 1000000.0 }
+
+fn frame(source: web.paint.Source, one: web.picture.Picture, stills: u64, moment: u64, store: std.sync.Mutex<web.paint.Store>) -> u64 {
+    let shown: Vec<view web.paint.Source> = []
+    let only: view web.paint.Source = source
+    shown.push(only)
+    shown.push(only)
+    web.paint.paint_toned(one, shown, stills, [], moment, store).px[4000].to_u64()
+}
+
+fn part(name: str, source: web.paint.Source, text: str, stills: u64) needs { std.sys.Stdio } {
+    let one = picture(grade_of(text))
+    let store = web.paint.new_store()
+    let start = std.perf.now_ns()
+    let _ = frame(source, one, stills, 0, store).black_box()
+    let first = ms_since(start)
+    let best: f64 = 1000000.0
+    for i in 0..8u64 {
+        let begin = std.perf.now_ns()
+        let _ = frame(source, one, stills, i, store).black_box()
+        best = std.f64.min(best, ms_since(begin))
+    }
+    web.paint.close_store(move store)
+    std.sys.Stdio.eprintln("$name: first $first ms, next $best ms")
+}
+
+fn film(name: str, source: web.paint.Source, text: str, moving: bool) needs { std.sys.Stdio, std.tasks.Tasks } {
+    let one = picture(grade_of(text))
+    let store = web.paint.new_store()
+    let count: u64 = 96
+    let start = std.perf.now_ns()
+    let sums = std.tasks.par_map_dynamic([i for i in 0..count], 1, { i =>
+        if moving {
+            let next = grade_of("{\"adjust\":{\"exposure\":${i.to_f64() / 100.0 + 0.01}}}")
+            frame(source, picture(next), 0, i, store)
+        } else { frame(source, one, 0, i, store) }
+    })
+    std.sys.Stdio.eprintln("$name: ${ms_since(start) / count.to_f64()} ms per frame, ${sums.len()} frames")
+    web.paint.close_store(move store)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let video = web.paint.Source.flat(photo(1, 16))
+        let clean = web.paint.Source.flat(photo(1, 3))
+        let still = web.paint.Source.new(photo(2, 16))
+        let color = "{\"adjust\":{\"exposure\":0.2,\"contrast\":0.1,\"temperature\":0.2,\"saturation\":0.2}}"
+        let rich = "{\"preset\":\"warm-daylight\",\"wheels\":{\"shadows\":{\"hue\":220,\"amount\":0.3}},\"curves\":{\"master\":[[0,0.05],[0.5,0.55],[1,0.95]]},\"hueCurves\":{\"hueVsHue\":[[0,10],[120,-20],[240,0]]},\"secondaries\":[{\"key\":{\"hue\":{\"center\":210,\"range\":40,\"softness\":30}},\"correction\":{\"saturation\":0.4}}]}"
+        part("no grade", video, "neutral", 0)
+        part("video, basic colour", video, color, 0)
+        part("smooth video, basic colour", clean, color, 0)
+        part("video, all colour parts", video, rich, 0)
+        part("video, half intensity", video, "{\"intensity\":0.5,\"adjust\":{\"contrast\":0.2}}", 0)
+        part("video, vignette only", video, "{\"details\":{\"vignette\":0.5}}", 0)
+        part("video, colour and vignette", video, "vintage-wash", 0)
+        part("video, grain", video, "{\"details\":{\"grain\":0.4}}", 0)
+        part("video, blur 0.2", video, "{\"effects\":{\"blur\":0.2}}", 0)
+        part("video, blur 1", video, "{\"effects\":{\"blur\":1}}", 0)
+        part("video, pixelate 0.5", video, "{\"effects\":{\"pixelate\":0.5}}", 0)
+        part("video, bloom 1", video, "{\"effects\":{\"bloom\":1}}", 0)
+        part("still, all colour parts", still, rich, 1)
+        part("still, blur 0.2", still, "{\"effects\":{\"blur\":0.2}}", 1)
+        film("no grade on all cores", video, "neutral", false)
+        film("basic colour on all cores", video, color, false)
+        film("smooth video, basic colour on all cores", clean, color, false)
+        film("moving exposure on all cores", video, color, true)
+        0
+    }
+}

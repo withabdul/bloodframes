@@ -1,0 +1,333 @@
+namespace web.grading
+
+const LONGEST: u64 = 1048576
+const MOST_POINTS: u64 = 16
+const MOST_PICKS: u64 = 4
+
+const TOP: [str; 13] = ["enabled", "preset", "intensity", "adjust", "wheels", "curves", "hueCurves", "secondaries", "details", "effects", "palette", "lut", "colorSpace"]
+const ADJUST: [str; 10] = ["exposure", "contrast", "highlights", "shadows", "whites", "blacks", "temperature", "tint", "vibrance", "saturation"]
+const WHEELS: [str; 3] = ["shadows", "midtones", "highlights"]
+const CURVES: [str; 4] = ["master", "red", "green", "blue"]
+const TURNS: [str; 3] = ["hueVsHue", "hueVsSaturation", "hueVsLuma"]
+const DETAILS: [str; 7] = ["vignette", "vignetteMidpoint", "vignetteRoundness", "vignetteFeather", "grain", "grainSize", "grainRoughness"]
+const MISSING: [str; 15] = ["chromaBleed", "tapeDamage", "filmArtifacts", "halftone", "twoInkPrint", "ascii", "dither", "monoScreen", "scanlines", "chromaticAberration", "crtCurvature", "digitalGlitch", "engraving", "crosshatch", "kuwahara"]
+const PARTS: [str; 47] = [
+    "tapeTracking", "tapeNoise", "tapeSpeed", "halftoneSize", "twoInkPrintSize", "asciiSize", "asciiInvert", "asciiStyle", "asciiColor", "asciiRotation", "ditherSize"
+    "monoScreenSize", "monoScreenAngle", "monoScreenSpread", "monoScreenShape", "monoScreenInvert", "scanlineCount", "scanlineSoftness", "chromaticAngle"
+    "digitalGlitchColorSplit", "digitalGlitchLineTear", "digitalGlitchPixelate", "digitalGlitchBlockAmount", "digitalGlitchBlockDisplacement", "digitalGlitchBlockOpacity", "digitalGlitchSpeed"
+    "engravingSpacing", "engravingMinThickness", "engravingMaxThickness", "engravingAngle", "engravingContrast", "engravingSharpness", "engravingWave", "engravingWaveFrequency"
+    "crosshatchSpacing", "crosshatchThickness", "crosshatchAngle", "crosshatchContrast", "crosshatchEdges", "crosshatchLineWeight", "crosshatchWave", "crosshatchWaveFrequency"
+    "kuwaharaRadius", "kuwaharaSharpness", "kuwaharaSaturation", "blur", "pixelate"
+]
+
+pub struct Note { severity: web.dom.Severity, code: str, message: str }
+
+fn noted(severity: web.dom.Severity, code: str, message: str) -> Note { Note { severity, code: code.clone(), message: message.clone() } }
+
+pub struct Reading { grade: Option<Grade>, notes: Vec<Note> }
+
+struct Reader { notes: Vec<Note> }
+
+fn Reader.warn(mut r: Reader, message: str) { r.notes.push(noted(.Warning, "invalid-color-grading", "`$NAME`: $message")) }
+
+fn Reader.refuse(mut r: Reader, reason: str) { r.notes.push(noted(.Error, "invalid-color-grading", "`$NAME` $reason, so it is not used")) }
+
+fn joined(path: str, name: str) -> str { if path.is_empty() { name.clone() } else { "$path.$name" } }
+
+fn is_reference(text: str) -> bool { text.trim().starts_with("$") }
+
+fn shown(value: std.json.Value) -> str {
+    let text = std.json.encode(value)
+    if text.len() <= 40 { text } else { "${text[0..text.floor_char_boundary(40)]}..." }
+}
+
+fn finite(value: std.json.Value) -> Option<f64> {
+    let text = match value {
+        .Number { value: number } => std.json.encode(number)
+        .Str { value: words } => words.trim().clone()
+        _ => return .None
+    }
+    let .Ok(v) = try std.num.parse_f64(text) else { return .None }
+    if std.f64.is_finite(v) { .Some(v) } else { .None }
+}
+
+fn Reader.bad_value(mut r: Reader, path: str, value: std.json.Value, wanted: str) {
+    if value is .Str { value: words } && is_reference(words) { r.warn("`$path` names the variable `$words`, which has no value here, so the default is used") } else { r.warn("`$path` is ${shown(value)}. It must be $wanted, so the default is used") }
+}
+
+fn Reader.number(mut r: Reader, object: std.json.Value, path: str, name: str, normal: f64, low: f64, high: f64) -> f64 {
+    let .Some(value) = web.automation.member(object, name) else { return normal }
+    let place = joined(path, name)
+    let .Some(v) = finite(value) else {
+        r.bad_value(place, value, "a number from $low to $high")
+        return normal
+    }
+    let used = std.f64.clamp(v, low, high)
+    if used != v { r.warn("`$place` is $v. It must be from $low to $high, so $used is used") }
+    used
+}
+
+fn turned(degrees: f64) -> f64 { degrees - 360.0 * std.f64.floor(degrees / 360.0) }
+
+fn Reader.angle(mut r: Reader, object: std.json.Value, path: str, name: str) -> f64 {
+    let .Some(value) = web.automation.member(object, name) else { return 0.0 }
+    let place = joined(path, name)
+    let .Some(v) = finite(value) else {
+        r.bad_value(place, value, "a number of degrees from 0 up to 360")
+        return 0.0
+    }
+    let used = turned(v)
+    if used != v { r.warn("`$place` is $v. It must be from 0 up to 360 degrees, so $used is used") }
+    used
+}
+
+fn has_name(names: [str], name: str) -> bool {
+    for one in names { if one == name { return true } }
+    false
+}
+
+fn home_of(name: str) -> str {
+    let group = if has_name(ADJUST, name) { "adjust" } else if has_name(DETAILS, name) { "details" } else if is_effect(name) { "effects" } else { "" }
+    if group.is_empty() { "" } else { ". Put it in `$group`" }
+}
+
+fn Reader.check_names(mut r: Reader, object: std.json.Value, path: str, known: [str]) {
+    let .Object { keys, .. } = object else { return }
+    for i in 0..keys.len() {
+        if !has_name(known, keys[i]) { r.warn("`${joined(path, keys[i])}` is not known, so it is not used${if path.is_empty() { home_of(keys[i]) } else { "" }}") }
+    }
+}
+
+fn is_effect(name: str) -> bool { name == "bloom" || name == "bloomRadius" || has_name(MISSING, name) || has_name(PARTS, name) }
+
+fn Reader.object(mut r: Reader, object: std.json.Value, path: str, name: str) -> std.json.Value {
+    let .Some(value) = web.automation.member(object, name) else { return .Null }
+    if value is .Object { .. } { return value }
+    r.bad_value(joined(path, name), value, "an object")
+    .Null
+}
+
+fn Reader.section(mut r: Reader, object: std.json.Value, path: str, name: str, known: [str]) -> std.json.Value {
+    let value = r.object(object, path, name)
+    r.check_names(value, joined(path, name), known)
+    value
+}
+
+fn Reader.span(mut r: Reader, key: std.json.Value, path: str, name: str) -> Span {
+    let own = r.section(key, path, name, ["min", "max", "softness"])
+    let place = joined(path, name)
+    let low = r.number(own, place, "min", 0.0, 0.0, 1.0)
+    let high = r.number(own, place, "max", 1.0, 0.0, 1.0)
+    if low >= high { r.warn("`$place` needs a `min` that is smaller than its `max`") }
+    Span { low: std.f64.min(low, high), high: std.f64.max(low, high), soft: r.number(own, place, "softness", 0.05, 0.0, 0.5) }
+}
+
+fn Reader.pick(mut r: Reader, one: std.json.Value, path: str) -> Option<Pick> {
+    let (.Some(.Object { .. }), .Some(.Object { .. })) = (web.automation.member(one, "key"), web.automation.member(one, "correction")) else {
+        r.warn("`$path` needs an object `key` and an object `correction`, so it is not used")
+        return .None
+    }
+    r.check_names(one, path, ["enabled", "key", "correction"])
+    let key = r.section(one, path, "key", ["hue", "saturation", "luma"])
+    let change = r.section(one, path, "correction", ["hueShift", "saturation", "luma", "temperature", "tint"])
+    let hue = r.section(key, "$path.key", "hue", ["center", "range", "softness"])
+    let range = r.number(hue, "$path.key.hue", "range", 180.0, 0.0, 180.0)
+    let soft = r.number(hue, "$path.key.hue", "softness", 0.0, 0.0, 180.0)
+    if range + soft > 180.0 { r.warn("`$path.key.hue` has a `range` and a `softness` of more than 180 degrees together, so the softness is ${180.0 - range}") }
+    let place = "$path.correction"
+    let pick = Pick {
+        hue: r.angle(hue, "$path.key.hue", "center"), range, soft: std.f64.min(soft, 180.0 - range)
+        chroma: r.span(key, "$path.key", "saturation"), light: r.span(key, "$path.key", "luma")
+        turn: r.number(change, place, "hueShift", 0.0, -180.0, 180.0), saturation: r.number(change, place, "saturation", 0.0, -1.0, 1.0)
+        lift: r.number(change, place, "luma", 0.0, -1.0, 1.0), temperature: r.number(change, place, "temperature", 0.0, -1.0, 1.0), tint: r.number(change, place, "tint", 0.0, -1.0, 1.0)
+    }
+    if r.is_on(one, path) { .Some(pick) } else { .None }
+}
+
+fn Reader.is_on(mut r: Reader, object: std.json.Value, path: str) -> bool {
+    match web.automation.member(object, "enabled") {
+        .None | .Some(.Bool { value: true }) => true
+        .Some(.Bool { value: false }) => false
+        .Some(other) => {
+            r.bad_value(joined(path, "enabled"), other, "true or false")
+            true
+        }
+    }
+}
+
+fn Reader.picks(mut r: Reader, whole: std.json.Value) -> Vec<Pick> {
+    let out: Vec<Pick> = []
+    let .Some(value) = web.automation.member(whole, "secondaries") else { return out }
+    let .List { items } = value else {
+        r.bad_value("secondaries", value, "a list")
+        return out
+    }
+    if items.len() > MOST_PICKS { r.warn("`secondaries` has ${items.len()} items. Only the first $MOST_PICKS are used") }
+    for i in 0..std.num.min(items.len(), MOST_PICKS) { if r.pick(items[i], "secondaries[$i]") is .Some(pick) { out.push(pick) } }
+    out
+}
+
+@derive(Copy)
+struct Room { least: u64, wraps: bool, low: f64, high: f64 }
+
+fn Reader.points(mut r: Reader, object: std.json.Value, path: str, name: str, room: Room) -> Vec<(f64, f64)> {
+    let out: Vec<(f64, f64)> = []
+    let .Some(value) = web.automation.member(object, name) else { return out }
+    let place = joined(path, name)
+    let refused = "so this curve is not used"
+    let count = if value is .List { items } { items.len() } else { 0 }
+    let .List { items } = value else {
+        r.bad_value(place, value, "a list of points")
+        return out
+    }
+    if count < room.least || count > MOST_POINTS {
+        r.warn("`$place` has $count points. It must have ${room.least} to $MOST_POINTS, $refused")
+        return out
+    }
+    for i in 0..count {
+        let point: Option<(f64, f64)> = if items[i] is .List { items: pair } && pair.len() == 2 && finite(pair[0]) is .Some(x) && finite(pair[1]) is .Some(y) { .Some((x, y)) } else { .None }
+        let .Some(given) = point else {
+            r.warn("`$place[$i]` must be a list of two numbers, $refused")
+            return []
+        }
+        let used = (if room.wraps { turned(given.0) } else { std.f64.clamp(given.0, 0.0, 1.0) }, std.f64.clamp(given.1, room.low, room.high))
+        if used.0 != given.0 || used.1 != given.1 { r.warn("`$place[$i]` is [${given.0}, ${given.1}]. The first number must be ${if room.wraps { "from 0 up to 360" } else { "from 0 to 1" }} and the second from ${room.low} to ${room.high}, so [${used.0}, ${used.1}] is used") }
+        out.push(used)
+    }
+    out.sort_by_key { point => point.0 }
+    for i in 1..out.len() {
+        if out[i].0 != out[i - 1].0 { continue }
+        r.warn("`$place` has two points at ${out[i].0}, $refused")
+        return []
+    }
+    out
+}
+
+fn Reader.curve(mut r: Reader, curves: std.json.Value, name: str) -> Vec<(f64, f64)> {
+    let read = r.points(curves, "curves", name, Room { least: 2, wraps: false, low: 0.0, high: 1.0 })
+    if read.is_empty() { return read }
+    let out: Vec<(f64, f64)> = if read[0].0 > 0.0 { [(0.0, 0.0)] } else { [] }
+    for point in read { out.push(point) }
+    if out[out.len() - 1].0 < 1.0 { out.push((1.0, 1.0)) }
+    if out.len() <= MOST_POINTS { return out }
+    r.warn("`curves.$name` has more than $MOST_POINTS points with the ends at 0 and 1, so this curve is not used")
+    []
+}
+
+fn Reader.cube(mut r: Reader, whole: std.json.Value, mut g: Grade) {
+    let .Some(value) = web.automation.member(whole, "lut") else { return }
+    match value {
+        .Null => return
+        .Str { value: url } => { g.cube_url = url.trim().clone() }
+        .Object { .. } => {
+            r.check_names(value, "lut", ["src", "intensity"])
+            if web.automation.member(value, "src") is .Some(.Str { value: url }) { g.cube_url = url.trim().clone() }
+            g.cube_share = r.number(value, "lut", "intensity", 1.0, 0.0, 1.0)
+        }
+        _ => {}
+    }
+    if is_reference(g.cube_url) {
+        r.warn("`lut` names the variable `${g.cube_url}`, which has no value here, so no LUT is used")
+        g.cube_url = ""
+    } else if g.cube_url.is_empty() { r.warn("`lut` needs the path of a `.cube` file, so no LUT is used") }
+}
+
+fn Reader.effects(mut r: Reader, whole: std.json.Value, preset: Preset, mut g: Grade) {
+    let own = r.object(whole, "", "effects")
+    if own is .Object { keys, .. } { for i in 0..keys.len() { if !is_effect(keys[i]) { r.warn("`effects.${keys[i]}` is not known, so it is not used") } } }
+    g.blur = r.number(own, "effects", "blur", 0.0, 0.0, 1.0)
+    g.pixelate = r.number(own, "effects", "pixelate", 0.0, 0.0, 1.0)
+    g.bloom = r.number(own, "effects", "bloom", 0.0, 0.0, 3.0)
+    g.bloom_radius = r.number(own, "effects", "bloomRadius", 8.0, 1.0, 100.0)
+    let missing: Vec<str> = []
+    for name in MISSING { if r.number(own, "effects", name, if has_name(preset.effects, name) { 1.0 } else { 0.0 }, 0.0, 1.0) > TINY { missing.push("`$name`") } }
+    if missing.is_empty() { return }
+    r.notes.push(noted(.Error, "unsupported-attribute", "`$NAME` with ${if missing.len() == 1 { "the effect" } else { "the effects" }} ${std.text.join(missing, ", ")} ${if missing.len() == 1 { "is" } else { "are" }} not supported. Of the effects, only `blur`, `pixelate` and `bloom` work"))
+}
+
+fn Reader.palette(mut r: Reader, whole: std.json.Value) {
+    let .Some(value) = web.automation.member(whole, "palette") else { return }
+    let good = if value is .List { items } { items.len() >= 2 && items.len() <= 6 } else { value is .Null }
+    if value is .List { items } { for i in 0..items.len() { if !(items[i] is .Str { value: color } && color.len() == 7 && color.starts_with("#") && is_hex(color)) { good = false } } }
+    if !good { r.warn("`palette` must be a list of 2 to 6 colours such as \"#1a2b3c\", so it is not used") }
+}
+
+fn is_hex(color: str) -> bool {
+    for b in std.bytes.of_str(color[1..color.len()]) { if !web.css.is_digit(b) && !(b >= 97 && b <= 102) && !(b >= 65 && b <= 70) { return false } }
+    true
+}
+
+fn Reader.preset(mut r: Reader, whole: std.json.Value) -> Preset {
+    let plain = Preset { adjust: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] }
+    match web.automation.member(whole, "preset") {
+        .None | .Some(.Null) => return plain
+        .Some(.Str { value: name }) => {
+            if preset_of(name.trim()) is .Some(found) { return found }
+            if is_reference(name) { r.warn("`preset` names the variable `$name`, which has no value here, so no preset is used") } else { r.warn("There is no preset `$name`, so no preset is used. These presets work: $PRESETS") }
+        }
+        .Some(other) => r.bad_value("preset", other, "a name")
+    }
+    plain
+}
+
+fn Reader.grade(mut r: Reader, whole: std.json.Value, text: str) -> Option<Grade> {
+    r.check_names(whole, "", TOP)
+    if !r.is_on(whole, "") { return .None }
+    if web.automation.member(whole, "colorSpace") is .Some(space) && !(space is .Str { value: "rec709" }) { r.warn("`colorSpace` is ${shown(space)}, but the calculation always uses \"rec709\"") }
+    let preset = r.preset(whole)
+    let g = Grade { text: text.clone(), share: r.number(whole, "", "intensity", preset.share, 0.0, 1.0) }
+    let adjust = r.section(whole, "", "adjust", ADJUST)
+    for i in 0..ADJUST.len() {
+        let most = if i == EXPOSURE { 2.0 } else { 1.0 }
+        g.adjust[i] = r.number(adjust, "adjust", ADJUST[i], preset.adjust[i], -most, most)
+    }
+    let wheels = r.section(whole, "", "wheels", WHEELS)
+    for i in 0..WHEELS.len() {
+        let own = r.section(wheels, "wheels", WHEELS[i], ["hue", "amount", "level"])
+        let path = "wheels.${WHEELS[i]}"
+        g.wheels[i] = Wheel { hue: r.angle(own, path, "hue"), amount: r.number(own, path, "amount", 0.0, 0.0, 1.0), level: r.number(own, path, "level", 0.0, -1.0, 1.0) }
+    }
+    let curves = r.section(whole, "", "curves", CURVES)
+    for name in CURVES { g.curves.push(r.curve(curves, name)) }
+    let turns = r.section(whole, "", "hueCurves", TURNS)
+    for name in TURNS {
+        let most = if name == "hueVsHue" { 180.0 } else { 1.0 }
+        g.turns.push(r.points(turns, "hueCurves", name, Room { least: 3, wraps: true, low: -most, high: most }))
+    }
+    g.picks = r.picks(whole)
+    let details = r.section(whole, "", "details", DETAILS)
+    let v = preset.vignette
+    g.vignette = Vignette {
+        amount: r.number(details, "details", "vignette", v.amount, 0.0, 1.0), midpoint: r.number(details, "details", "vignetteMidpoint", v.midpoint, 0.0, 1.0)
+        roundness: r.number(details, "details", "vignetteRoundness", v.roundness, -1.0, 1.0), feather: r.number(details, "details", "vignetteFeather", v.feather, 0.0, 1.0)
+    }
+    let n = preset.grain
+    g.grain = Grain { amount: r.number(details, "details", "grain", n.amount, 0.0, 1.0), size: r.number(details, "details", "grainSize", n.size, 0.0, 1.0), roughness: r.number(details, "details", "grainRoughness", n.roughness, 0.0, 1.0) }
+    r.effects(whole, preset, mut g)
+    r.palette(whole)
+    r.cube(whole, mut g)
+    .Some(g)
+}
+
+pub fn read(text: str) -> Reading {
+    let r = Reader { notes: [] }
+    let given = text.trim()
+    if given.is_empty() {
+        r.warn("The value is empty, so nothing is graded")
+        return Reading { grade: .None, notes: r.notes }
+    }
+    if text.len() > LONGEST {
+        r.refuse("has more than ${LONGEST >> 20} MB of text")
+        return Reading { grade: .None, notes: r.notes }
+    }
+    if given.starts_with("[") || given.starts_with("\"") {
+        r.refuse("must be a JSON object or the name of a preset")
+        return Reading { grade: .None, notes: r.notes }
+    }
+    let .Ok(whole) = try std.json.decode<std.json.Value>(if given.starts_with("{") { given } else { "{\"preset\":${std.json.encode(given)}}" }) else {
+        r.refuse("is not valid JSON")
+        return Reading { grade: .None, notes: r.notes }
+    }
+    let grade = r.grade(whole, text)
+    Reading { grade, notes: r.notes }
+}

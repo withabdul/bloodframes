@@ -1,0 +1,81 @@
+namespace web.grading
+
+const CURVE_SIZE: u64 = 1024
+
+fn stored(v: f64) -> f64 { std.f64.floor(std.f64.clamp(v.to_f32().to_f64(), 0.0, 1.0) * 255.0 + 0.5) / 255.0 }
+
+fn stored_signed(v: f64, range: f64) -> f64 { (stored(std.f64.clamp((v * (127.0 / range) + 128.0) / 255.0, 1.0 / 255.0, 1.0)) * 255.0 - 128.0) / 127.0 }
+
+fn end_slope(near: f64, far: f64, first: f64, second: f64) -> f64 {
+    let slope = ((2.0 * near + far) * first - near * second) / (near + far)
+    if slope * first <= 0.0 { return 0.0 }
+    if first * second <= 0.0 && std.f64.abs(slope) > 3.0 * std.f64.abs(first) { 3.0 * first } else { slope }
+}
+
+fn slopes_of(points: [(f64, f64)]) -> Vec<f64> {
+    let last = points.len() - 1
+    let spans = [points[i + 1].0 - points[i].0 for i in 0..last]
+    let rises = [(points[i + 1].1 - points[i].1) / spans[i] for i in 0..last]
+    if last == 1 { return [rises[0], rises[0]] }
+    let out: Vec<f64> = [end_slope(spans[0], spans[1], rises[0], rises[1])]
+    for i in 1..last {
+        if rises[i - 1] * rises[i] <= 0.0 {
+            out.push(0.0)
+            continue
+        }
+        let before = 2.0 * spans[i] + spans[i - 1]
+        let after = spans[i] + 2.0 * spans[i - 1]
+        out.push((before + after) / (before / rises[i - 1] + after / rises[i]))
+    }
+    out.push(end_slope(spans[last - 1], spans[last - 2], rises[last - 1], rises[last - 2]))
+    out
+}
+
+fn samples_of(points: [(f64, f64)], step: f64, low: f64, high: f64) -> Vec<f64> {
+    let slopes = slopes_of(points)
+    let out = Vec.with_capacity<f64>(CURVE_SIZE)
+    let part: u64 = 0
+    for i in 0..CURVE_SIZE {
+        let x = i.to_f64() * step
+        while part + 2 < points.len() && x > points[part + 1].0 { part += 1 }
+        let a = points[part]
+        let b = points[part + 1]
+        let span = b.0 - a.0
+        let t = std.f64.clamp((x - a.0) / span, 0.0, 1.0)
+        let bend = t * t * (3.0 - 2.0 * t)
+        let y = a.1 + (b.1 - a.1) * bend + span * t * (1.0 - t) * (slopes[part] * (1.0 - t) - slopes[part + 1] * t)
+        out.push(std.f64.clamp(y, low, high))
+    }
+    out
+}
+
+fn tone_curve(points: [(f64, f64)]) -> Vec<f64> {
+    if points.is_empty() { return [stored(i.to_f64() / (CURVE_SIZE - 1).to_f64()) for i in 0..CURVE_SIZE] }
+    [stored(v) for v in samples_of(points, 1.0 / (CURVE_SIZE - 1).to_f64(), 0.0, 1.0)]
+}
+
+fn hue_curve(points: [(f64, f64)], range: f64) -> Vec<f64> {
+    let n = points.len()
+    if n < 3 { return Vec.filled<f64>(CURVE_SIZE, 0.0) }
+    let round: Vec<(f64, f64)> = []
+    for i in n - 2..n { round.push((points[i].0 - 360.0, points[i].1)) }
+    for point in points { round.push(point) }
+    for i in 0..2u64 { round.push((points[i].0 + 360.0, points[i].1)) }
+    [stored_signed(v, range) for v in samples_of(round, 360.0 / CURVE_SIZE.to_f64(), -range, range)]
+}
+
+fn on_curve(curve: [f64], at: f64) -> f64 {
+    let x = std.f64.clamp(at, 0.0, 1.0) * (CURVE_SIZE - 1).to_f64()
+    let low = std.f64.floor(x)
+    let i = low.to_u64()
+    curve[i] + (curve[std.num.min(i + 1, CURVE_SIZE - 1)] - curve[i]) * (x - low)
+}
+
+fn around_curve(curve: [f64], turn: f64) -> f64 {
+    let x = part_of_turn(turn) * CURVE_SIZE.to_f64()
+    let low = std.f64.floor(x)
+    let i = low.to_u64() % CURVE_SIZE
+    curve[i] + (curve[(i + 1) % CURVE_SIZE] - curve[i]) * (x - low)
+}
+
+fn part_of_turn(v: f64) -> f64 { v - std.f64.floor(v) }

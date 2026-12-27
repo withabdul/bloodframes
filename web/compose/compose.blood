@@ -5,6 +5,7 @@ pub struct Shelf {
     urls: Map<str, u64>
     sizes: Vec<web.box.Natural>
     naturals: Map<u64, web.box.Natural>
+    tones: Map<u64, web.grading.Grade>
 }
 
 pub struct Scene {
@@ -16,12 +17,12 @@ pub struct Scene {
     clear: bool = false
 }
 
-struct Work { children: Vec<Vec<u64>>, roots: Vec<u64>, marks: Vec<web.picture.Mark>, outlines: text.Outlines, blends: bool, glass: bool, backdrop: Option<u64>, names: Map<str, u64>, has_names: bool, steady: f64, clipping: bool, depth: u64, arts: Vec<web.picture.Art> = [] }
+struct Work { children: Vec<Vec<u64>>, roots: Vec<u64>, marks: Vec<web.picture.Mark>, toned: Vec<web.picture.Toned>, outlines: text.Outlines, blends: bool, glass: bool, backdrop: Option<u64>, names: Map<str, u64>, has_names: bool, steady: f64, clipping: bool, depth: u64, arts: Vec<web.picture.Art> = [] }
 
 @derive(Copy)
 struct Lifted { at: u64, z: i64 }
 
-pub fn Shelf.new() -> Shelf { Shelf { nodes: Map.new<u64, u64>(), urls: Map.new<str, u64>(), sizes: [], naturals: Map.new<u64, web.box.Natural>() } }
+pub fn Shelf.new() -> Shelf { Shelf { nodes: Map.new<u64, u64>(), urls: Map.new<str, u64>(), sizes: [], naturals: Map.new<u64, web.box.Natural>(), tones: Map.new<u64, web.grading.Grade>() } }
 
 pub fn Shelf.show(mut shelf: Shelf, node: u64, url: str) -> bool {
     let .Some(index) = shelf.urls.lookup(url) else {
@@ -285,15 +286,23 @@ fn paint_content(s: Scene, mut w: Work, at: u64) needs { text.Shaper } {
     let spills = to.w > area.w + 0.01 || to.h > area.h + 0.01
     let cut = spills || !corners.is_sharp()
     if cut { w.open(web.picture.Layer { clip: rounded(area, corners) }) }
-    w.marks.push(.Image { source: shown, from, to })
+    if s.shelf.tones.lookup(b.node) is .Some(grade) {
+        let rich = grade.needs_canvas()
+        w.toned.push(web.picture.Toned { source: shown, from, area, to, grade: grade.clone() })
+        w.marks.push(.Image { source: s.first_toned() + w.toned.len() - 1, from: if rich { web.paint.toned_from(to) } else { from }, to })
+    } else { w.marks.push(.Image { source: shown, from, to }) }
     if cut { w.close() }
 }
+
+fn Scene.first_toned(s: Scene) -> u64 { s.shelf.sizes.len() }
+
+fn Scene.first_art(s: Scene) -> u64 { s.first_toned() + s.shelf.tones.len() }
 
 fn Work.source_for(mut w: Work, s: Scene, source: u64, to: web.picture.Rect) -> (u64, web.picture.Rect) {
     let size = s.shelf.sizes[source]
     if !size.drawn { return (source, web.picture.Rect { x: 0.0, y: 0.0, w: size.width, h: size.height }) }
     w.arts.push(web.picture.Art { still: source, w: to.w, h: to.h })
-    (s.shelf.sizes.len() + w.arts.len() - 1, web.picture.Rect { x: 0.0, y: 0.0, w: to.w, h: to.h })
+    (s.first_art() + w.arts.len() - 1, web.picture.Rect { x: 0.0, y: 0.0, w: to.w, h: to.h })
 }
 
 fn background_owner(s: Scene) -> Option<u64> {
@@ -317,7 +326,7 @@ fn uses_glass(s: Scene) -> bool {
 
 pub fn compose(s: Scene, width: u64, height: u64, mut outlines: text.Outlines) -> web.picture.Picture needs { text.Shaper } {
     let count = s.tree.boxes.len()
-    let w = Work { children: Vec.filled<Vec<u64>>(count, []), roots: [], marks: [], outlines: std.mem.replace(mut outlines, text.Outlines.new()), blends: uses_blend(s), glass: uses_glass(s), backdrop: background_owner(s), names: Map.new<str, u64>(), has_names: false, steady: 1.0, clipping: false, depth: 0 }
+    let w = Work { children: Vec.filled<Vec<u64>>(count, []), roots: [], marks: [], toned: [], outlines: std.mem.replace(mut outlines, text.Outlines.new()), blends: uses_blend(s), glass: uses_glass(s), backdrop: background_owner(s), names: Map.new<str, u64>(), has_names: false, steady: 1.0, clipping: false, depth: 0 }
     for at in 0..count {
         if s.box(at).parent is .Some(parent) {
             if s.tag(parent) != "svg" { w.children[parent].push(at) }
@@ -329,7 +338,7 @@ pub fn compose(s: Scene, width: u64, height: u64, mut outlines: text.Outlines) -
     if w.backdrop is .Some(at) && s.style(at).visible { paint_fills(s, mut w, s.style(at).background, film_rooms(film), []) }
     let roots = w.roots.clone()
     for root in roots { paint_context(s, mut w, root) }
-    let Work { marks, arts, outlines: used, .. } = move w
+    let Work { marks, arts, toned, outlines: used, .. } = move w
     outlines = move used
-    web.picture.Picture { width, height, marks: move marks, arts: move arts, first_art: s.shelf.sizes.len() }
+    web.picture.Picture { width, height, marks: move marks, arts: move arts, first_art: s.first_art(), toned: move toned, first_toned: s.first_toned() }
 }
