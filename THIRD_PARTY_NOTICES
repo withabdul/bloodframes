@@ -27,7 +27,7 @@ Part 1: bloodframes.exe and the source repository
   Noto Color Emoji              OFL 1.1, flags in the public domain
   EGL, OpenGL ES, KHR headers   Apache 2.0, MIT and BSD
   HyperFrames values            Apache 2.0
-  Blood 0.0.23                  MIT, with parts from other projects
+  Blood 0.0.25                  MIT, with parts from other projects
   Microsoft Visual C++ runtime  Microsoft terms
 
 Part 2: libEGL.dll and libGLESv2.dll
@@ -867,12 +867,12 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 MATERIALS OR THE USE OR OTHER DEALINGS IN THE MATERIALS.
 
 ------------------------------------------------------------------------------
-Blood 0.0.23
+Blood 0.0.25
 ------------------------------------------------------------------------------
 
-Source: https://github.com/anomalyco/blood, tag v0.0.23
+Source: https://github.com/anomalyco/blood, tag v0.0.25
 The program contains compiled code from the Blood runtime, the standard
-library, and the packages abi, brotli, motion and ui.
+library, and the packages abi, brotli, color, gpu, motion and ui.
 
 MIT License
 
@@ -904,6 +904,10 @@ License V3 in part 4.
 Number to text conversion follows Dragonbox:
 Copyright 2020-2025 Junekey Jeon. Blood uses it under the Apache License 2.0
 with LLVM Exceptions. Both texts are in part 4.
+
+The package ui has a table from Ghostty, https://github.com/ghostty-org/ghostty:
+Copyright (c) Mitchell Hashimoto and Ghostty contributors. It is under the MIT
+license, with the same text as the license of Zmij below.
 
 Number to text conversion also follows Zmij, under the MIT license:
 
