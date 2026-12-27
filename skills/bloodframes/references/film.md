@@ -33,7 +33,7 @@
   ```
 
 - `data-volume` is 0 to 3.98, normal is 1.
-- Pictures: PNG, JPEG, WebP, GIF (first frame). An SVG **file** does not work: put the `<svg>` in the HTML.
+- Pictures: PNG, JPEG, WebP, GIF (first frame) and SVG, as a file or a `data:` address. Scripts, animations and `@font-face` in an SVG image do not work: for these, put the `<svg>` in the HTML.
 - Scripts cannot play or move media.
 
 ## Parts and variables

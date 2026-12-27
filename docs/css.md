@@ -26,7 +26,7 @@ A test reads the tables on this page. Each value under "Works" is accepted by th
 - These elements give the error `unsupported-tag`: `table` `thead` `tbody` `tfoot` `tr` `td` `th` `caption` `form` `input` `select` `textarea` `progress` `meter` `iframe` `object` `embed` `dialog` `details` `summary` `ruby` `math`. Build a table with grid.
 - A name that the engine does not know, such as `<my-card>`, gives the warning `unknown-tag` and is drawn like `<span>`.
 - List markers are not drawn. Set `list-style: none`, and draw the marker with `::before` or with text.
-- `<picture>` uses the first `<source>` with a `type` (PNG, JPEG, GIF or WebP) and a `media` that fit, compared with the size of the film. In `srcset`, the picture for `1x` is used. Widths such as `800w` give `unsupported-srcset`. This works for the HTML of the film, not for elements that a script adds.
+- `<picture>` uses the first `<source>` with a `type` (PNG, JPEG, GIF, WebP or SVG) and a `media` that fit, compared with the size of the film. In `srcset`, the picture for `1x` is used. Widths such as `800w` give `unsupported-srcset`. This works for the HTML of the film, not for elements that a script adds.
 - A `<button>` does not have the look of a browser button. Set its `border` and `background`.
 - An element must be closed. HTML closes only void tags such as `<img>` and `<br>` alone. `<div/>` does not close the element.
 
@@ -287,7 +287,7 @@ CSS nesting works: `.card { & .title { color: red } }` and `.card { .title { col
 
 ## SVG
 
-SVG works inside the HTML. An SVG file in `<img>` or `background-image` does not work: put its code in the HTML.
+SVG works inside the HTML and as an image. See [SVG images](#svg-images).
 
 - Shapes: `path` `rect` `circle` `ellipse` `line` `polyline` `polygon`, with `transform`, `pathLength` and `viewBox`.
 - Reuse: `defs`, `use` and `symbol`.
@@ -320,3 +320,17 @@ window.__timelines = { main: tl };
 - A name in `url(#name)` that is not there gives a warning, and the element has no filter. A `<filter>` with no steps hides the element.
 - A filter can have 200 steps. `numOctaves` stops at 10.
 - Noise costs the most. Noise that does not change is made one time for the film. Small filter regions are faster.
+
+### SVG images
+
+An SVG file or a `data:` address, percent-encoded or `;base64`, works in `<img>`, `background-image`, `mask-image`, `drawImage` and WebGL textures. This example is the usual film grain:
+
+```html
+<div style="position: absolute; inset: 0; opacity: 0.3; mix-blend-mode: overlay; background-size: 256px 256px; background-image: url(&quot;data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E&quot;)"></div>
+```
+
+- The engine draws the image one time for each size, so grain that does not change is cheap. Small tiles are the fastest.
+- The size comes from `width` and `height`, then from `viewBox`. An SVG with only a `viewBox` has no size of its own: as a background without `background-size` it is as large as possible, as in a browser. Set `background-size` for fine grain.
+- The image is separate from the page. The CSS and the fonts of the page do not change it. Scripts, animations, `@font-face` and links to other files in it do not work, and give the warning `svg-image`.
+- An error in the SVG has the line of the element that uses the image. The message has the line in the SVG.
+- An SVG image can have 16 MB. In a 2D canvas or a WebGL texture, it has the pixels of its own size, so give it a large `width` and `height`.

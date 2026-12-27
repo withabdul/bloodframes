@@ -30,5 +30,6 @@ Things that surprise:
 - `<div/>` does not close the element. Write `<div></div>`.
 - In `@keyframes`, use the same transform functions in the same order in each frame.
 - SVG `<filter>` with `filter: url(#id)` works: grain, glow, goo and distortion. GSAP can animate its attributes with `attr: {}`. Use `color-interpolation-filters="sRGB"` for colours as in CSS.
+- Film grain as an SVG image in `background-image: url("data:image/svg+xml,...")` works and is drawn one time. Set `background-size`, for example 256px, if the SVG has only a `viewBox`.
 - `feTurbulence` that changes in each frame, `backdrop-filter`, large `blur()` and many shadows work, but make the render slower.
 - `lint` finds spelling mistakes in timing attributes such as `data-duration`, but not in most other attributes. Look at the snapshot.

@@ -1,0 +1,181 @@
+namespace web.drawing
+
+const MOST_FILE_BYTES: u64 = 16777216
+const STYLE_BYTES: u64 = 1024
+const USUAL_WIDTH: f64 = 300.0
+const USUAL_HEIGHT: f64 = 150.0
+
+pub struct Drawing { document: web.dom.Document, styles: Vec<web.style.Style>, root: u64, key: Vec<u8>, size: web.box.Natural, findings: Vec<web.dom.Finding> }
+
+fn after(text: str, mark: str, from: u64) -> Option<u64> {
+    let at = text.find_from(mark, from) catch { NotFound => return .None }
+    .Some(at + mark.len())
+}
+
+fn after_doctype(text: str, from: u64) -> Option<u64> {
+    let .Some(end) = after(text, ">", from) else { return .None }
+    let .Some(inner) = after(text, "[", from) else { return .Some(end) }
+    if inner > end { return .Some(end) }
+    let .Some(closed) = after(text, "]", inner) else { return .None }
+    after(text, ">", closed)
+}
+
+fn root_start(text: str) -> Option<u64> {
+    let at: u64 = if text.starts_with("\u{feff}") { 3 } else { 0 }
+    while at < text.len() {
+        if web.css.is_space(text.byte(at)) {
+            at += 1
+            continue
+        }
+        let next = if text.matches_at(at, "<?") { after(text, "?>", at) } else if text.matches_at(at, "<!--") { after(text, "-->", at + 4) } else if text.matches_at(at, "<!") { after_doctype(text, at) } else {
+            return if text.matches_at(at, "<svg") { .Some(at) } else { .None }
+        }
+        let .Some(place) = next else { return .None }
+        at = place
+    }
+    .None
+}
+
+fn could_be(head: [u8]) -> bool {
+    let at: u64 = if head.len() > 2 && head[0] == 0xef && head[1] == 0xbb && head[2] == 0xbf { 3 } else { 0 }
+    while at < head.len() && web.css.is_space(head[at]) { at += 1 }
+    at < head.len() && head[at] == 60
+}
+
+pub fn read(path: str) -> Option<Drawing> needs { std.sys.Fs } fails { media.Failure } {
+    let unread = media.Failure { source: path.clone(), reason: "the image could not be read" }
+    let head = media.images.read_head(path) catch { _ => fail unread }
+    if !could_be(head.view_of()) { return .None }
+    let size = std.sys.Fs.stat(path)?.len catch { _ => fail unread }
+    if size > MOST_FILE_BYTES { fail media.Failure { source: path.clone(), reason: "an SVG image can have ${MOST_FILE_BYTES >> 20} MB at most" } }
+    let bytes = std.sys.Fs.read(path) catch { _ => fail unread }
+    let text = std.text.from_utf8_slice(bytes) catch { _ => fail media.Failure { source: path.clone(), reason: "the SVG image is not UTF-8 text" } }
+    let .Some(drawing) = parse(text) else { return .None }
+    .Some(move drawing)
+}
+
+fn is_foreign(tag: str) -> bool { tag == "script" || tag == "metadata" || (tag.contains(":") && !tag.starts_with("::")) }
+
+fn note(mut out: Vec<web.dom.Finding>, message: str, line: u64) { out.push(web.cascade.finding(.Warning, "svg-image", message, "", line)) }
+
+fn drop_foreign(mut d: web.dom.Document, mut findings: Vec<web.dom.Finding>) {
+    for node in 0..d.nodes.len() {
+        for child in d.nodes[node].children {
+            if d.tag(child) == "script" { note(mut findings, "A script in an SVG image does not run", d.nodes[child].line) }
+        }
+        let kept = [child for child in d.nodes[node].children if !is_foreign(d.tag(child))]
+        d.nodes[node].children = kept
+    }
+}
+
+fn sheets_of(d: web.dom.Document, mut findings: Vec<web.dom.Finding>) -> Vec<web.css.Sheet> {
+    let out: Vec<web.css.Sheet> = []
+    for source in web.cascade.sheet_sources(d) {
+        let .Embedded { text: css, line } = source else { continue }
+        let sheet = web.css.Sheet.parse(css, "", line)
+        for one in sheet.imports { note(mut findings, "An SVG image cannot load `${one.href}`", one.line) }
+        for face in sheet.fonts { note(mut findings, "An SVG image can use only bundled fonts, so `@font-face` for `${face.family}` is not used", face.line) }
+        out.push(move sheet)
+    }
+    out
+}
+
+fn fixed(length: web.style.Length) -> Option<f64> {
+    match length {
+        .Px(v) => .Some(v)
+        .Calc { px, percent } => if percent == 0.0 { .Some(px) } else { .None }
+        _ => .None
+    }
+}
+
+fn natural(wide: Option<f64>, high: Option<f64>, box: Option<web.picture.Rect>) -> web.box.Natural {
+    if wide is .Some(width) && high is .Some(height) { return web.box.Natural { width, height, drawn: true } }
+    if box is .Some(view) {
+        let ratio = view.w / view.h
+        if wide is .Some(width) { return web.box.Natural { width, height: width / ratio, drawn: true } }
+        if high is .Some(height) { return web.box.Natural { width: height * ratio, height, drawn: true } }
+        let k = std.f64.min(USUAL_WIDTH / view.w, USUAL_HEIGHT / view.h)
+        return web.box.Natural { width: view.w * k, height: view.h * k, drawn: true, has_width: false, has_height: false }
+    }
+    web.box.Natural { width: wide ?? USUAL_WIDTH, height: high ?? USUAL_HEIGHT, drawn: true, has_width: wide.is_some(), has_height: high.is_some(), has_ratio: false }
+}
+
+pub fn parse(text: str) -> Option<Drawing> {
+    let .Some(start) = root_start(text) else { return .None }
+    let before = text[0..start].count("\n")
+    let own = text[start..text.len()].clone().replace("<![CDATA[", "").replace("]]>", "")
+    let source = "${"\n".repeat(before)}$own"
+    let parsed = web.markup.parse(source, "")
+    let d = parsed.document.clone()
+    let findings = parsed.findings.clone()
+    drop_foreign(mut d, mut findings)
+    d = d.renumbered()
+    let found: Option<u64> = .None
+    for node in d.in_order() { if found.is_none() && d.tag(node) == "svg" { found = .Some(node) } }
+    let .Some(root) = found else { return .None }
+    if !d.has_attr(root, "xmlns") { note(mut findings, "The SVG image has no `xmlns=\"http://www.w3.org/2000/svg\"`, so a browser does not show it", d.nodes[root].line) }
+    let sheets = sheets_of(d, mut findings)
+    let page = web.cascade.Page.new(d, "", sheets, Map.new<u64, f64>())
+    for f in page.findings { if f.code != "missing-composition" { findings.push(f.clone()) } }
+    let style = page.styles[root]
+    let wide = fixed(style.width)
+    let high = fixed(style.height)
+    let box = web.compose.view_box(d, root)
+    for node in page.order {
+        if page.moving[node] { note(mut findings, "An animation in an SVG image does not run. Only its first picture is used", page.document.nodes[node].line) }
+        for layer in page.styles[node].background { if layer.fill is .Image { url } { note(mut findings, "An SVG image cannot load `${shortened(url)}`", page.document.nodes[node].line) } }
+        for layer in page.styles[node].mask { if layer.fill is .Image { url } { note(mut findings, "An SVG image cannot load `${shortened(url)}`", page.document.nodes[node].line) } }
+    }
+    let styles = page.at(0.0)
+    let document = page.still().document
+    if box.is_none() && wide is .Some(w) && high is .Some(h) {
+        document.set_attr(root, "viewbox", "0 0 $w $h")
+        document.set_attr(root, "preserveaspectratio", "none")
+    }
+    .Some(Drawing { document: move document, styles, root, key: own_key(text), size: natural(wide, high, box), findings: move findings })
+}
+
+fn own_key(text: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for b in std.bytes.of_str(media.assets.key_of(std.bytes.of_str(text))) { out.push(b) }
+    out
+}
+
+fn shortened(url: str) -> str { if url.len() <= 60 { url.clone() } else { "${url[0..url.floor_char_boundary(60)]}..." } }
+
+pub fn Drawing.held(d: Drawing) -> u64 { d.document.held() + d.styles.len() * STYLE_BYTES }
+
+fn Drawing.marks(d: Drawing, w: f64, h: f64, fonts: text.FontSet) -> Vec<web.picture.Mark> needs { text.Shaper } {
+    let area = web.picture.Rect { x: 0.0, y: 0.0, w, h }
+    let tree = web.box.Tree { boxes: [web.box.Box { node: d.root, parent: .None, border_box: area, border: web.box.Sides {}, padding: web.box.Sides {}, runs: [] }], findings: [] }
+    let shelf = web.compose.Shelf.new()
+    let own_fonts = fonts.without_supplied()
+    let outlines = text.Outlines.new()
+    let picture = web.compose.compose(web.compose.Scene { document: d.document, styles: d.styles, tree, fonts: own_fonts, shelf, clear: true }, std.f64.ceil(w).to_u64(), std.f64.ceil(h).to_u64(), mut outlines)
+    picture.marks.clone()
+}
+
+fn Drawing.key_for(d: Drawing, art: web.picture.Art, size: (u64, u64)) -> Vec<u8> {
+    let out = d.key.clone()
+    for v in [art.w, art.h] { out.push_u64_le(v.to_bits()) }
+    out.push_u64_le(size.0)
+    out.push_u64_le(size.1)
+    out
+}
+
+pub fn Drawing.paint(d: Drawing, art: web.picture.Art, size: (u64, u64), fonts: text.FontSet, store: std.sync.Mutex<web.paint.Store>) -> canvas.Image needs { text.Shaper } {
+    let key = d.key_for(art, size)
+    if web.paint.recall(store, key) is .Some(known) { return known }
+    let img = web.paint.paint_art(d.marks(art.w, art.h, fonts), art, size, store)
+    img.measure()
+    web.paint.keep(store, key, img)
+    img
+}
+
+pub fn Drawing.flat(d: Drawing, fonts: text.FontSet) -> canvas.Image needs { text.Shaper } {
+    let art = web.picture.Art { still: 0, w: std.f64.max(d.size.width, 1.0), h: std.f64.max(d.size.height, 1.0) }
+    let store = web.paint.new_store()
+    let img = d.paint(art, web.paint.art_size(art, 1.0, 1.0), fonts, store)
+    web.paint.close_store(move store)
+    img
+}

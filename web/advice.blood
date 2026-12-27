@@ -68,6 +68,7 @@ pub fn hint(code: str) -> str {
         "no-transition" => "Use a GSAP tween or `@keyframes` for a change over time"
         "native-look" => "Set `border` and `background` on the button"
         "invalid-size" => "Use even numbers such as 1920 and 1080"
+        "svg-image" => "Correct the SVG code. If it needs scripts, movement, other files or its own fonts, put the `<svg>` in the HTML"
         "asset" => "Check the path, which is relative to the HTML file, and check that the file opens in another program"
         "too-many-elements" => "Use fewer elements, or draw many small parts in one canvas"
         "too-much-text" => "Show only the text that this part of the film needs"

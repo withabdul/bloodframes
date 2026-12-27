@@ -4,7 +4,7 @@ pub struct Media { node: u64, path: str, info: media.video.Info, offset: f64, ra
 
 pub struct Take { skipped: f64, rate: f64, ramp: media.ramp.Ramp }
 
-pub struct Shelves { shelf: web.compose.Shelf, stills: Vec<web.paint.Source>, by_path: Map<str, u64>, failed: Set<str>, held: u64 }
+pub struct Shelves { shelf: web.compose.Shelf, stills: Vec<web.paint.Source>, by_path: Map<str, u64>, failed: Set<str>, held: u64, drawings: Map<u64, web.drawing.Drawing> }
 
 const MOST_STILL_BYTES: u64 = 1073741824
 
@@ -281,17 +281,14 @@ pub fn lengths_of(found: [Media]) -> Map<u64, f64> {
     out
 }
 
-pub fn Shelves.new() -> Shelves { Shelves { shelf: web.compose.Shelf.new(), stills: [], by_path: Map.new<str, u64>(), failed: Set.new<str>(), held: 0 } }
+pub fn Shelves.new() -> Shelves { Shelves { shelf: web.compose.Shelf.new(), stills: [], by_path: Map.new<str, u64>(), failed: Set.new<str>(), held: 0, drawings: Map.new<u64, web.drawing.Drawing>() } }
 
 pub fn load_still(store: media.assets.Store, mut shelves: Shelves, url: str) -> u64 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } fails { media.Failure } {
     let path = store.locate("", url)?
     if shelves.by_path.lookup(path) is .Some(known) { return known }
+    if web.drawing.read(path)? is .Some(drawing) { return shelves.add_drawing(url, path, drawing)? }
     let img = media.images.decode(path)?
-    shelves.held += img.w * img.h * 4
-    if shelves.held > MOST_STILL_BYTES {
-        shelves.held -= img.w * img.h * 4
-        fail media.Failure { source: url.clone(), reason: "the pictures of the film need more than ${MOST_STILL_BYTES >> 20} MB of memory together. Use fewer or smaller pictures" }
-    }
+    shelves.hold(url, img.w * img.h * 4)?
     let index = shelves.stills.len()
     shelves.shelf.sizes.push(web.box.Natural { width: img.w.to_f64(), height: img.h.to_f64() })
     shelves.stills.push(web.paint.Source.new(move img))
@@ -299,10 +296,39 @@ pub fn load_still(store: media.assets.Store, mut shelves: Shelves, url: str) -> 
     index
 }
 
+fn Shelves.hold(mut shelves: Shelves, url: str, bytes: u64) fails { media.Failure } {
+    shelves.held += bytes
+    if shelves.held > MOST_STILL_BYTES {
+        shelves.held -= bytes
+        fail media.Failure { source: url.clone(), reason: "the pictures of the film need more than ${MOST_STILL_BYTES >> 20} MB of memory together. Use fewer or smaller pictures" }
+    }
+}
+
+fn Shelves.add_drawing(mut shelves: Shelves, url: str, path: str, drawing: web.drawing.Drawing) -> u64 fails { media.Failure } {
+    shelves.hold(url, drawing.held())?
+    let index = shelves.stills.len()
+    shelves.shelf.sizes.push(drawing.size)
+    shelves.stills.push(web.paint.Source { levels: [] })
+    shelves.by_path.insert(path.clone(), index)
+    shelves.drawings.insert(index, drawing.clone())
+    index
+}
+
+pub fn Shelves.tell(shelves: Shelves, url: str, file: str, line: u64, mut report: Report) {
+    let .Some(index) = shelves.shelf.urls.lookup(url) else { return }
+    let .Some(drawing) = shelves.drawings.get_view(index) else { return }
+    let shown = if url.len() > 60 { "${url[0..url.floor_char_boundary(60)]}..." } else { url.clone() }
+    for f in drawing.findings { report.add(f.severity, f.code, "In the SVG image `$shown`, line ${f.line}: ${f.message}", file, line) }
+}
+
 fn Shelves.add_url(mut shelves: Shelves, store: media.assets.Store, url: str, file: str, line: u64, mut report: Report) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns } {
-    if shelves.shelf.urls.contains(url) || shelves.failed.contains(url) { return }
+    if shelves.failed.contains(url) { return }
+    if shelves.shelf.urls.contains(url) { return shelves.tell(url, file, line, mut report) }
     match try load_still(store, mut shelves, url) {
-        .Ok(index) => shelves.shelf.urls.insert(url.clone(), index)
+        .Ok(index) => {
+            shelves.shelf.urls.insert(url.clone(), index)
+            shelves.tell(url, file, line, mut report)
+        }
         .Err(failure) => {
             shelves.failed.insert(url.clone())
             report.failed(failure, url, file, line)

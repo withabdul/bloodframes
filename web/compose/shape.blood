@@ -138,6 +138,7 @@ fn gradient(fill: web.style.Fill, area: web.picture.Rect) -> Option<web.picture.
 }
 
 fn fitted(fit: web.style.ObjectFit, area: web.picture.Rect, natural: web.box.Natural, x: web.style.Length, y: web.style.Length) -> web.picture.Rect {
+    if !natural.has_ratio && fit != .None { return area }
     let kx = area.w / natural.width
     let ky = area.h / natural.height
     let k = match fit {
@@ -146,7 +147,8 @@ fn fitted(fit: web.style.ObjectFit, area: web.picture.Rect, natural: web.box.Nat
         .Cover => std.f64.max(kx, ky)
         .None => 1.0
     }
-    let w = natural.width * k
-    let h = natural.height * k
+    let (wide, high) = if fit == .None { natural.in_room(area.w, area.h) } else { (natural.width, natural.height) }
+    let w = wide * k
+    let h = high * k
     web.picture.Rect { x: area.x + resolve(x, area.w - w), y: area.y + resolve(y, area.h - h), w, h }
 }

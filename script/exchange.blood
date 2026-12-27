@@ -70,7 +70,10 @@ fn Scripted.load(mut s: Scripted, question: str) -> Vec<u8> needs { std.sys.Env,
             if size > s.engine.limits.memory { fail refuse("$url: the file is larger than the memory limit for scripts, ${s.engine.limits.memory >> 20} MB") }
             return std.sys.Fs.read(path) catch { _ => fail refuse("$url: the file could not be read") }
         }
-        "pixels" => return media.images.straight(s.assets.store.locate("", url)?)?
+        "pixels" => {
+            let path = s.assets.store.locate("", url)?
+            return if web.drawing.read(path)? is .Some(drawing) { canvas2d.straight_bytes(drawing.flat(s.assets.fonts)) } else { media.images.straight(path)? }
+        }
         "address" => return std.bytes.of_str(s.assets.store.address(url))
         "pen-picture" => {
             let parts = fields(url, FIELD)
@@ -86,6 +89,7 @@ fn Scripted.load(mut s: Scripted, question: str) -> Vec<u8> needs { std.sys.Env,
                     }
                 }
                 s.assets.shelves.shelf.urls.insert(url.clone(), index)
+                s.assets.shelves.tell(url, s.page.file, 1, mut s.report)
             }
         }
         _ => {}

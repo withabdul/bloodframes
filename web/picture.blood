@@ -90,4 +90,7 @@ pub enum Mark {
     Close
 }
 
-pub struct Picture { width: u64, height: u64, marks: Vec<Mark> }
+@derive(Copy)
+pub struct Art { still: u64, w: f64, h: f64 }
+
+pub struct Picture { width: u64, height: u64, marks: Vec<Mark>, arts: Vec<Art> = [], first_art: u64 = 0 }

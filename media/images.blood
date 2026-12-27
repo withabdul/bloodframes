@@ -87,7 +87,7 @@ fn Pixels.image(p: Pixels) -> canvas.Image {
 fn read_pixels(path: str) -> Pixels needs { std.sys.Fs, std.sys.Process } fails { media.Failure } {
     let head = read_head(path) catch { _ => fail media.Failure { source: path.clone(), reason: "the image could not be read" } }
     let .Some(format) = reader_for(head.view_of()) else {
-        fail media.Failure { source: path.clone(), reason: "this image format is not supported; use PNG, JPEG, WebP or GIF" }
+        fail media.Failure { source: path.clone(), reason: "this image format is not supported; use PNG, JPEG, WebP, GIF or SVG" }
     }
     let child = media.spawn_reader(image_args(path, format), path)?
     let bytes = std.bytes.Bytes.new()

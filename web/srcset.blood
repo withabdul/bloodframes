@@ -1,6 +1,6 @@
 namespace web.srcset
 
-const READABLE: [str; 5] = ["image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp"]
+const READABLE: [str; 6] = ["image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp", "image/svg+xml"]
 
 pub struct Candidate { url: str, size: str }
 
