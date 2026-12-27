@@ -60,6 +60,9 @@ jobs:
           clang --version
           ffmpeg -version | head -n 1
 
+      - name: Get the Blood packages
+        run: blood pkg fetch
+
       - name: Get the test files
         run: sh setup-tests.sh
 

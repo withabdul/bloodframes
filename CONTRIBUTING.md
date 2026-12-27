@@ -11,6 +11,7 @@
 [Build from source](README.md#build-from-source) lists the tools. Then get the test files and run the tests:
 
 ```sh
+blood pkg fetch
 sh setup-tests.sh
 blood check
 blood test
