@@ -42,7 +42,7 @@ fn is_absolute(url: str) -> bool {
 }
 
 pub fn from_sheet(sheet: str, url: str) -> str {
-    if is_absolute(sheet) && sheet.contains("://") { return media.assets.join_url(sheet, url) }
+    if is_absolute(sheet) && sheet.contains("://") && !sheet.starts_with("file:") { return media.assets.join_url(sheet, url) }
     if is_absolute(url) { return url.clone() }
     let folder: u64 = 0
     let bytes = std.bytes.of_str(sheet)

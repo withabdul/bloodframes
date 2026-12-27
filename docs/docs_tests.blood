@@ -77,7 +77,7 @@ fn stock(dir: std.r#test.TempDir) needs { std.sys.Env, std.sys.Fs, std.sys.Proce
     let _ = media.run_tool("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=d=9", dir.join("music.m4a")?], 60, "test media")?
 }
 
-fn needs_windows(f: web.dom.Finding) -> bool { f.message.contains("works only on Windows now") || (!(std.os.target() is .Windows) && f.message.contains("WebGPU is not available")) }
+fn needs_windows(f: web.dom.Finding) -> bool { !(std.os.target() is .Windows) && (f.message.contains("works only on Windows now") || f.message.contains("WebGPU is not available")) }
 
 fn problems(html: str, name: str, dir: std.r#test.TempDir) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Dns, text.Shaper, script.ScriptHost } fails { std.sys.IoError } {
     script.ScriptHost.prefer_gl(std.bytes.of_str(std.path.resolve("gl/vendor/win-x64") ?? "").view_of(), 0)

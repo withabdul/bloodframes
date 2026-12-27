@@ -40,8 +40,8 @@ The film format is the one of HyperFrames, so many of its films work here. See [
 
 ## Install
 
-1. [Build the program](#build-from-source). Keep `libEGL.dll`, `libGLESv2.dll` and `wgpu_native.dll` beside `bloodframes.exe`. WebGL films need the first two, and WebGPU films need the last one.
-2. Install FFmpeg: `winget install Gyan.FFmpeg`. Then open a new terminal.
+1. [Build the program](#build-from-source). On Windows, keep `libEGL.dll`, `libGLESv2.dll` and `wgpu_native.dll` beside `bloodframes.exe`. WebGL films need the first two, and WebGPU films need the last one.
+2. Install FFmpeg: `winget install Gyan.FFmpeg`, `sudo apt install ffmpeg` or `brew install ffmpeg`. Then open a new terminal.
 3. Check it: `bloodframes --version`.
 
 These pages write `bloodframes` for the program. Put its folder in your `PATH`, or write the full path.
@@ -123,7 +123,7 @@ blood test
 
 ### Linux and macOS
 
-You need [Blood](https://github.com/anomalyco/blood) 0.0.25, Clang 19 or newer, FFmpeg and curl. On Ubuntu 24.04, install `clang-20` and `lld-20`, and put `/usr/lib/llvm-20/bin` first in your `PATH`. On macOS, use Xcode 16.4 or newer.
+You need [Blood](https://github.com/anomalyco/blood) 0.0.25, Clang 19 or newer, FFmpeg and curl. The tests also need `sha256sum` and Python. On Ubuntu 24.04, install `clang-20` and `lld-20`, and put `/usr/lib/llvm-20/bin` first in your `PATH`. On macOS, use Xcode 16.4 or newer.
 
 ```sh
 blood pkg fetch
@@ -137,7 +137,7 @@ sh setup-tests.sh
 git ls-files ':!gl' ':!gpu' | grep '_tests\.blood$' | xargs blood test
 ```
 
-One test writes a WebP picture. On macOS, it needs `ffmpeg-full` from Homebrew.
+One test writes a WebP picture. On macOS, it needs `ffmpeg-full` from Homebrew. Put it in your `PATH`: `export PATH="$(brew --prefix ffmpeg-full)/bin:$PATH"`.
 
 ## Contributing
 
