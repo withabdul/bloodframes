@@ -209,6 +209,7 @@ c.font = 'bold 40px serif'; say(c.font); c.font = '12px/2 \"JetBrains Mono\", mo
 
 test "images, canvases, bitmaps and pixels go in and out" {
     provide { std.sys.Host, text.Shaper, script.ScriptHost } {
+        if !(std.os.target() is .Windows) { std.r#test.skip("WebGL works only on Windows now"); return }
         let code = "$TOOLS
 const s = board(4, 2); s.fillStyle = '#f00'; s.fillRect(0, 0, 2, 2); s.fillStyle = '#0f0'; s.fillRect(2, 0, 2, 2);
 c.drawImage(s.canvas, 1, 1); say(px(1, 1), px(3, 2), px(5, 1)); c.imageSmoothingEnabled = false; c.drawImage(s.canvas, 10, 10, 16, 8); say(px(10, 10), px(17, 17), px(18, 10)); c.drawImage(s.canvas, 2, 0, 2, 2, 30, 30, 5, 5); say(px(30, 30), px(34, 34)); c.imageSmoothingEnabled = true; fresh(); c.drawImage(s.canvas, 0, 0, 40, 20); say(px(2, 5), px(37, 5), px(20, 5).split(',').slice(0, 2).every((v) => v > 90 && v < 165)); fresh(); c.drawImage(s.canvas, -2, 0, 4, 2, 0, 0, 8, 4); say(px(2, 1), px(5, 1));

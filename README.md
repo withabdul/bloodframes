@@ -14,7 +14,14 @@ The film format is the one of HyperFrames, so many of its films work here. See [
 ## Status
 
 - Version 0.1.0. **There is no release yet.** There is no download, so you must [build it from source](#build-from-source).
-- Windows 10 or 11 only, 64-bit, on a processor with AVX2.
+- It runs on Windows, Linux and macOS. **WebGL and WebGPU work only on Windows now**, so films with three.js need Windows:
+
+| System | Films with HTML, CSS, SVG, GSAP, canvas 2D, video and sound | WebGL, WebGPU, three.js |
+| --- | --- | --- |
+| Windows 10 or 11, x86-64 with AVX2 | Yes | Yes |
+| Linux, x86-64 or arm64, tested on Ubuntu 24.04 | Yes | No |
+| macOS 15, Apple silicon | Yes | No |
+
 - It is not a full browser. It supports a large part of HTML, CSS and SVG, but not all. If a film uses something that is not supported, `lint` tells you the file and the line. Read [Known limits](docs/limits.md).
 
 ## What it can do
@@ -96,7 +103,9 @@ More films are in [`skills/bloodframes/examples`](skills/bloodframes/examples) a
 
 ## Build from source
 
-You need Windows, [Blood](https://github.com/anomalyco/blood) 0.0.25 with the LLVM and Visual Studio C++ tools that it uses on Windows, FFmpeg, curl, and a POSIX shell such as Git Bash.
+### Windows
+
+You need [Blood](https://github.com/anomalyco/blood) 0.0.25 with the LLVM and Visual Studio C++ tools that it uses on Windows, FFmpeg, curl, and a POSIX shell such as Git Bash.
 
 ```sh
 blood pkg fetch
@@ -111,6 +120,24 @@ The first command downloads the Blood packages. The third downloads the two WebG
 sh setup-tests.sh
 blood test
 ```
+
+### Linux and macOS
+
+You need [Blood](https://github.com/anomalyco/blood) 0.0.25, Clang 19 or newer, FFmpeg and curl. On Ubuntu 24.04, install `clang-20` and `lld-20`, and put `/usr/lib/llvm-20/bin` first in your `PATH`. On macOS, use Xcode 16.4 or newer.
+
+```sh
+blood pkg fetch
+blood build --release -o out/bloodframes
+```
+
+To run the tests that do not need WebGL or WebGPU:
+
+```sh
+sh setup-tests.sh
+git ls-files ':!gl' ':!gpu' | grep '_tests\.blood$' | xargs blood test
+```
+
+One test writes a WebP picture. On macOS, it needs `ffmpeg-full` from Homebrew.
 
 ## Contributing
 

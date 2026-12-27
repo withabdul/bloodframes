@@ -1,6 +1,6 @@
 # Known limits
 
-- **Windows only.** The program is for 64-bit Windows 10 and 11, on a processor with AVX2. It was tested on Windows 11.
+- **WebGL and WebGPU work only on Windows.** On Linux and macOS, a film that uses them gives a finding. Everything else is tested on Windows, Ubuntu 24.04 and macOS 15. The memory limit also works only on Windows. On x86-64, the processor must have AVX2.
 - **Not a browser.** The engine has its own layout, text and painting. The result is close to a browser, but not equal in each pixel. Always look at snapshots.
 - **HTML and CSS are not complete.** [css.md](css.md) has the list. What is missing gives a finding.
 - **JavaScript runs without a JIT compiler.** Heavy calculations in each frame are much slower than in a browser. Calculate once while the page starts.

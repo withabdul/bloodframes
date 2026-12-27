@@ -17,10 +17,13 @@ pub struct Store { folder: str, cache: str, rules: Rules, listed: Option<Map<str
 @derive(std.Json)
 struct Entry { url: str, hash: str, address: str = "" }
 
-pub fn default_cache() -> str needs { std.sys.Env } {
-    let base = std.sys.Env.var("LOCALAPPDATA") ?? std.sys.Env.var("HOME") ?? "."
-    std.path.join_in(std.path.host_flavor(), std.path.join_in(std.path.host_flavor(), base, "bloodframes"), "assets")
+pub fn cache_folder() -> str needs { std.sys.Env } {
+    let flavor = std.path.host_flavor()
+    let base = std.sys.Env.var("LOCALAPPDATA") ?? std.sys.Env.var("XDG_CACHE_HOME") ?? std.path.join_in(flavor, std.sys.Env.var("HOME") ?? ".", ".cache")
+    std.path.join_in(flavor, base, "bloodframes")
 }
+
+pub fn default_cache() -> str needs { std.sys.Env } { std.path.join_in(std.path.host_flavor(), cache_folder(), "assets") }
 
 pub fn Store.open(film: str, cache: str, move rules: Rules) -> Store needs { std.sys.Fs } fails { media.Failure } {
     let file = std.path.resolve(film) catch { _ => fail media.Failure { source: film.clone(), reason: "the film file was not found" } }
@@ -133,16 +136,18 @@ pub fn Store.locate(store: Store, base: str, url: str) -> str needs { std.sys.En
     if has_scheme(full, "data:") { return store.keep_data(full)? }
     if remote_address(full) is .Some(remote) { return store.remote(remote)? }
     let scheme = scheme_length(full)
-    if has_scheme(full, "file:") { return store.local(file_url_path(full), base, url)? }
+    if has_scheme(full, "file:") { return store.local(file_url_path(full), base, url, !on_windows())? }
     if scheme > 1 { fail refuse(url, "only file, data, http and https addresses are supported") }
     let path = std.enc.percent_decode_bytes(std.bytes.of_str(cut_at(full, [63, 35]))) catch { _ => fail refuse(url, "the address has a bad % code") }
     let text = std.text.from_utf8(path) catch { _ => fail refuse(url, "the address is not UTF-8") }
-    store.local(text, base, url)?
+    store.local(text, base, url, false)?
 }
+
+fn on_windows() -> bool { std.os.target() is .Windows }
 
 fn file_url_path(url: str) -> str {
     let rest = cut_at(url[5..url.len()].clone(), [63, 35])
-    let path = if rest.starts_with("///") { rest[3..rest.len()].clone() } else { rest }
+    let path = if rest.starts_with("///") { rest[(if on_windows() { 3u64 } else { 2 })..rest.len()].clone() } else { rest }
     let decoded = std.enc.percent_decode_bytes(std.bytes.of_str(path)) ?? []
     std.text.from_utf8(decoded) ?? ""
 }
@@ -158,12 +163,13 @@ fn has_control(path: str) -> bool {
 
 fn is_inside(path: str, folder: str) -> bool { std.path.is_under_in(std.path.host_flavor(), path, folder) }
 
-fn Store.local(store: Store, path: str, base: str, url: str) -> str needs { std.sys.Fs } fails { media.Failure } {
+fn Store.local(store: Store, address: str, base: str, url: str, from_root: bool) -> str needs { std.sys.Fs } fails { media.Failure } {
+    let path = address.replace("\\", "/")
     if path.is_empty() || has_control(path) { fail refuse(url, "the path is not valid") }
     if is_network_path(path) { fail refuse(url, "network paths are not allowed") }
     let from = if base.is_empty() { store.folder.clone() } else { std.path.parent_in(std.path.host_flavor(), std.path.join_in(std.path.host_flavor(), store.folder, base)) ?? store.folder.clone() }
     let inner = if is_slash(path.byte(0)) { path[1..path.len()].clone() } else { path.clone() }
-    let joined = std.path.join_in(std.path.host_flavor(), if is_slash(path.byte(0)) { store.folder.clone() } else { from }, inner)
+    let joined = if from_root && is_slash(path.byte(0)) { path.clone() } else { std.path.join_in(std.path.host_flavor(), if is_slash(path.byte(0)) { store.folder.clone() } else { from }, inner) }
     let wanted = std.path.normalize_in(std.path.host_flavor(), joined)
     let outside = "the file is outside the film folder"
     if !store.rules.allow_outside && !is_inside(wanted, store.folder) { fail refuse(url, outside) }

@@ -24,8 +24,7 @@ fn detect_codec() -> str needs { std.sys.Process } {
 }
 
 fn codec_cache() -> str needs { std.sys.Env } {
-    let base = std.sys.Env.var("LOCALAPPDATA") ?? std.sys.Env.var("HOME") ?? "."
-    std.path.join(std.path.join(base, "bloodframes"), "codec")
+    std.path.join(media.assets.cache_folder(), "codec")
 }
 
 fn pick_codec() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {

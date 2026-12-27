@@ -41,7 +41,7 @@ Terakhir diperbarui: 27 Desember 2026. Branch utama: `main`. Belum ada rilis.
 - Animasi, `@font-face` dan `<image>` di dalam gambar SVG
 - Filter SVG: lighting, `feImage`, `feTile`, `feConvolveMatrix`
 - Preview, studio, perintah project baru
-- macOS dan Linux
+- WebGL dan WebGPU di Linux dan macOS
 - Library karakter
 
 Langkah berikutnya ada di [HANDOFF.md](HANDOFF.md).

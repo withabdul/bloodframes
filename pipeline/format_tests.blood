@@ -17,8 +17,8 @@ test "each format has its codecs and its pixels" {
     let overlay = args_for(.Webm, true, [])
     assert overlay.contains(" bgra ") && overlay.contains("format=yuva420p ") && overlay.contains(" -auto-alt-ref 0 ") && !overlay.contains("-c:a")
     let master = args_for(.Mov, false, sound)
-    assert master.contains(" bgr0 ") && master.contains(" hq ") && master.contains("format=yuv422p10le ") && master.contains(" pcm_s24le ")
-    assert args_for(.Mov, true, []).contains(" 4444 ") && args_for(.Mov, true, []).contains("format=yuva444p10le ")
+    assert master.contains(" bgr0 ") && master.contains(" hq ") && master.contains("format=yuv422p10le,setparams=range=tv:") && master.contains(" pcm_s24le ")
+    assert args_for(.Mov, true, []).contains(" 4444 ") && args_for(.Mov, true, []).contains("format=yuva444p10le,setparams=range=tv:")
     let loop_film = args_for(.Gif, false, [])
     assert loop_film.contains(" a.out.frames ") && loop_film.contains(" a.out.palette ") && !loop_film.contains(" a.out ")
 }

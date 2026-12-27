@@ -8,6 +8,12 @@ inputs:
   group:
     description: A name for the cache of this job
     required: true
+  target:
+    description: The Blood download for Linux or macOS, for example linux-x86_64
+    default: ""
+  sha256:
+    description: The SHA-256 of that download
+    default: ""
 
 runs:
   using: composite
@@ -15,16 +21,20 @@ runs:
     - name: Restore the Blood cache
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ~/AppData/Local/blood/cache
-        key: blood-${{ inputs.blood-version }}-${{ inputs.group }}-${{ hashFiles('package.lock') }}-${{ github.sha }}
-        restore-keys: blood-${{ inputs.blood-version }}-${{ inputs.group }}-${{ hashFiles('package.lock') }}-
+        path: |
+          ~/AppData/Local/blood/cache
+          ~/.cache/blood
+          ~/Library/Caches/blood
+        key: blood-${{ inputs.blood-version }}-${{ runner.os }}-${{ runner.arch }}-${{ inputs.group }}-${{ hashFiles('package.lock') }}-${{ github.sha }}
+        restore-keys: blood-${{ inputs.blood-version }}-${{ runner.os }}-${{ runner.arch }}-${{ inputs.group }}-${{ hashFiles('package.lock') }}-
 
-    - name: Install Blood
+    - name: Install Blood on Windows
+      if: runner.os == 'Windows'
       shell: bash
       run: |
         archive="$RUNNER_TEMP/blood.zip"
         folder="$RUNNER_TEMP/blood"
-        curl -fsSL "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-windows-x86_64.zip" -o "$archive"
+        curl -fsSL --retry 5 "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-windows-x86_64.zip" -o "$archive"
         echo "$BLOOD_SHA256 *$(cygpath -u "$archive")" | sha256sum -c -
         mkdir -p "$folder"
         "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$archive" -C "$folder"
@@ -33,13 +43,44 @@ runs:
         cygpath -w "$(dirname "$program")" >> "$GITHUB_PATH"
         echo 'C:\Program Files\LLVM\bin' >> "$GITHUB_PATH"
 
-    - name: Install LLVM
+    - name: Install Blood on Linux or macOS
+      if: runner.os != 'Windows'
       shell: bash
-      run: choco upgrade llvm --version=23.1.3 --no-progress --yes
+      env:
+        TARGET: ${{ inputs.target }}
+        SHA256: ${{ inputs.sha256 }}
+      run: |
+        archive="$RUNNER_TEMP/blood.tar.gz"
+        folder="$RUNNER_TEMP/blood"
+        curl -fsSL --retry 5 "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-$TARGET.tar.gz" -o "$archive"
+        echo "$SHA256  $archive" | shasum -a 256 -c -
+        mkdir -p "$folder"
+        tar -xzf "$archive" -C "$folder"
+        program=$(find "$folder" -name blood -type f -print -quit)
+        test -n "$program"
+        dirname "$program" >> "$GITHUB_PATH"
 
-    - name: Install FFmpeg
+    - name: Install LLVM and FFmpeg on Windows
+      if: runner.os == 'Windows'
       shell: bash
-      run: choco install ffmpeg --no-progress --yes
+      run: |
+        choco upgrade llvm --version=23.1.3 --no-progress --yes
+        choco install ffmpeg --no-progress --yes
+
+    - name: Install LLVM and FFmpeg on Linux
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update -q
+        sudo apt-get install -qy ffmpeg clang-20 lld-20
+        echo /usr/lib/llvm-20/bin >> "$GITHUB_PATH"
+
+    - name: Install FFmpeg on macOS
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        brew install -q ffmpeg-full
+        echo "$(brew --prefix ffmpeg-full)/bin" >> "$GITHUB_PATH"
 
     - name: Show versions
       shell: bash

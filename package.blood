@@ -9,6 +9,8 @@ Package {
             c_flags: ["-w", "-O2"]
         }
         windows: Link { libs: ["libvcruntime"] }
+        linux: Link { libs: ["stdc++"] }
+        macos: Link { libs: ["c++"] }
     } }
     deps: [
         Dep { name: "motion", source: .Blood, caps: [] }

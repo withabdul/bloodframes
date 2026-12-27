@@ -9,6 +9,8 @@ fn why(result: Result<str, media.Failure>) -> str {
     }
 }
 
+fn file_url(path: str) -> str { if on_windows() { "file:///$path" } else { "file://$path" } }
+
 fn film_folder(dir: std.r#test.TempDir) -> Store needs { std.sys.Fs } fails { std.sys.IoError, media.Failure } {
     std.sys.Fs.make_dir_all(dir.join("film/art")?)?
     std.sys.write_text(dir.join("film/film.html")?, "x")?
@@ -27,9 +29,10 @@ test "local addresses stay in the film folder" {
         }
         assert std.sys.Fs.read_text(store.locate("art/site.css", "a b.txt")?)? == "inside"
         let secret = dir.join("secret.txt")?
-        for url in ["../secret.txt", "..%2fsecret.txt", "..\\secret.txt", secret.clone(), "file:///$secret"] {
+        for url in ["../secret.txt", "..%2fsecret.txt", "..\\secret.txt", file_url(secret)] {
             std.r#test.assert_eq(url, why(try store.locate("", url)), "the file is outside the film folder")
         }
+        if on_windows() { assert why(try store.locate("", secret)) == "the file is outside the film folder" }
         assert why(try store.locate("", "\\\\server\\share\\a.png")) == "network paths are not allowed"
         assert why(try store.locate("", "file://server/share/a.png")) == "network paths are not allowed"
         assert why(try store.locate("", "%2f%2fserver/share/a.png")) == "network paths are not allowed"
@@ -38,7 +41,7 @@ test "local addresses stay in the film folder" {
         assert why(try store.locate("", "ftp://host/a")) == "only file, data, http and https addresses are supported"
         assert why(try store.locate("", "http://me:pw@host/a")) == "addresses with a user name or password are not allowed"
         let open = Store { folder: store.folder.clone(), cache: store.cache.clone(), rules: Rules { allow_outside: true } }
-        assert std.sys.Fs.read_text(open.locate("", "../secret.txt")?)? == "outside"
+        for url in ["../secret.txt", file_url(secret)] { assert std.sys.Fs.read_text(open.locate("", url)?)? == "outside" }
     }
 }
 
@@ -87,7 +90,7 @@ test "the cache answers offline and rejects damaged copies" {
     }
 }
 
-const SERVER: str = "import http.server,sys\nseen=[]\nclass H(http.server.BaseHTTPRequestHandler):\n def do_GET(s):\n  seen.append(s.path)\n  moves={'/file':'file:///C:/Windows/win.ini','/old/site.css':'/new/site.css','/loop':'/loop','/private':'http://10.0.0.1/x','/other':'http://127.0.0.1:1/x','/name':'http://localhost:%d/ok'%s.server.server_port}\n  if s.path in moves: s.send_response(302); s.send_header('Location',moves[s.path]); s.end_headers(); return\n  if s.path=='/gone': s.send_response(404); s.end_headers(); return\n  b=(s.headers.get('User-Agent','')+'|'+s.headers.get('Referer','')+'|'+s.headers.get('Cookie','')).encode()\n  if s.path=='/big': b=b'x'*5000\n  if s.path=='/seen': b=' '.join(seen).encode()\n  s.send_response(200); s.send_header('Content-Length',str(len(b))); s.end_headers(); s.wfile.write(b)\n def log_message(s,*a): pass\nh=http.server.HTTPServer(('127.0.0.1',0),H)\nprint(h.server_port,flush=True)\nh.serve_forever()\n"
+const SERVER: str = "import http.server,socketserver,sys\nseen=[]\nclass H(http.server.BaseHTTPRequestHandler):\n def do_GET(s):\n  seen.append(s.path)\n  moves={'/file':'file:///C:/Windows/win.ini','/old/site.css':'/new/site.css','/loop':'/loop','/private':'http://10.0.0.1/x','/other':'http://127.0.0.1:1/x','/name':'http://localhost:%d/ok'%s.server.server_address[1]}\n  if s.path in moves: s.send_response(302); s.send_header('Location',moves[s.path]); s.end_headers(); return\n  if s.path=='/gone': s.send_response(404); s.end_headers(); return\n  b=(s.headers.get('User-Agent','')+'|'+s.headers.get('Referer','')+'|'+s.headers.get('Cookie','')).encode()\n  if s.path=='/big': b=b'x'*5000\n  if s.path=='/seen': b=' '.join(seen).encode()\n  s.send_response(200); s.send_header('Content-Length',str(len(b))); s.end_headers(); s.wfile.write(b)\n def log_message(s,*a): pass\nh=socketserver.TCPServer(('127.0.0.1',0),H)\nprint(h.server_address[1],flush=True)\nh.serve_forever()\n"
 
 fn start_server() -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
     let cmd = std.sys.command("python")

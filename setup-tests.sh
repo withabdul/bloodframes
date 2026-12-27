@@ -36,8 +36,13 @@ fetch $three/0.188.0/jsm/utils/BufferGeometryUtils.js fd5a27dce7880979e264b79395
 fetch $three/0.188.0/jsm/utils/SkeletonUtils.js b1632a703206c3d830de9fcbe515696770d04b71a15ee6b50afa6d2c3298c86f $cdn/three@0.188.0/examples/jsm/utils/SkeletonUtils.js
 fetch gl/vendor/models/CesiumMan.glb b7001eaeea8254bd44773bcd247e78696d94169388fbb2a1800fc69434e777d9 https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/CesiumMan/glTF-Binary/CesiumMan.glb
 echo "three.js and the test model are ready"
-sh gl/fetch-angle.sh
-sh gpu/fetch-wgpu.sh
+case "$(uname -s)" in
+    MINGW* | MSYS* | CYGWIN*)
+        sh gl/fetch-angle.sh
+        sh gpu/fetch-wgpu.sh
+        ;;
+    *) echo "WebGL and WebGPU work on Windows only, so their libraries were not downloaded" ;;
+esac
 assets=samples/mercusuar/assets
 [ -s $assets/dusk.png ] && [ -s $assets/sea.mp4 ] && [ -s $assets/tide.m4a ] || sh samples/mercusuar/make-assets.sh
 echo "Sample assets are ready. Run: blood test"

@@ -61,7 +61,7 @@ fn picture_codec(o: Encode, codec: str) -> Vec<str> {
             if o.clear { for a in ["-auto-alt-ref", "0", "-vf", "$TO_VIDEO,format=yuva420p"] { args.push(a.clone()) } } else { for a in ["-pix_fmt", "yuv420p"] { args.push(a.clone()) } }
             args
         }
-        .Mov => ["-c:v", "prores_ks", "-profile:v", if o.clear { "4444" } else { "hq" }, "-vendor", "apl0", "-qscale:v", "2", "-vf", "$TO_VIDEO,format=${if o.clear { "yuva444p10le" } else { "yuv422p10le" }}"]
+        .Mov => ["-c:v", "prores_ks", "-profile:v", if o.clear { "4444" } else { "hq" }, "-vendor", "apl0", "-qscale:v", "2", "-vf", "$TO_VIDEO,format=${if o.clear { "yuva444p10le" } else { "yuv422p10le" }},setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709"]
         _ => {
             let args: Vec<str> = ["-c:v", codec.clone()]
             for a in codec_args(codec) { args.push(a.clone()) }
