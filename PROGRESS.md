@@ -11,6 +11,7 @@ Terakhir diperbarui: 27 Desember 2026. Branch utama: `main`. Belum ada rilis.
 | JavaScript | QuickJS-ng, GSAP, anime.js, Lottie, D3, canvas 2D |
 | 3D | three.js lewat WebGL 1 dan 2 (ANGLE build sendiri) |
 | WebGPU | wgpu-native, three.js `WebGPURenderer`, TSL, compute shader |
+| Linux dan macOS | Linux: WebGL dan WebGPU jalan lewat Vulkan, tanpa GPU memakai SwiftShader. macOS: tes WebGL lulus lewat Metal, tetapi render film penuh belum terbukti. WebGPU di macOS dimatikan karena gambarnya kadang salah tanpa pesan error. GPU asli di Linux dan macOS belum pernah diuji |
 | Filter SVG | Blur, color matrix, turbulence, displacement, goo, glow, shadow |
 | Speed ramp | `data-automation` lane `rate`, format sama dengan HyperFrames |
 | Gambar SVG | `data:` URL dan file `.svg`, di `<img>`, `background-image`, `mask-image` dan canvas |
@@ -42,7 +43,7 @@ Terakhir diperbarui: 27 Desember 2026. Branch utama: `main`. Belum ada rilis.
 - Animasi, `@font-face` dan `<image>` di dalam gambar SVG
 - Filter SVG: lighting, `feImage`, `feTile`, `feConvolveMatrix`
 - Preview, studio, perintah project baru
-- WebGL dan WebGPU di Linux dan macOS
+- Batas memori proses di Linux dan macOS, dan paket rilis untuk keduanya
 - Library karakter
 
 Langkah berikutnya ada di [HANDOFF.md](HANDOFF.md).

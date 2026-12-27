@@ -55,6 +55,14 @@ Part 4: texts that more than one part uses
   LLVM Exceptions to the Apache License 2.0
   Unicode License V3
 
+Part 5: libraries for Linux and macOS, which the user downloads
+  ANGLE 2a315502958c            BSD
+  SwiftShader                   Apache 2.0, with LLVM, Subzero (NCSA) and
+                                SPIRV-Headers (MIT) parts
+  Vulkan loader                 Apache 2.0
+  wgpu-native 29.0.1.1, wgpu, naga, Rust crates
+                                Apache 2.0 or MIT, some only MIT
+
 ==============================================================================
 PART 1: BLOODFRAMES.EXE AND THE SOURCE REPOSITORY
 ==============================================================================
@@ -1953,3 +1961,68 @@ Except as contained in this notice, the name of a copyright holder shall
 not be used in advertising or otherwise to promote the sale, use or other
 dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
+
+==============================================================================
+PART 5: LIBRARIES FOR LINUX AND MACOS
+==============================================================================
+
+These files are not in the source repository and not in a bloodframes package.
+gl/fetch-angle.sh and gpu/fetch-wgpu.sh download them from the projects below
+to the computer of the user and check their SHA-256 hashes. If you give these
+files to other people, give them the license texts too.
+
+------------------------------------------------------------------------------
+ANGLE, SwiftShader and the Vulkan loader
+------------------------------------------------------------------------------
+
+Source: https://github.com/stackgl/headless-gl, tag v10.0.0-rc.4, folder deps
+Files for Linux: libEGL.so, libGLESv2.so, libvk_swiftshader.so,
+  vk_swiftshader_icd.json, libvulkan.so.1
+Files for macOS: libEGL.dylib, libGLESv2.dylib
+
+ANGLE is commit 2a315502958c with the patches of Electron 45.8.2, under the BSD
+license in part 2. SwiftShader and the Vulkan loader are under the Apache
+License 2.0. SwiftShader contains marl and SPIRV-Tools (Apache License 2.0),
+SPIRV-Headers (MIT), and LLVM (Apache License 2.0 with LLVM Exceptions) on arm64
+or Subzero (University of Illinois/NCSA) on x86-64. The file
+gl/vendor/ANGLE-LICENSES has all these texts.
+
+------------------------------------------------------------------------------
+wgpu-native
+------------------------------------------------------------------------------
+
+Source: https://github.com/gfx-rs/wgpu-native, tag v29.0.1.1
+Files: libwgpu_native.so for Linux, libwgpu_native.dylib for macOS
+
+Part 3 has the licenses of wgpu-native, wgpu, naga and the crates that these
+files have in common with the Windows file. The Cargo.lock file of that release
+adds these crates.
+
+Linux, under the MIT License:
+
+dlib 0.5.3
+  Copyright (c) 2015 Victor Berger
+
+wayland-sys 0.31.11
+  Copyright (c) 2015 Elinor Berger
+
+macOS, under the MIT License:
+
+block2 0.6.2, objc2 0.6.4, objc2-encode 4.1.0, objc2-foundation 0.3.2
+  By Mads Marquart and the objc2 contributors
+  Source: https://github.com/madsmtm/objc2
+
+macOS, under the Apache License 2.0:
+
+objc2-core-foundation 0.3.2, objc2-metal 0.3.2, objc2-quartz-core 0.3.2
+  By the objc2 contributors
+  Source: https://github.com/madsmtm/objc2
+
+raw-window-metal 1.1.0
+  By the raw-window-metal contributors
+
+wgpu-core-deps-apple 29.0.3
+  Copyright (c) 2025 The gfx-rs developers
+
+The text of the MIT License is in part 3, for libm. The text of the Apache
+License 2.0 is in part 4.

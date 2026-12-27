@@ -1018,7 +1018,7 @@
     started = true;
     if (crashed) return null;
     if (!answer?.good) {
-      bf.report("error", "webgpu-error", "WebGPU could not start: the computer has no Direct3D 12 graphics");
+      bf.report("error", "webgpu-error", "WebGPU could not start: the computer has no graphics for it. It needs Direct3D 12 on Windows, Vulkan on Linux or Metal on macOS");
       return null;
     }
     const [, features, limits] = answer.text.split("\x1f");
